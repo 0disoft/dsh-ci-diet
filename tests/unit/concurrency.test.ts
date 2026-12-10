@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { mapWithConcurrency } from "../../src/core/support/concurrency.ts";
 
@@ -67,6 +68,44 @@ describe("mapWithConcurrency", () => {
       /stop now/,
     );
     assert.equal(calls, 0);
+  });
+
+  it("stops launching on abort and waits for every in-flight task before rejecting", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancel collection");
+    const started: number[] = [];
+    const finished: number[] = [];
+    const release: Array<() => void> = [];
+    const mapped = mapWithConcurrency([0, 1, 2], 2, async (item) => {
+      started.push(item);
+      await new Promise<void>((resolve) => { release.push(resolve); });
+      finished.push(item);
+      return item;
+    }, { signal: controller.signal });
+    let settled = false;
+    const outcome = mapped.then(
+      (result) => { settled = true; return result; },
+      (error: unknown) => { settled = true; return error; },
+    );
+
+    await setImmediate();
+    assert.deepEqual(started, [0, 1]);
+    const [finishFirst, finishSecond] = release;
+    assert.ok(finishFirst && finishSecond);
+    try {
+      controller.abort(reason);
+      finishFirst();
+      await setImmediate();
+      assert.deepEqual(started, [0, 1]);
+      assert.deepEqual(finished, [0]);
+      assert.equal(settled, false);
+    } finally {
+      for (const finish of release) finish();
+    }
+
+    assert.equal(await outcome, reason);
+    assert.deepEqual(finished, [0, 1]);
+    assert.deepEqual(started, [0, 1]);
   });
 
   it("returns an empty array without calling the mapper", async () => {
