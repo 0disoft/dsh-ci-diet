@@ -1,7 +1,7 @@
 import type { PatchPlan } from "../contracts/schema.ts";
 import type { ApprovalNonce, PatchStore } from "./store.ts";
 import { digestOf } from "../../shared/cdj1.ts";
-import { acquireStoreLock } from "./apply.ts";
+import { acquireStoreLock } from "./locks.ts";
 import type { Clock, IdSource } from "../support/clock.ts";
 import { APPROVE_LOCK_WAIT_MS, DEFAULT_APPROVAL_TTL_SECONDS } from "../policy/constants.ts";
 

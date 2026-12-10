@@ -1,5 +1,5 @@
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative as relativePath, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AppliedChange, Attestation, PatchPlan, PolicySnapshot } from "../contracts/schema.ts";
 import type { RepositoryBinding } from "../contracts/schema.ts";
@@ -16,27 +16,13 @@ import type { PatchRule } from "./eligibility.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
 import { rootIdentityHash } from "../scan/binding.ts";
 import { collectDependencies } from "./dependencies.ts";
-import { clockOf, idsOf, isExpired } from "../support/clock.ts";
-import type { Clock, IdSource, RuntimeSeams } from "../support/clock.ts";
-import { DEFAULT_APPROVAL_TTL_SECONDS, STORE_WRITE_LOCK_WAIT_MS, WRITER_LEASE_STALE_MS } from "../policy/constants.ts";
-import {
-  LEASE_TOKEN_FILE,
-  acquireLock,
-  acquireStoreLock,
-  ageOf,
-  createLockDirectory,
-  leaseOwnerAlive,
-  readLeaseObservation,
-  removeEmptyLockDirectory,
-  releaseLock,
-  restorePath,
-  tightenLockPath,
-} from "./locks.ts";
-import type { LeaseObservation, StoreLock } from "./locks.ts";
+import { isExpired } from "../support/clock.ts";
+import type { Clock, IdSource } from "../support/clock.ts";
+import { DEFAULT_APPROVAL_TTL_SECONDS, STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
+import { acquireStoreLock, withWriterLease } from "./locks.ts";
 
-// Kept as a re-export because the approval path imports the store lock here.
-export { acquireStoreLock };
-export type { LeaseObservation, StoreLock };
+export { acquireStoreLock, takeOverWriterLease } from "./locks.ts";
+export type { LeaseObservation, StoreLock } from "./locks.ts";
 
 export interface ApplyOptions {
   readonly store: PatchStore;
@@ -119,127 +105,6 @@ function dependencyHashNow(binding: RepositoryBinding, workflowPath: string, tex
     // Bytes that cannot be parsed cannot match the approved dependency set.
     return "sha256:unparsable";
   }
-}
-
-/**
- * Serialize ci-diet writers with a directory lease.
- *
- * Two concurrent applies could interleave their backup and rename steps; the
- * lease makes the read-backup-replace sequence single-writer without depending
- * on platform file locking. A stale lease (a crashed process) expires by mtime,
- * and its owner process must be gone before anyone takes it over.
- *
- * Every mutation of the lease path happens while holding a short-lived claim
- * lock (a sibling directory): creating the lease, replacing a stale lease and
- * releasing are all serialized by it. The takeover therefore never moves a
- * lease path that another writer may be about to claim: it re-reads the lease
- * under the claim and leaves a live lease exactly where it is.
- */
-function withWriterLease<T>(store: PatchStore, run: () => Promise<T>, seams?: RuntimeSeams): Promise<T> {
-  const lockRoot = join(store.root, "locks");
-  const lease = join(lockRoot, "writer");
-  createLockDirectory(lockRoot);
-  const clock = clockOf(seams);
-  const ids = idsOf(seams);
-  const token = "lease_" + process.pid.toString(36) + "_" + clock.now().getTime().toString(36) + "_" + ids.suffix(8);
-  acquireWriterLease(lockRoot, lease, token, seams);
-  return (async () => {
-    try {
-      return await run();
-    } finally {
-      releaseWriterLease(lease, token);
-    }
-  })();
-}
-
-function acquireWriterLease(lockRoot: string, lease: string, token: string, seams?: RuntimeSeams): void {
-  const clock = clockOf(seams);
-  // Heartbeat-free contention: a second writer fails fast instead of waiting.
-  const claim = acquireLock(lockRoot, "writer", 0, "WRITE_CONFLICT: another ci-diet writer holds the workspace", seams);
-  try {
-    try {
-      createWriterLease(lease, token);
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") throw error;
-    }
-    const observed = readLeaseObservation(lease);
-    if (observed === null) {
-      // A lease directory without an owner token is a crash leftover. Under the
-      // claim nobody else can create a lease, but only an old leftover is safe
-      // to remove: a very recent one may be mid-create by an older writer.
-      const age = ageOf(lease, clock);
-      if (age !== null && age > WRITER_LEASE_STALE_MS && removeEmptyLockDirectory(lease)) {
-        createWriterLease(lease, token);
-        return;
-      }
-      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
-    }
-    if (clock.now().getTime() - observed.mtimeMs <= WRITER_LEASE_STALE_MS || leaseOwnerAlive(observed.owner)) {
-      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
-    }
-    removeStaleWriterLease(lease, observed, token);
-    createWriterLease(lease, token);
-  } finally {
-    claim.release();
-  }
-}
-
-/** Move one observed-stale lease aside, verifying it under the writer claim. */
-function removeStaleWriterLease(lease: string, observed: LeaseObservation, token: string): void {
-  const trash = lease + ".stale-" + token;
-  try {
-    renameSync(lease, trash);
-  } catch (error) {
-    if ((error as { code?: string }).code === "ENOENT") return;
-    throw new Error("WRITE_CONFLICT: another ci-diet writer is taking over the lease");
-  }
-  const moved = readLeaseObservation(trash);
-  if (moved === null || moved.owner !== observed.owner || leaseOwnerAlive(moved.owner)) {
-    // Never delete a lease that turned out to have a live owner.
-    restorePath(trash, lease);
-    throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
-  }
-  rmSync(trash, { recursive: true, force: true });
-}
-
-/**
- * Exported so the lease-race test can replay the takeover decision directly.
- * The decision is taken under the writer claim, exactly like a real acquire, so
- * a lease that changed owner after it was observed is never moved.
- */
-export function takeOverWriterLease(lease: string, token: string, observed: LeaseObservation, seams?: RuntimeSeams): void {
-  const claim = acquireLock(dirname(lease), "writer", 0, "WRITE_CONFLICT: another ci-diet writer holds the workspace", seams);
-  try {
-    const current = readLeaseObservation(lease);
-    if (current === null) return;
-    if (current.owner !== observed.owner || leaseOwnerAlive(current.owner)) {
-      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
-    }
-    removeStaleWriterLease(lease, current, token);
-    createWriterLease(lease, token);
-  } finally {
-    claim.release();
-  }
-}
-
-function createWriterLease(lease: string, token: string): void {
-  mkdirSync(lease);
-  tightenLockPath(lease, 0o700);
-  try {
-    writeFileSync(join(lease, LEASE_TOKEN_FILE), token, { encoding: "utf8", flag: "wx", mode: 0o600 });
-  } catch (error) {
-    // Clean up only while empty: a resumed creator may have published its token
-    // into this path, and failure must never erase that owner's exclusion.
-    try { removeEmptyLockDirectory(lease); } catch { /* Preserve the owner write error. */ }
-    throw error;
-  }
-}
-
-function releaseWriterLease(lease: string, token: string): void {
-  // Never move a lease that is not ours: if the owner token changed, the path
-  // belongs to someone else and must stay where other writers can see it.
-  releaseLock(lease, token);
 }
 
 async function replaceAtomically(path: string, text: string, mode: number, expectedHash: string, binding: RepositoryBinding, signal?: AbortSignal): Promise<string> {

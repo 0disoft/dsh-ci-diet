@@ -1,8 +1,8 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { clockOf, idsOf } from "../support/clock.ts";
-import type { Clock, RuntimeSeams } from "../support/clock.ts";
-import { CLAIM_POLL_MS, LEASE_CLAIM_STALE_MS, STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
+import type { Clock, IdSource, RuntimeSeams } from "../support/clock.ts";
+import { CLAIM_POLL_MS, LEASE_CLAIM_STALE_MS, STORE_WRITE_LOCK_WAIT_MS, WRITER_LEASE_STALE_MS } from "../policy/constants.ts";
 
 export const LEASE_TOKEN_FILE = "owner";
 
@@ -19,6 +19,10 @@ export interface LeaseObservation {
 
 export interface StoreLock {
   release(): void;
+}
+
+function createLeaseToken(clock: Clock, ids: IdSource): string {
+  return "lease_" + process.pid.toString(36) + "_" + clock.now().getTime().toString(36) + "_" + ids.suffix(8);
 }
 
 /** Tokens are lease_<pid base36>_<created base36>_<random>. */
@@ -60,7 +64,7 @@ export function acquireLock(lockRoot: string, name: string, waitMs: number, mess
   const ids = idsOf(seams);
   // The token must stay parseable by leaseOwnerAlive: a claim left behind by a
   // crashed process is broken immediately, not held until its mtime expires.
-  const token = "lease_" + process.pid.toString(36) + "_" + clock.now().getTime().toString(36) + "_" + ids.suffix(8);
+  const token = createLeaseToken(clock, ids);
   const deadline = clock.now().getTime() + waitMs;
   for (;;) {
     const acquired = tryClaim(path, token, message);
@@ -88,7 +92,7 @@ export function acquireLock(lockRoot: string, name: string, waitMs: number, mess
 
 function tryClaim(path: string, token: string, message: string): StoreLock | null {
   try {
-    createClaim(path, token);
+    createOwnedLock(path, token);
     return { release: () => releaseLock(path, token) };
   } catch (error) {
     if ((error as { code?: string }).code !== "EEXIST") throw new Error(message);
@@ -118,6 +122,108 @@ export function withStoreWriteLock<T>(store: LockRoot, run: () => T, seams?: Run
     return run();
   } finally {
     lock.release();
+  }
+}
+
+/**
+ * Serialize ci-diet writers with a directory lease.
+ *
+ * Two concurrent applies could interleave their backup and rename steps; the
+ * lease makes the read-backup-replace sequence single-writer without depending
+ * on platform file locking. A stale lease (a crashed process) expires by mtime,
+ * and its owner process must be gone before anyone takes it over.
+ *
+ * Every mutation of the lease path happens while holding a short-lived claim
+ * lock (a sibling directory): creating the lease, replacing a stale lease and
+ * releasing are all serialized by it. The takeover therefore never moves a
+ * lease path that another writer may be about to claim: it re-reads the lease
+ * under the claim and leaves a live lease exactly where it is.
+ */
+export function withWriterLease<T>(store: LockRoot, run: () => Promise<T>, seams?: RuntimeSeams): Promise<T> {
+  const lockRoot = join(store.root, "locks");
+  const lease = join(lockRoot, "writer");
+  createLockDirectory(lockRoot);
+  const clock = clockOf(seams);
+  const ids = idsOf(seams);
+  const token = createLeaseToken(clock, ids);
+  acquireWriterLease(lockRoot, lease, token, seams);
+  return (async () => {
+    try {
+      return await run();
+    } finally {
+      releaseLock(lease, token);
+    }
+  })();
+}
+
+function acquireWriterLease(lockRoot: string, lease: string, token: string, seams?: RuntimeSeams): void {
+  const clock = clockOf(seams);
+  // Heartbeat-free contention: a second writer fails fast instead of waiting.
+  const claim = acquireLock(lockRoot, "writer", 0, "WRITE_CONFLICT: another ci-diet writer holds the workspace", seams);
+  try {
+    try {
+      createOwnedLock(lease, token);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST") throw error;
+    }
+    const observed = readLeaseObservation(lease);
+    if (observed === null) {
+      // A lease directory without an owner token is a crash leftover. Under the
+      // claim nobody else can create a lease, but only an old leftover is safe
+      // to remove: a very recent one may be mid-create by an older writer.
+      const age = ageOf(lease, clock);
+      if (age !== null && age > WRITER_LEASE_STALE_MS && removeEmptyLockDirectory(lease)) {
+        createOwnedLock(lease, token);
+        return;
+      }
+      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
+    }
+    if (clock.now().getTime() - observed.mtimeMs <= WRITER_LEASE_STALE_MS || leaseOwnerAlive(observed.owner)) {
+      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
+    }
+    removeStaleWriterLease(lease, observed, token);
+    createOwnedLock(lease, token);
+  } finally {
+    claim.release();
+  }
+}
+
+/** Move one observed-stale lease aside, verifying it under the writer claim. */
+function removeStaleWriterLease(lease: string, observed: LeaseObservation, token: string): void {
+  const trash = lease + ".stale-" + token;
+  try {
+    renameSync(lease, trash);
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return;
+    throw new Error("WRITE_CONFLICT: another ci-diet writer is taking over the lease");
+  }
+  const moved = readLeaseObservation(trash);
+  if (moved === null || moved.owner !== observed.owner || leaseOwnerAlive(moved.owner)) {
+    // Never delete a lease that turned out to have a live owner.
+    restorePath(trash, lease);
+    throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
+  }
+  rmSync(trash, { recursive: true, force: true });
+}
+
+/**
+ * Exported so the lease-race test can replay the takeover decision directly.
+ * The decision is taken under the writer claim, exactly like a real acquire, so
+ * a lease that changed owner after it was observed is never moved.
+ */
+export function takeOverWriterLease(lease: string, token: string, observed: LeaseObservation, seams?: RuntimeSeams): void {
+  const claim = acquireLock(dirname(lease), "writer", 0, "WRITE_CONFLICT: another ci-diet writer holds the workspace", seams);
+  try {
+    const current = readLeaseObservation(lease);
+    if (current === null) return;
+    if (current.owner !== observed.owner || leaseOwnerAlive(current.owner)) {
+      throw new Error("WRITE_CONFLICT: another ci-diet writer holds the workspace");
+    }
+    removeStaleWriterLease(lease, current, token);
+    createOwnedLock(lease, token);
+  } finally {
+    claim.release();
   }
 }
 
@@ -153,7 +259,7 @@ export function ageOf(path: string, clock: Clock): number | null {
   }
 }
 
-function createClaim(path: string, token: string): void {
+function createOwnedLock(path: string, token: string): void {
   mkdirSync(path);
   tightenLockPath(path, 0o700);
   try {
