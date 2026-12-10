@@ -35,7 +35,8 @@ const WORKFLOW = [
 ].join("\n");
 
 function workspace(text: string): { root: string; path: string; file: string } {
-  const root = mkdtempSync(join(tmpdir(), "ci-diet-apply-"));
+  // The workspace binding uses the canonical path, which can differ from the temporary path on Windows.
+  const root = fs.realpathSync.native(mkdtempSync(join(tmpdir(), "ci-diet-apply-")));
   const dir = join(root, ".github", "workflows");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "ci.yml");
