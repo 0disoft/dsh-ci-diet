@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -245,6 +245,30 @@ test("CLI hides a saved plan diff after the workflow is deleted", async () => {
   const json = await cli(["plans", "--plan", planId, "--state-dir", stateDir, "--json"], root);
   assert.equal(json.status, 3, json.stderr);
   assert.equal((JSON.parse(json.stdout) as { planId: string }).planId, planId);
+});
+
+test("CLI declines to preview a workflow redirected outside the recorded workspace", { skip: process.platform === "win32" }, async (t) => {
+  const { root, file } = makeRepo();
+  const unrelated = makeRepo("# unrelated fixture\n");
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(unrelated.root, { recursive: true, force: true });
+  });
+  const stateDir = join(root, ".state");
+  seed(root, stateDir);
+  const planned = await cli(
+    ["plan", "--rule", "CD001", "--cwd", root, "--state-dir", stateDir, "--claims", "ci-only,replace-safe", "--json"],
+    root,
+  );
+  assert.equal(planned.status, 0, planned.stderr);
+  const planId = (JSON.parse(planned.stdout) as { planId: string }).planId;
+  rmSync(file);
+  symlinkSync(unrelated.file, file);
+
+  const shown = await cli(["plans", "--plan", planId, "--state-dir", stateDir], root);
+  assert.equal(shown.status, 3, shown.stderr);
+  assert.match(shown.stdout, /no longer available/);
+  assert.doesNotMatch(shown.stdout, /Proposed change:/);
 });
 
 test("CLI enforces apply.allowedRules for plan and apply", async () => {

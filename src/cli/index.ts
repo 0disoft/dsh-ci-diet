@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { systemClock } from "../core/support/clock.ts";
 import type { Clock } from "../core/support/clock.ts";
 import { RULE_IDS } from "../core/model/domain.ts";
 import type { RuleId } from "../core/model/domain.ts";
 import { runStaticScan } from "../core/scan/scan.ts";
-import { createLocalBinding, lookupGithubRemote } from "../core/scan/binding.ts";
+import { createLocalBinding, lookupGithubRemote, rootIdentityHash } from "../core/scan/binding.ts";
 import { discoverWorkflows } from "../core/scan/discover.ts";
 import { parseWorkflow } from "../core/workflow/parse.ts";
 import { syncRepositoryHistory } from "../core/history/sync.ts";
@@ -32,7 +32,7 @@ import type { PlanMeta } from "../core/patch/store.ts";
 import { findFindingForRequest, targetReasons } from "../core/patch/target.ts";
 import type { PlanRequest } from "../core/patch/target.ts";
 import { approvePlan, approvalConfirmation } from "../core/patch/approval.ts";
-import { applyPlan, revertChange } from "../core/patch/apply.ts";
+import { applyPlan, resolveWorkflowFile, revertChange } from "../core/patch/apply.ts";
 import { renderHtmlReport } from "../core/report/html.ts";
 import { localizedFinding } from "../core/report/localize.ts";
 import { resolveRequestedLocale } from "../shared/i18n/host.ts";
@@ -827,7 +827,10 @@ function plansList(options: Options, locale: Locale): number {
     let source: string | null = null;
     if (binding !== null) {
       try {
-        source = readFileSync(join(binding.workspaceRoot, payload.workflowPath), "utf8");
+        if (rootIdentityHash(binding.workspaceRoot) === binding.rootIdentityHash) {
+          const file = resolveWorkflowFile(binding, payload.workflowPath);
+          if (lstatSync(file).isFile()) source = readFileSync(file, "utf8");
+        }
       } catch {
         source = null;
       }
