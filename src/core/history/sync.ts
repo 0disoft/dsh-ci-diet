@@ -5,7 +5,7 @@ import type { WorkflowDefinition } from "../workflow/model.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
 import { RequestBudget } from "../../adapters/github/budget.ts";
 import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/transport.ts";
-import { GitHubClient } from "../../adapters/github/client.ts";
+import { GitHubClient, MAX_CONTENT_BYTES } from "../../adapters/github/client.ts";
 import type { GitHubRun } from "../../adapters/github/client.ts";
 import { durationMillisBetween, skuForLabels } from "./model.ts";
 import { DEFAULT_SYNC_DEADLINE_MS } from "../policy/constants.ts";
@@ -16,6 +16,7 @@ import type { ArtifactRecord, HistoryBundle, HistoryJob, HistoryPull, HistoryRun
 const PAGE_SIZE = 100;
 const JOB_PAGE_SIZE = 100;
 const MAX_ARTIFACT_PAGES = 3;
+const MAX_CACHED_WORKFLOW_SOURCES = 16;
 
 export interface SyncResult {
   readonly history: HistoryBundle;
@@ -68,6 +69,29 @@ function workflowFilePath(run: GitHubRun, knownPaths: ReadonlyMap<number, string
   // filename that genuinely contains "@" (or a path with no ref suffix) is not mangled.
   const listed = run.workflow_id === undefined ? undefined : knownPaths.get(run.workflow_id);
   return listed ?? splitWorkflowRef(run.path, run.head_branch);
+}
+
+/** Reuse parsed definitions across refs without keeping every source in memory. */
+function cachedWorkflowParser(): typeof parseWorkflow {
+  const sources = new Map<string, Map<string, WorkflowDefinition>>();
+  return (path, text) => {
+    if (text.length > MAX_CONTENT_BYTES) return parseWorkflow(path, text);
+    let paths = sources.get(text);
+    const existing = paths?.get(path);
+    if (existing !== undefined) return existing;
+
+    const definition = parseWorkflow(path, text);
+    if (paths === undefined) {
+      paths = new Map();
+      sources.set(text, paths);
+      if (sources.size > MAX_CACHED_WORKFLOW_SOURCES) {
+        const oldest = sources.keys().next();
+        if (!oldest.done) sources.delete(oldest.value);
+      }
+    }
+    paths.set(path, definition);
+    return definition;
+  };
 }
 
 export interface SyncOptions {
@@ -315,11 +339,12 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal): Promis
       pendingDefinitions.set(key, { key, path: entry.workflowPath, sha: entry.run.head_sha, firstRun: entry.run });
     }
   }
+  const parseDefinition = cachedWorkflowParser();
   const resolvedDefinitions = await mapWithConcurrency([...pendingDefinitions.values()], concurrency, async (work) => {
     signal?.throwIfAborted();
     try {
       const content = await effectiveClient.contents(work.path, work.sha);
-      return { key: work.key, definition: content === null ? null : parseWorkflow(work.path, content.text), scope: null };
+      return { key: work.key, definition: content === null ? null : parseDefinition(work.path, content.text), scope: null };
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof GitHubError && error.code === "AUTH_REQUIRED") throw error;

@@ -200,6 +200,38 @@ test("stops a collection that outlives its deadline", async () => {
   );
 });
 
+test("immutable workflow reads share parsing only when their path and source match", async () => {
+  const path = ".github/workflows/ci.yml", moved = ".github/workflows/other.yml";
+  const refs = ["1", "2", "3", "4"].map((digit) => digit.repeat(40));
+  const transport = fakeTransport();
+  const original = transport.get.bind(transport);
+  const fetched = new Set<string>();
+  transport.get = async (request, family) => {
+    if (request.path.endsWith("/actions/runs")) {
+      const workflow_runs = refs.map((sha, index) => ({ id: 100 + index, path: index === 3 ? moved : path, name: "CI",
+        head_sha: sha, head_branch: "main", event: "push", run_attempt: 1, conclusion: "success", status: "completed",
+        created_at: "2026-10-19T10:00:00Z", pull_requests: [] }));
+      return response({ total_count: workflow_runs.length, workflow_runs });
+    }
+    if (request.path.includes("/contents/")) {
+      const ref = request.query?.ref;
+      assert.ok(ref && refs.includes(ref));
+      fetched.add(ref);
+      const text = ref === refs[2] ? WORKFLOW + "# changed source\n" : WORKFLOW;
+      return response({ type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") });
+    }
+    return original(request, family);
+  };
+  const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport });
+  const [first, duplicate, changed, other] = history.runs.map((run) => run.definition);
+  assert.ok(first && duplicate && changed && other);
+  assert.equal(first, duplicate);
+  assert.notEqual(changed.sha256, first.sha256);
+  assert.equal(other.sha256, first.sha256);
+  assert.equal(other.path, moved);
+  assert.deepEqual([...fetched].sort(), refs);
+});
+
 test("marks changed files partial when pull request files are denied", async () => {
   const result = await syncRepositoryHistory({
     owner: "o",
