@@ -202,6 +202,24 @@ describe("patch edits", () => {
     });
   }
 
+  for (const newline of ["\n", "\r\n"] as const) {
+    it("inserts retention after a multiline path without touching the next step (" + JSON.stringify(newline) + ")", () => {
+      const upload = ["on: push", "jobs:", "  upload:", "    runs-on: ubuntu-latest", "    steps:",
+        "      - uses: actions/upload-artifact@v4", "        with:", "          path: |+",
+        "            dist/", "            coverage/", ""];
+      const nextStep = ["      - run: echo done", ""];
+      const text = [...upload, ...nextStep].join(newline);
+      const definition = parseWorkflow(".github/workflows/ci.yml", text);
+      const job = definition.jobs[0];
+      const step = job?.steps[0];
+      assert.ok(job && step);
+      const { edit } = planRetentionEdit(text, job, step, 7);
+      assert.ok(edit);
+      const { resultText } = previewEdits(definition, text, [edit], { days: 7 });
+      assert.equal(resultText, [...upload, "          retention-days: 7", ...nextStep].join(newline));
+    });
+  }
+
   it("adds a parent with mapping when uses is not the first step key", () => {
     const text = [
       "on: push",

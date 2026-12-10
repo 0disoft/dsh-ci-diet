@@ -199,16 +199,20 @@ export function planRetentionEdit(text: string, job: WorkflowJob, step: Workflow
       return { edit: null, error: { code: "EDIT_AMBIGUOUS", detail: "with mapping has no scalar entries" } };
     }
     if (last.valueRange === null) {
-      return { edit: null, error: { code: "EDIT_AMBIGUOUS", detail: "last with entry has no single-line value range" } };
+      return { edit: null, error: { code: "EDIT_AMBIGUOUS", detail: "last with entry has no value range" } };
     }
     const indent = indentAt(buffer, last.keyRange.startByte);
-    const end = beforeLineBreak(buffer, last.valueRange.endByte);
+    const valueEnd = last.valueRange.endByte;
+    // The range of a block scalar can already include its final line break.
+    const afterLineBreak = buffer[valueEnd - 1] === 0x0a;
+    const end = afterLineBreak ? valueEnd : beforeLineBreak(buffer, valueEnd);
+    const property = indent + "retention-days: " + String(days);
     return {
       edit: {
         kind: "insertScalar",
         startByte: end,
         endByte: end,
-        replacementUtf8: newline + indent + "retention-days: " + String(days),
+        replacementUtf8: afterLineBreak ? property + newline : newline + property,
         semanticPath,
         ruleId: "CD008",
       },
