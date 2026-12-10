@@ -2,7 +2,8 @@ import { digestOf } from "../../shared/cdj1.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { unknownSeconds } from "../savings/metrics.ts";
 import { RULE_VERSION } from "../version.ts";
-import { npmCacheDependencies, downloadCacheTargets } from "./npm-cache.ts";
+import { npmCacheDependencies } from "./npm-cache.ts";
+import { downloadCacheTargets } from "./cache-targets.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule } from "./types.ts";
 

@@ -6,7 +6,8 @@ import type { PreToolDecision, ToolExecution } from "@deepseek-ai/dsh-tools";
 import { digestOf } from "../../shared/cdj1.ts";
 import { discoverWorkflows } from "../../core/scan/discover.ts";
 import { parseWorkflow } from "../../core/workflow/parse.ts";
-import { npmCacheDependencies, downloadCacheTargets } from "../../core/rules/npm-cache.ts";
+import { npmCacheDependencies } from "../../core/rules/npm-cache.ts";
+import { downloadCacheTargets } from "../../core/rules/cache-targets.ts";
 import type { RuleId } from "../../core/model/domain.ts";
 
 /** Only literal commands; substitutions, heredocs, pipelines and script wrappers stay untouched. */

@@ -10,7 +10,8 @@ import { buildPatchPlan, buildPolicySnapshots, dependencyHashOf } from "./plan.t
 import { createAttestation } from "./attestation.ts";
 import { collectDependencies } from "./dependencies.ts";
 import { planConcurrencyEdit, planRetentionEdit, planTimeoutEdit, planNpmCacheEdit } from "./edits.ts";
-import { npmCacheDependencies, downloadCacheTargets } from "../rules/npm-cache.ts";
+import { npmCacheDependencies } from "../rules/npm-cache.ts";
+import { downloadCacheTargets } from "../rules/cache-targets.ts";
 
 /** Why a requested patch plan could not be built. Callers map these to their own surface. */
 export type RequestPlanBlocker =

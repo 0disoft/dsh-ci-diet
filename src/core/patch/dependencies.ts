@@ -1,4 +1,5 @@
-import { npmCacheDependencies, downloadCacheTargets } from "../rules/npm-cache.ts";
+import { npmCacheDependencies } from "../rules/npm-cache.ts";
+import { downloadCacheTargets } from "../rules/cache-targets.ts";
 import { createHash } from "node:crypto";
 import { existsSync, opendirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";

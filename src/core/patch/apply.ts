@@ -9,7 +9,7 @@ import { PatchStore, textHash } from "./store.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import type { ApprovalNonce, StoredPlan } from "./store.ts";
 import { buildPolicySnapshots } from "./plan.ts";
-import { downloadCacheTargets } from "../rules/npm-cache.ts";
+import { downloadCacheTargets } from "../rules/cache-targets.ts";
 import { concurrencyGroup, planNpmCacheEdit, semanticCheck } from "./edits.ts";
 import { semanticProblems } from "./semantic.ts";
 import type { PatchRule } from "./eligibility.ts";

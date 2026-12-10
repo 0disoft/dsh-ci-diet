@@ -1,4 +1,3 @@
-import { bunCacheTargets } from "./bun-cache.ts";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -103,8 +102,4 @@ export function npmCacheDependencies(root: string, target: Pick<NpmCacheTarget, 
       return { ref, sha256: "sha256:" + sha256Hex(bytes.toString("utf8")) };
     });
   } catch { return null; }
-}
-
-export function downloadCacheTargets(workflow: WorkflowDefinition, root?: string): NpmCacheTarget[] {
-  return [...npmCacheTargets(workflow, root), ...bunCacheTargets(workflow, root)];
 }
