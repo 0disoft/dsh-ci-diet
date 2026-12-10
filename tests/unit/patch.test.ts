@@ -111,6 +111,22 @@ describe("patch edits", () => {
     assert.equal(reparsed.jobs[1]?.timeoutMinutes, null);
   });
 
+  for (const [newline, indent] of [["\n", "    "], ["\r\n", "      "]] as const) {
+    it("inserts a timeout before top-level keys after the last job (" + indent.length + " spaces)", () => {
+      const jobLines = ["name: 빌드", "on: pull_request", "jobs:", "  build:",
+        indent + "runs-on: ubuntu-latest", indent + "steps:", indent + "  - run: |+", indent + "      echo hello", "", ""];
+      const topLevel = ["env:", "  PROJECT: example", "permissions:", "  contents: read", ""];
+      const text = [...jobLines, ...topLevel].join(newline);
+      const definition = parseWorkflow(".github/workflows/ci.yml", text);
+      const job = definition.jobs[0];
+      assert.ok(job);
+      const { edit } = planTimeoutEdit(text, definition, job, 20);
+      assert.ok(edit);
+      const { resultText } = previewEdits(definition, text, [edit], { minutes: 20 });
+      assert.equal(resultText, [...jobLines, indent + "timeout-minutes: 20", ...topLevel].join(newline));
+    });
+  }
+
   it("adds retention-days inside an existing with mapping", () => {
     const definition = workflow();
     const job = definition.jobs.find((candidate) => candidate.key === "upload");

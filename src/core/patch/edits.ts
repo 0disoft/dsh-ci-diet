@@ -1,6 +1,7 @@
 import { bunCacheEdit } from "../rules/bun-cache.ts";
 import type { NpmCacheTarget } from "../rules/npm-cache.ts";
 import { Buffer } from "node:buffer";
+import { isMap, isScalar, parseDocument } from "yaml";
 import { sha256Hex } from "../../shared/cdj1.ts";
 import type { ByteEdit } from "../contracts/schema.ts";
 import type { WorkflowDefinition, WorkflowJob, WorkflowStep } from "../workflow/model.ts";
@@ -81,27 +82,6 @@ function newlineStyle(text: string): string {
   return crlf > 0 && crlf * 2 >= lf ? "\r\n" : "\n";
 }
 
-function endOfPreviousContentLine(buffer: Buffer, offset: number): number {
-  let end = Math.min(Math.max(offset, 0), buffer.length);
-  while (end > 0) {
-    while (end > 0 && (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)) end -= 1;
-    const start = lineStartOf(buffer, end);
-    if (end > start) return end;
-    end = start;
-  }
-  return 0;
-}
-
-/** End of the last non-blank line that belongs to one job. */
-function jobRegionEnd(buffer: Buffer, workflow: WorkflowDefinition, job: WorkflowJob): number {
-  const index = workflow.jobs.findIndex((candidate) => candidate.key === job.key);
-  const next = index === -1 ? undefined : workflow.jobs[index + 1];
-  if (next !== undefined) {
-    return endOfPreviousContentLine(buffer, lineStartOf(buffer, next.keyRange.startByte));
-  }
-  return endOfPreviousContentLine(buffer, buffer.length);
-}
-
 export function planConcurrencyEdit(
   text: string,
   workflow: WorkflowDefinition,
@@ -147,9 +127,20 @@ export function planTimeoutEdit(text: string, workflow: WorkflowDefinition, job:
       error: null,
     };
   }
-  const indent = indentAt(buffer, job.keyRange.startByte);
-  const end = jobRegionEnd(buffer, workflow, job);
-  const replacement = newline + indent + "  timeout-minutes: " + String(minutes);
+  // The source range ends at the job mapping, even when the last job is
+  // followed by top-level keys. Keep padding inside a block scalar intact.
+  const mapping = parseDocument(text, { prettyErrors: false }).getIn(["jobs", job.key], true);
+  const firstKey = isMap(mapping) ? mapping.items[0]?.key : undefined;
+  if (workflow.parseError !== null || !isMap(mapping) || mapping.flow || mapping.range == null
+    || !isScalar(firstKey) || firstKey.range == null) {
+    return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "timeout insertion requires a block job mapping" } };
+  }
+  const indentation = indentAt(buffer, Buffer.byteLength(text.slice(0, firstKey.range[0]), "utf8"));
+  const boundary = Buffer.byteLength(text.slice(0, mapping.range[2]), "utf8");
+  const afterLineBreak = buffer[boundary - 1] === 0x0a;
+  const end = afterLineBreak ? boundary : beforeLineBreak(buffer, boundary);
+  const property = indentation + "timeout-minutes: " + String(minutes);
+  const replacement = afterLineBreak ? property + newline : newline + property;
   return {
     edit: {
       kind: "insertScalar",
