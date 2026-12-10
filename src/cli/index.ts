@@ -1121,6 +1121,12 @@ function usageMessage(error: UsageError, argv: readonly string[]): string {
 }
 
 function mapError(error: unknown, t: ReturnType<typeof createTranslator>): number {
+  const profileError = "PORTFOLIO_PROFILE_INVALID";
+  // The profile loader may wrap a parser message containing file contents.
+  if (error instanceof ConfigFileError && error.message.startsWith(profileError + ": ")) {
+    writeErr(t("error.SCHEMA_INVALID") + " " + profileError + "\n");
+    return EXIT_SCHEMA;
+  }
   if (error instanceof ContractViolationError || error instanceof StoreCorruptionError) {
     writeErr(t("error.SCHEMA_INVALID") + " " + error.message + "\n");
     return EXIT_SCHEMA;
