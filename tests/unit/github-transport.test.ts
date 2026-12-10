@@ -399,6 +399,27 @@ describe("gh transport", () => {
     assert.deepEqual(waits, []);
   });
 
+  it("waits for Retry-After on a 503 before retrying", async () => {
+    const { runner, calls } = runnerFrom(httpResponse(503, null, { "retry-after": "2" }), httpResponse(200, { ok: true }));
+    const waits: number[] = [];
+    const transport = new GhTransport({ budget: budget(), runner, maxRetryWaitMs: 5_000,
+      sleep: async (milliseconds) => { waits.push(milliseconds); } });
+    assert.equal((await transport.get({ path: "/repos/owner/repo" }, "discovery")).status, 200);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(waits, [2_000]);
+  });
+
+  it("keeps the 503 error when Retry-After exceeds the wait limit", async () => {
+    const { runner, calls } = runnerFrom(httpResponse(503, null, { "retry-after": "2" }), httpResponse(200, { ok: true }));
+    const waits: number[] = [];
+    const transport = new GhTransport({ budget: budget(), runner, maxRetryWaitMs: 1_000,
+      sleep: async (milliseconds) => { waits.push(milliseconds); } });
+    await assert.rejects(transport.get({ path: "/repos/owner/repo" }, "discovery"),
+      (error: unknown) => error instanceof GitHubError && error.code === "NETWORK_ERROR" && error.status === 503 && error.retryAfterMs === 2_000);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(waits, []);
+  });
+
   it("classifies an unauthenticated gh response as a credential problem", async () => {
     const runner: GhRunner = async () => ({ exitCode: 0, stdout: "To get started with GitHub CLI, run: gh auth login", stderr: "" });
     const transport = new GhTransport({ budget: budget(), runner });

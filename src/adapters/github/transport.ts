@@ -215,7 +215,8 @@ function classify(status: number, headers: Readonly<Record<string, string>>, tex
     return new GitHubError("NETWORK_ERROR", "gh could not complete the request; check the network and proxy settings", 0, detail);
   }
   if (status === 429) return new GitHubError("RATE_LIMITED", "GitHub secondary rate limit hit", 429, detail, retryAfterFromHeaders(headers));
-  return new GitHubError("NETWORK_ERROR", "unexpected GitHub response: HTTP " + String(status), status, detail);
+  const retryAfter = status === 503 ? parseRetryAfter(headers["retry-after"]) : null;
+  return new GitHubError("NETWORK_ERROR", "unexpected GitHub response: HTTP " + String(status), status, detail, retryAfter);
 }
 
 const MAX_BACKOFF_MS = 30_000;
