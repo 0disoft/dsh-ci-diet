@@ -59,8 +59,8 @@ export function loadConfigFile(path: string): Config {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (error) {
-    throw new ConfigFileError("CONFIG_INVALID: " + path + ": " + (error instanceof Error ? error.message : String(error)));
+  } catch {
+    throw new ConfigFileError("CONFIG_INVALID: " + path + ": invalid JSON");
   }
   const merged = mergeConfig(DEFAULT_CONFIG, parsed);
   try {
