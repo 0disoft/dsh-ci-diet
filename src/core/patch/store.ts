@@ -1002,8 +1002,8 @@ export class PatchStore {
     this.writeJson(this.path("cache", "effect-" + requireId(change.changeId, "changeId") + ".json"), saved);
   }
 
-  readMeasurement(changeId: string): SavedMeasurement | null {
-    const change = this.readChange(changeId);
+  readMeasurement(changeId: string, knownChange?: AppliedChange): SavedMeasurement | null {
+    const change = knownChange?.changeId === changeId ? knownChange : this.readChange(changeId);
     if (change === null) return null;
     try { return savedMeasurementOf(change, this.readJson<unknown>(this.path("cache", "effect-" + requireId(changeId, "changeId") + ".json"))); }
     catch { return null; } // A missing/corrupt measurement never blocks approval or recovery.

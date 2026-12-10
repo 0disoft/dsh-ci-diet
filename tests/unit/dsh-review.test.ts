@@ -167,6 +167,41 @@ test("review reads each workflow once per load and refreshes before approval", a
   }
 });
 
+test("loading the review validates each change journal once while looking up measurements", async (t) => {
+  const f = fixture(t);
+  await f.call("approve", { id: f.plan.planId, confirmation: f.plan.planDigest.slice(-12) });
+  const applied = await f.call("apply", { id: f.plan.planId });
+  assert.ok("change" in applied && applied.change !== null);
+  const changeIds = [applied.change.changeId];
+  for (let index = 0; index < 31; index++) {
+    const changeId = "c_" + index.toString(16).padStart(16, "0");
+    changeIds.push(changeId);
+    f.store.saveChange({ ...applied.change, changeId });
+  }
+
+  const journalPaths = new Set(changeIds.map((id) => join(f.stateDir, "changes", id + ".json")));
+  const measurementPaths = new Set(changeIds.map((id) => join(f.stateDir, "cache", "effect-" + id + ".json")));
+  const journalReads = new Map<string, number>(), measurementReads = new Set<string>();
+  const read = fs.readFileSync;
+  const spy = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
+    const path = String(args[0]);
+    if (journalPaths.has(path)) journalReads.set(path, (journalReads.get(path) ?? 0) + 1);
+    if (measurementPaths.has(path)) measurementReads.add(path);
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const view = await f.call("load");
+    assert.ok("changes" in view && view.changes !== undefined);
+    assert.deepEqual(view.changes.map(({ changeId }) => changeId).sort(), changeIds.sort());
+    assert.deepEqual(journalReads, new Map([...journalPaths].map((path) => [path, 1])));
+    assert.deepEqual(measurementReads, measurementPaths);
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("review reloads coverage metadata for approval and apply and fails closed when missing or malformed", async (t) => {
   const f = fixture(t);
   await f.call("load");

@@ -139,7 +139,8 @@ export class ReviewService {
         plans: binding === null ? [] : reader.listPlans().filter(({ plan }) => plan.payload.bindingId === binding.bindingId)
           .map((stored) => this.preview(reader, stored, settings, new Date(), readSource!, usedPlans)),
         changes: changes
-          .map(({ changeId, workflowPath, state }) => ({ changeId, workflowPath, state, measurement: reviewMeasurement(reader.readMeasurement(changeId)) })) };
+          .map((change) => ({ changeId: change.changeId, workflowPath: change.workflowPath, state: change.state,
+            measurement: reviewMeasurement(reader.readMeasurement(change.changeId, change)) })) };
     }
     if (request.action === "measure") {
       if (!settings.engine.networkEnabled) throw new Error("NETWORK_DISABLED");
