@@ -166,6 +166,26 @@ test("compare CLI requires opt-in, writes standalone HTML and preserves an exist
   assert.equal(readFileSync(file, "utf8"), html);
 });
 
+test("compare reports a Git lookup failure separately from an absent origin", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-compare-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let stderr = "";
+  const context = { cwd: root, stdout: { write: () => {} }, stderr: { write: (value: string) => { stderr += value; } },
+    env: {}, clock: systemClock };
+  const mock = api();
+  const args = ["--before-run", "1", "--after-run", "2", "--network"];
+
+  assert.equal(await compareCommand([...args, "--cwd", "absent"], context, mock.runner), 1);
+  assert.match(stderr, /GITHUB_ORIGIN_LOOKUP_FAILED: .+/);
+  assert.doesNotMatch(stderr, /REPOSITORY_REQUIRED/);
+  assert.equal(mock.calls.length, 0);
+
+  stderr = "";
+  assert.equal(await compareCommand(args, context, mock.runner), 1);
+  assert.match(stderr, /REPOSITORY_REQUIRED/);
+  assert.equal(mock.calls.length, 0);
+});
+
 test("comparison HTML escapes remote content and uses no executable scripts", () => {
   const html = renderRunComparison(compareRuns({ ...before, jobs: [{ ...before.jobs[0]!, name: "<script>alert(1)</script>" }] }, after), "en");
   assert.ok(!html.includes("<script>"));

@@ -36,8 +36,12 @@ export async function compareCommand(argv: readonly string[], context: CliContex
     if (!["json", "html"].includes(format)) throw new Error("INVALID_FORMAT");
     if (!network) throw new Error("NETWORK_OPT_IN_REQUIRED:--network");
     if (repo === undefined) {
-      const remote = lookupGithubRemote(cwd);
-      if (remote.kind === "github") repo = remote.remote.fullName;
+      const lookup = lookupGithubRemote(cwd);
+      if (lookup.kind === "error") {
+        const detail = lookup.error instanceof Error ? lookup.error.message : String(lookup.error);
+        throw new Error("GITHUB_ORIGIN_LOOKUP_FAILED: " + detail, { cause: lookup.error });
+      }
+      if (lookup.kind === "github") repo = lookup.remote.fullName;
     }
     if (repo === undefined) throw new Error("REPOSITORY_REQUIRED:--repo");
     const deadline = withDeadline(context.signal, 60_000, "compare");
