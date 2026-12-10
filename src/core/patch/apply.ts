@@ -605,27 +605,34 @@ async function commitApply(
     throw error;
   }
 
-  // The bytes may have changed while the backup was written. Read again and
-  // refuse rather than overwrite a concurrent user edit.
-  const recheck = readFileSync(target, "utf8");
-  if (textHash(recheck) !== inspection.beforeHash) {
-    options.store.saveChange({ ...prepared, state: "NOT_APPLIED", updatedAt: iso(options.now) });
+  const notApplied: AppliedChange = { ...prepared, state: "NOT_APPLIED" };
+  const applying: AppliedChange = { ...prepared, state: "APPLYING" };
+  let mode: number | null = null;
+  try {
+    // Recheck the target after writing the backup. Journal APPLYING only after
+    // these reads succeed, and before the replacement can touch the file.
+    if (textHash(readFileSync(target, "utf8")) === inspection.beforeHash) {
+      mode = statSync(target).mode;
+      options.store.saveChange(applying);
+    }
+  } catch (error) {
+    try {
+      options.store.saveChange(notApplied);
+    } catch (journalError) {
+      // The journal can still reference the backup. Keep it for recovery.
+      throw new AggregateError([error, journalError], "RECOVERY_REQUIRED: " + changeId + ": " + String(error)
+        + " / could not record NOT_APPLIED: " + String(journalError));
+    }
+    discardBackup(options.store, changeId);
+    throw error;
+  }
+  if (mode === null) {
+    options.store.saveChange(notApplied);
     discardBackup(options.store, changeId);
     const warnings = options.store.appendSummaryEvent({ type: "source_changed_before_replace", planId: plan.planId, changeId }, options.now);
     return { state: "not_applied", reasons: ["SOURCE_HASH_MISMATCH"], change: null, resultText: null, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
-  // Journal the in-doubt state before touching the file, so a crash after the
-  // rename is recoverable from the journal instead of looking untouched.
-  const applying: AppliedChange = { ...prepared, state: "APPLYING", updatedAt: iso(options.now) };
-  try {
-    options.store.saveChange(applying);
-  } catch (error) {
-    discardBackup(options.store, changeId);
-    throw error;
-  }
-
-  const mode = statSync(target).mode;
   let afterHash: string;
   try {
     afterHash = await replaceAtomically(target, inspection.text, mode, inspection.beforeHash, binding, options.signal);

@@ -1002,6 +1002,52 @@ test("a journal write failure removes the backup it prepared", async (t) => {
   assert.equal(retried.state, "applied");
 });
 
+for (const failure of ["target stat", "APPLYING journal", "both journal writes"] as const) {
+  test("apply recovers from a pre-replacement failure in " + failure, async (t) => {
+    const f = setup();
+    t.after(() => rmSync(f.root, { recursive: true, force: true }));
+    const args = { store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" };
+    const { nonce } = approvePlan({ ...args, confirmation: approvalConfirmation(f.plan), channel: "human-cli" });
+    const saveChange = f.store.saveChange.bind(f.store);
+    const stat = fs.statSync;
+    const primary = new Error("injected pre-replacement I/O failure");
+    const secondary = new Error("injected recovery journal failure");
+    let prepared = false;
+    t.mock.method(f.store, "saveChange", (change: AppliedChange) => {
+      if (change.state === "APPLYING" && failure !== "target stat") throw primary;
+      if (change.state === "NOT_APPLIED" && failure === "both journal writes") throw secondary;
+      saveChange(change);
+      if (change.state === "PREPARED") prepared = true;
+    });
+    t.mock.method(fs, "statSync", (...params: Parameters<typeof fs.statSync>) => {
+      if (failure === "target stat" && prepared && params[0] === f.file) throw primary;
+      return stat(...params);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(applyPlan(args), (error: unknown) => failure === "both journal writes"
+        ? error instanceof AggregateError && error.message.startsWith("RECOVERY_REQUIRED")
+          && error.errors[0] === primary && error.errors[1] === secondary
+        : error === primary);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+
+    const changeId = f.store.changeIdFor(f.plan.planId, f.now);
+    assert.equal(readFileSync(f.file, "utf8"), f.text);
+    assert.deepEqual(f.store.readNonce(f.plan.planId), nonce);
+    if (failure === "both journal writes") {
+      assert.equal(f.store.readChange(changeId)?.state, "PREPARED");
+      assert.equal(f.store.readBackup(changeId)?.beforeText, f.text);
+      assert.equal((await revertChange({ store: f.store, changeId, now: f.now })).state, "NOT_APPLIED");
+    }
+    assert.equal(f.store.readChange(changeId)?.state, "NOT_APPLIED");
+    assert.equal(f.store.readBackup(changeId), null);
+    assert.equal((await applyPlan(args)).state, "applied");
+  });
+}
+
 test("a crash between the replacement and the APPLIED journal converges on the next apply", async (t) => {
   const fixture = setup();
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
