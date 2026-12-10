@@ -17,7 +17,11 @@ into one store.
 | `attestations/` | Human premise revisions and revocations |
 | `snapshots/` | Workflow source and normalized collected data |
 | `reports/` | Self-contained analysis reports |
-| `plans/` | Immutable patch plans and plan status metadata |
+| `billing/` | Immutable offline usage reconciliations and source digests |
+| `index/` | Rebuildable workspace and report lookups |
+| `plans/` | Immutable patch plans, plan status, and finding origins for linked changes |
+| `reviews/` | Local finding decisions and optional suppressions per binding |
+| `portfolio/` | Collection profiles, window progress, and exact snapshot references |
 | `changes/` | Transaction manifests and before/after backups |
 | `events/` | Local evaluation and usage summaries |
 | `cache/` | Re-fetchable responses and ETags |
@@ -55,6 +59,16 @@ encrypted-at-rest storage is claimed. A synced shared folder is never selected
 as the default backup location. Relative paths, junctions, and symlinks that
 escape the configured root are rejected.
 
+Finding decisions and their optional suppressions are committed together in the
+binding's review ledger under the store write lock. They use the
+`FindingEvaluation` and `Suppression` contracts. The latest decision for the
+exact fingerprint controls visibility until expiry and only while the checkout
+bytes match. Review records count against the store quota and age-based report
+and plan cleanup leaves them available for history. A linked applied change
+retains its display-only finding origin when its preview is pruned. Measurement
+links follow the existing cache lifetime. Approval uses its own attestation and
+nonce records.
+
 ## KV versus files
 
 `ctx.storage` is a backend and form hub. Unverified methods such as
@@ -70,6 +84,13 @@ backups, attestations, and transaction records live in the file store from the
 start. KV write success never decides recoverability.
 
 ## Size and retention
+
+CLI and DSH history snapshots record the request ledger and collection scope
+for multi-repository reports. Legacy snapshots can be read with unavailable
+request and collection limits. The portfolio reads retained generations by
+their exact creation-time window. An explicit backfill publishes the complete
+generation without replacing a newer current pointer. Retained generations
+follow the existing report retention policy.
 
 History snapshots with repeated workflow definitions use `storageVersion: 2`:
 `definitions` contains each distinct parsed value once, and each run's
@@ -119,12 +140,58 @@ concurrent save removed that generation, and fall back to the legacy
 `bindings/`, `snapshots/history/`, and `reports/` records for stores written by
 an older version.
 
-A retained generation keeps its report, so `readReport(<id>)` resolves reports
-from earlier generations until cleanup removes them. For current report ids,
-snapshot pointers locate the report without parsing retained report payloads.
-The report must match the pointer's id, binding, and timestamp; historical ids
-and missing or stale pointers use the full-scan fallback. Corruption in the
-target report remains an error. `prune` applies
+The sync checkpoint under `cache/` is scoped to the checkout root and requested
+repository. A current repository read must match the stored numeric ID. Each
+sync relists runs in the requested window. Complete terminal job attempts and
+immutable contents and parent records can then be reused. Missing or unstable
+job pages, active attempts, and mutable policy reads are collected again. The
+checkpoint is merged under the store write lock and bounded by cache retention,
+the configured size limits, and a per-record cap of 16 MiB. A missing or damaged
+checkpoint is treated as a cache miss.
+
+A portfolio collection records a profile, frozen window, repository status,
+and exact generation references. Its ID binds the collection settings and
+window, and a per-collection claim prevents concurrent resumes. Snapshots land
+before the status update. A deterministic generation ID lets a resume recover
+a complete snapshot after an interruption between those writes. Collection
+journals count against the store quota. Referenced generations follow normal
+history retention, and an expired generation appears as unavailable on replay.
+
+A resumable portfolio may keep a verified complete discovery inventory for a
+fixed window when all listed runs are terminal. Other history syncs re-list
+runs as usual. Reopening any report or portfolio collection is offline.
+
+The collector saves completed entries after collection stages and on normal
+cancellation or deadline. Checkpoint entries are never served as reports or
+used directly to approve edits. The current snapshot changes only after the
+collection has produced a report with explicit coverage and a committed
+generation. New history runs store their definition verification method and
+commit refs. Older reports remain readable and a fresh sync supplies proof for
+new history-based concurrency and timeout drafts. Repository-local calls
+add their verified child definitions to the root's existing storage record.
+Sync and change measurement obtain each child at the immutable refs used for
+the caller. When a pull request requires agreement across two parent refs,
+the child's bytes must also agree. A failed child read records the path in
+definition coverage and preserves the root definition. Previously stored
+definitions without child evidence remain readable.
+
+A retained generation keeps its report addressable by ID until cleanup removes
+it. The current report view uses the workspace binding and current snapshot
+pointer. It validates the report against the pointer and reads the report
+without loading the history payload. Planning, approval, and recovery still
+use the canonical evidence and journal records.
+
+The workspace catalog and each binding's retained-window catalog are small
+lookups under `index/`. The window catalog records report IDs, exact windows,
+and completeness. The canonical records remain in `bindings/`, `reports/`,
+and `snapshots/`. A missing, invalid, or stale catalog can be rebuilt by
+scanning those records. Read-only views keep rebuilt catalogs in memory;
+a later binding or snapshot write can repopulate them on disk. ID lookups
+validate the target report and fall back to scanning if there is no usable
+index entry. Target report corruption remains an error. Catalogs release
+their disk space when a canonical write needs room under the store quota.
+
+`prune` holds the store write lock while removing reports and applies
 `reportDays` to each generation report and deletes the whole generation as one
 unit; when the removed generation is current, its pointer is removed too. Before
 deleting, the generation's binding is kept as `bindings/<binding>.json` when no
@@ -134,9 +201,20 @@ schema validation and match the generation's repository and workspace identity
 before it counts as a preserved recovery record. If either record is corrupt,
 unreadable, or conflicting, cleanup skips that generation and leaves both the
 records and current pointer for operator review; it never overwrites the bad
-record automatically. Generation cleanup is age-based
-only: a sync never deletes older generations by count. A valid report index is
-trusted without rescanning unrelated reports.
+record automatically. Generation cleanup uses age. A sync keeps earlier
+generations until that retention period expires.
+
+## Billing reconciliation records
+
+`billing/<reconciliation-id>.json` holds the declared billing scope, the
+original CSV's SHA-256 digest, grouped amounts and exclusion reasons, and the
+model report and pricing snapshot identifiers when available. It uses the
+same atomic writer and store quota as the report store. The result ID derives
+from its content, so repeating an import with the same input and model
+evidence reuses one file. Separate reconciliations keep separate scopes and
+totals. Report retention leaves them readable after the model snapshot expires.
+The source CSV stays at the user-supplied location. Usernames, user IDs, and
+cost-center labels are omitted from the stored result.
 
 ## Configuration
 

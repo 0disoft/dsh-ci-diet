@@ -12,6 +12,7 @@ import { collectDependencies } from "./dependencies.ts";
 import { planConcurrencyEdit, planRetentionEdit, planTimeoutEdit, planNpmCacheEdit } from "./edits.ts";
 import { npmCacheDependencies } from "../rules/npm-cache.ts";
 import { downloadCacheTargets } from "../rules/cache-targets.ts";
+import { hasCompleteTimeoutEvidence } from "../rules/cd005.ts";
 
 /** Why a requested patch plan could not be built. Callers map these to their own surface. */
 export type RequestPlanBlocker =
@@ -115,9 +116,12 @@ export function buildRequestedPlan(input: RequestedPlanInput): RequestedPlanResu
   const edit = requestedEdit(input);
   if ("ok" in edit) return edit;
   if (input.history === null && input.rule !== "CD006") {
-    const composition = composeCoverage(input.coverage, input.rule, { currentDefinitionParsed: true, editedJobEvidenceComplete: true });
+    const composition = composeCoverage(input.coverage, input.rule, { currentDefinitionParsed: true, editedJobEvidenceComplete: false });
     return failed("HISTORY_REQUIRED", ["HISTORY_REQUIRED", "COVERAGE_" + composition.level.toUpperCase()], edit.edits);
   }
+  const editedJobEvidenceComplete = input.rule === "CD005" && input.history !== null && input.jobKey !== null
+    && hasCompleteTimeoutEvidence(input.history, input.workflow.path, input.workflow.sha256, input.jobKey);
+  if (input.rule === "CD005" && !editedJobEvidenceComplete) return failed("NOT_ELIGIBLE", ["TIMEOUT_JOB_EVIDENCE_INCOMPLETE"], edit.edits);
 
   // Reject cheap preconditions before reading and hashing repository files.
   const eligibility = evaluatePatchEligibility({
@@ -127,7 +131,7 @@ export function buildRequestedPlan(input: RequestedPlanInput): RequestedPlanResu
     claims: input.claims,
     history: input.history,
     currentDefinitionParsed: true,
-    editedJobEvidenceComplete: true,
+    editedJobEvidenceComplete,
     ...(input.policyMaxAgeSeconds !== undefined ? { policyMaxAgeSeconds: input.policyMaxAgeSeconds } : {}),
     now: input.now,
   });

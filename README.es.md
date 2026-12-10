@@ -16,16 +16,37 @@ CI Diet es una CLI y un plugin de DeepSeek Harness (DSH) en fase alpha. Lee defi
 
 ## Instalación
 
-La CLI requiere Node `^22.19.0 || >=24.0.0`. La versión actual en npm es `0.5.2`.
+La CLI requiere Node `^22.19.0 || >=24.0.0`.
 
 ```bash
-npm install --global dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 dsh --profile web
 ```
 
-El plugin registra las herramientas de DSH y las pantallas **Settings → CI Diet** y **Revisión de CI Diet**. Instalarlo por sí solo no analiza un repositorio, no ahorra minutos de runner ni modifica un workflow. Si no instalas la CLI global, usa `npx dsh-ci-diet@0.5.2` en lugar de `ci-diet`.
+El plugin registra las herramientas de DSH y las pantallas **Settings → CI Diet** y **Revisión de CI Diet**. Instalarlo por sí solo no analiza un repositorio, no ahorra minutos de runner ni modifica un workflow. Si no instalas la CLI global, usa `npx dsh-ci-diet@0.19.0` en lugar de `ci-diet`.
+
+## Probar v0.19.0 desde el código fuente
+
+Compila la versión `v0.19.0` con Bun desde la raíz del proyecto. Consulta el [registro de cambios](CHANGELOG.md).
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+```
+
+Para usar el código compilado en los ejemplos siguientes, sustituye `ci-diet` por `node /ruta/a/dsh-ci-diet/dist/cli/index.js` y ejecuta los comandos desde el repositorio que quieras analizar.
+
+| Tarea | Comando y guía |
+| --- | --- |
+| Revisar nuevos hallazgos en un PR | `ci-diet pr-check --base origin/main --head HEAD` compara commits locales. [Comprobaciones de PR](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
+| Comparar varios repositorios | `ci-diet portfolio --profile portfolio.json --network` inicia una recopilación que se puede reanudar. [Perfiles de cartera](docs/guide/plugin.md#comparing-multiple-repositories) |
+| Revisar hallazgos | `ci-diet review list` muestra los hallazgos guardados. La CLI y DSH permiten registrar decisiones, ocultar hallazgos temporalmente y revisar la calidad de CD003 y CD005. [Revisión](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
+| Conciliar el uso de GitHub | `ci-diet billing reconcile --help` muestra las opciones para conciliar un CSV de uso con la evidencia guardada sin conexión. [Conciliación](docs/guide/plugin.md#reconcile-github-usage-offline) |
+| Medir un cambio | `ci-diet measure --change CHANGE_ID --suggest` busca ejecuciones en el historial guardado. Usa `--saved` para abrir una medición sin conexión. [Mediciones](docs/guide/plugin.md#measuring-an-applied-change) |
+| Compartir JSON agregado | `ci-diet report --contract summary-v1` exporta la cobertura y las métricas agregadas. [Contrato JSON](docs/guide/plugin.md#json-export-contract-v1) |
 
 ## Primer scan e historial
 
@@ -140,11 +161,11 @@ Mantener estos valores separados evita que los minutos modelados se conviertan e
 | Una medición real de overhead de caché | [Revisión de caché del 2026-10-25](docs/measurements/2026-10-25-cache-review.md) |
 
 <details>
-<summary>Valores predeterminados, migración y compatibilidad del plugin</summary>
+<summary>Valores predeterminados, migración y compatibilidad del plugin compilado desde el código fuente</summary>
 
-Los perfiles nuevos de DSH activan `preflightEnabled`, `networkEnabled`, `localApplyEnabled` y las reglas CD001, CD002, CD004, CD006 y CD008. La migración única registra `defaultsRevision: 2`; los cambios posteriores de switches y reglas sobreviven a los reinicios. CD003 y CD005 siguen desactivadas hasta activarlas de forma explícita. Las rutas de estado, la retención, las cuotas y las entradas de facturación existentes se conservan.
+Los perfiles nuevos de DSH activan `preflightEnabled`, `networkEnabled`, `localApplyEnabled` y las reglas CD001, CD002, CD004, CD006 y CD008. La migración única registra `defaultsRevision: 3`; los cambios posteriores de switches y reglas sobreviven a los reinicios. CD003 y CD005 siguen desactivadas hasta activarlas de forma explícita. Las rutas de estado, la retención, las cuotas y las entradas de facturación existentes se conservan.
 
-El plugin admite DSH `>=0.2.1-rc.2 <0.3.0-0` y `>=0.2.2-rc.1 <0.3.0-0`. DSH `0.3.0` no es compatible. La comprobación previa del plugin revisa los comandos de despliegue compatibles antes de ejecutarlos, pero no hace peticiones de red ni cambia archivos y omite shells opacas. El historial de la CLI requiere `--network`; el interruptor de red del plugin solo permite llamadas a `gh` cuando se invoca la herramienta de sync. Actualiza con los mismos comandos y `@latest`, después reinicia DSH.
+El plugin admite DSH `>=0.2.1-rc.2 <0.3.0-0` y `>=0.2.2-rc.1 <0.3.0-0`. La comprobación previa revisa localmente los comandos de despliegue compatibles y omite los shells que no puede interpretar. La recopilación de historial y las mediciones en vivo de la CLI requieren `--network`. En la versión del código fuente, el interruptor de red de DSH controla la sincronización y las mediciones en vivo desde la pantalla de revisión. Para actualizar al último paquete publicado, usa `@latest` en los comandos de instalación y reinicia DSH.
 
 </details>
 

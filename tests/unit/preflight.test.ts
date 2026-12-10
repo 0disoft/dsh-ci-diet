@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import type { PreToolDecision, ToolExecution } from "@deepseek-ai/dsh-tools";
+import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { deploymentDirectories, inspectPreflight, registerPreflight } from "../../src/dsh/host/preflight.ts";
 
 test("preflight recognizes literal deployment commands and resolves explicit directory changes", () => {
@@ -18,17 +18,31 @@ test("preflight recognizes literal deployment commands and resolves explicit dir
 
 function harness(root: string) {
   let enabled = true;
+  let blocking = true;
   let stateless = true;
   let listener!: (exec: ToolExecution, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>;
+  let post!: (exec: ToolExecution, result: ToolExecutionResult, next: () => Promise<PostToolDecision>) => Promise<PostToolDecision>;
   const agent = { session: {} };
   const ctx = {
-    on(_event: string, fn: typeof listener) { listener = fn; },
+    on(event: string, fn: typeof listener | typeof post) {
+      if (event === "tools/pre-execute") listener = fn as typeof listener;
+      else post = fn as typeof post;
+    },
     get: () => ({ get: () => root }),
     tools: { get: () => ({ parameters: { properties: stateless ? { workdir: {} } : {} } }) },
   };
-  registerPreflight(ctx as never, () => ({ enabled, rules: ["CD001", "CD006"], maxWorkflowBytes: 524288 }), () => "Review CI opportunities; retry this command to continue without changes.");
+  registerPreflight(ctx as never, () => ({ enabled, blocking, rules: ["CD001", "CD006"], maxWorkflowBytes: 524288 }), () => "Review CI opportunities.");
+  const execution = (args: Record<string, unknown>, owner: object) => ({ name: "bash", arguments: args, agent: owner,
+    token: {}, signal: new AbortController().signal } as ToolExecution);
   return { agent, setEnabled: (value: boolean) => { enabled = value; }, setStateless: (value: boolean) => { stateless = value; },
-    invoke: (args: Record<string, unknown>, prior: PreToolDecision = { kind: "allow" }, owner: object = agent) => listener({ name: "bash", arguments: args, agent: owner, signal: new AbortController().signal } as ToolExecution, async () => prior) };
+    setBlocking: (value: boolean) => { blocking = value; },
+    invoke: (args: Record<string, unknown>, prior: PreToolDecision = { kind: "allow" }, owner: object = agent) => listener(execution(args, owner), async () => prior),
+    async runAdvisory(args: Record<string, unknown>) {
+      const exec = execution(args, agent);
+      const pre = await listener(exec, async () => ({ kind: "allow" }));
+      assert.equal(pre.kind, "allow");
+      return post(exec, { isError: false, value: "original output", content: [] }, async () => ({ kind: "accept" }));
+    } };
 }
 
 test("deployment reminder is read-only, once per session/source and preserves other decisions", async (t) => {
@@ -55,6 +69,13 @@ test("deployment reminder is read-only, once per session/source and preserves ot
   assert.equal(readFileSync(file, "utf8"), source);
   assert.equal((await host.invoke(args)).kind, "allow");
   assert.equal((await host.invoke(args, { kind: "allow" }, { session: {} })).kind, "deny");
+  host.setBlocking(false);
+  const advisory = await host.runAdvisory(args);
+  assert.equal(advisory.kind, "accept");
+  assert.equal(advisory.additionalContexts?.[0]?.source.kind, "ci-diet-preflight");
+  assert.match(JSON.stringify(advisory.additionalContexts?.[0]?.content), /CD001/);
+  assert.equal((await host.runAdvisory(args)).additionalContexts, undefined);
+  host.setBlocking(true);
   writeFileSync(file, source + "# changed\n");
   assert.equal((await host.invoke(args)).kind, "deny");
   writeFileSync(file, source + "concurrency: test\n");

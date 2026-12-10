@@ -5,31 +5,27 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { defaultPluginSettings, engineSettingsOf } from "../../core/config/plugin-settings.ts";
 import type { PluginSettingsValues } from "../../core/config/plugin-settings.ts";
 import { HISTORY_CONCURRENT_REQUESTS_MAX, HISTORY_CONCURRENT_REQUESTS_MIN, HISTORY_LOOKBACK_DAYS_MAX, HISTORY_LOOKBACK_DAYS_MIN } from "../../core/policy/constants.ts";
-import { buildHistoryReport } from "../../core/analysis/report.ts";
+import { reportMode } from "../../core/analysis/report.ts";
 import { AXIS_NAMES, RULE_IDS } from "../../core/model/domain.ts";
 import { DEFAULT_ENABLED_RULES } from "../../core/rules/index.ts";
 import type { RuleId } from "../../core/model/domain.ts";
 import type { Coverage, Dimension } from "../../core/contracts/schema.ts";
 import { PatchStore } from "../../core/patch/store.ts";
-import { PROPOSED_RETENTION_DAYS } from "../../core/patch/edits.ts";
-import type { ByteEdit } from "../../core/contracts/schema.ts";
 import { claimsFromTokens } from "../../core/patch/eligibility.ts";
 import type { PatchRule } from "../../core/patch/eligibility.ts";
-import { buildRequestedPlan } from "../../core/patch/request-plan.ts";
-import { findFindingForRequest, targetReasons } from "../../core/patch/target.ts";
-import type { PlanRequest } from "../../core/patch/target.ts";
-import { createLocalBinding, lookupGithubRemote } from "../../core/scan/binding.ts";
+import { prepareWorkspacePlan, savePreparedPlan } from "../../core/patch/workspace-plan.ts";
+import { lookupGithubRemote } from "../../core/scan/binding.ts";
 import { discoverWorkflows } from "../../core/scan/discover.ts";
 import { runStaticScan } from "../../core/scan/scan.ts";
 import { defaultStateDir } from "../../core/state/paths.ts";
-import { syncRepositoryHistory } from "../../core/history/sync.ts";
+import { collectWorkspaceHistory } from "../../core/history/workspace-sync.ts";
 import { parseWorkflow } from "../../core/workflow/parse.ts";
 import { localizedFinding } from "../../core/report/localize.ts";
 import { resolveRequestedLocale } from "../../shared/i18n/host.ts";
 import { createTranslator } from "../../shared/i18n/index.ts";
 import { registerPreflight } from "./preflight.ts";
 import { registerReview } from "./review.ts";
-import { DEFAULTS_REVISION, registerDefaultsMigration } from "./defaults-migration.ts";
+import { BILLING_DEFAULTS_REVISION, registerDefaultsMigration } from "./defaults-migration.ts";
 export const name = "ci-diet";
 export const inject = ["tools"];
 
@@ -40,6 +36,7 @@ export const inject = ["tools"];
 export interface Config {
   defaultsRevision: Volatile<number>;
   preflightEnabled: Volatile<boolean>;
+  preflightBlocking: Volatile<boolean>;
   networkEnabled: Volatile<boolean>;
   /** Human browser approval and local writes; never enables model write tools. */
   localApplyEnabled: Volatile<boolean> | boolean;
@@ -71,6 +68,7 @@ export const Config = Schema.object({
   // must migrate even when the inherited bundle has already been updated.
   defaultsRevision: Schema.number().min(0).step(1).default(0).hidden().volatile(),
   preflightEnabled: Schema.boolean().default(SHIPPED.preflightEnabled).volatile(),
+  preflightBlocking: Schema.boolean().default(SHIPPED.preflightBlocking).volatile(),
   networkEnabled: Schema.boolean().default(SHIPPED.networkEnabled).volatile(),
   localApplyEnabled: Schema.boolean().default(SHIPPED.localApplyEnabled).volatile(),
   stateDir: Schema.string().default(SHIPPED.stateDir).volatile(),
@@ -96,9 +94,10 @@ export const Config = Schema.object({
 /** Read every engine-facing setting from its live reference. */
 export function readPluginSettings(config: Config): PluginSettingsValues {
   // Keep the previous meaning while the locked migration is still pending.
-  const legacyZero = config.defaultsRevision.get() < DEFAULTS_REVISION && config.billingEnabled.get() ? 0 : null;
+  const legacyZero = config.defaultsRevision.get() < BILLING_DEFAULTS_REVISION && config.billingEnabled.get() ? 0 : null;
   return {
     preflightEnabled: config.preflightEnabled.get(),
+    preflightBlocking: config.preflightBlocking.get(),
     networkEnabled: config.networkEnabled.get(),
     localApplyEnabled: typeof config.localApplyEnabled === "boolean" ? config.localApplyEnabled : config.localApplyEnabled.get(),
     stateDir: config.stateDir.get(),
@@ -192,6 +191,9 @@ const metricSummary = {
 
 const metricNames = [
   "observedRunnerSeconds",
+  "queueSeconds",
+  "executionSpanSeconds",
+  "criticalPathWorkSeconds",
   "candidateRemovableSeconds",
   "modeledRoundedMinutes",
   "listPriceUsd",
@@ -237,7 +239,9 @@ export function apply(ctx: Context, config: Config) {
   // The registry captures this text at mount time; a live locale switch needs a reload.
   const locale = resolveRequestedLocale(null, process.env);
   const t = createTranslator(locale);
-  registerPreflight(ctx, () => ({ enabled: config.preflightEnabled.get(), rules: config.rules.get(), maxWorkflowBytes: config.storageWorkflowMaxBytes.get() }), () => t("dsh.preflight.notice"));
+  registerPreflight(ctx, () => ({ enabled: config.preflightEnabled.get(), blocking: config.preflightBlocking.get(),
+    rules: config.rules.get(), maxWorkflowBytes: config.storageWorkflowMaxBytes.get() }),
+  (blocking) => t(blocking ? "dsh.preflight.notice" : "dsh.preflight.advisory"));
   ctx.tools.register(defineTool({
     name: "ci_diet_scan",
     description: t("dsh.scan.description"),
@@ -299,6 +303,7 @@ export function apply(ctx: Context, config: Config) {
       cwd: { type: "string", description: t("dsh.param.cwd") },
       repo: { type: "string", description: t("dsh.param.repo") },
       days: { type: "number", description: t("dsh.param.days") },
+      quality: { type: "boolean", description: t("dsh.param.quality") },
     },
     output: {
       schema: {
@@ -309,6 +314,8 @@ export function apply(ctx: Context, config: Config) {
           findings: { type: "array", items: { type: "object", additionalProperties: true } },
           coverage: coverageSummary,
           truncated: { type: "boolean" },
+          reused: { type: "object", properties: { attempts: { type: "number", required: true }, definitions: { type: "number", required: true },
+            commits: { type: "number", required: true } }, additionalProperties: false },
         },
         additionalProperties: false,
       },
@@ -341,26 +348,28 @@ export function apply(ctx: Context, config: Config) {
       const days = args.days ?? settings.config.history.lookbackDays;
       if (!Number.isSafeInteger(days) || days < HISTORY_LOOKBACK_DAYS_MIN || days > HISTORY_LOOKBACK_DAYS_MAX) throw new Error("days must be an integer between " + HISTORY_LOOKBACK_DAYS_MIN + " and " + HISTORY_LOOKBACK_DAYS_MAX);
       const syncConfig = { ...settings.config, history: { ...settings.config.history, lookbackDays: days } };
-      const synced = await syncRepositoryHistory({ owner, repo, enabledRules: settings.enabledRules, config: syncConfig, now: new Date(), signal: exec.signal });
+      const stateDir = stateDirOf(config);
+      const checkpoint = new PatchStore(stateDir, syncConfig.storage).syncCheckpoint(discovery.root, owner + "/" + repo, syncConfig.storage.cacheDays);
+      const { synced, binding, history, report } = await collectWorkspaceHistory(root, workflows, {
+        owner, repo, enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
+      });
       exec.signal.throwIfAborted();
-      const binding = createLocalBinding(root, new Date().toISOString(), { repositoryFullName: synced.history.repositoryFullName }).binding;
-      const built = buildHistoryReport({ binding, workflows, history: synced.history, config: syncConfig, enabledRules: settings.enabledRules, generatedAt: new Date().toISOString() });
-      exec.signal.throwIfAborted();
-      const store = PatchStore.open(stateDirOf(config), settings.config.storage);
+      const store = PatchStore.open(stateDir, settings.config.storage);
       // An older overlapping sync must not publish its binding, history, or report.
-      store.saveHistorySnapshot(binding, synced.history, built.report);
-      const truncated = isHistoryTruncated(synced.history.coverage.history);
+      store.saveHistorySnapshot(binding, history, report);
+      const truncated = isHistoryTruncated(history.coverage.history);
       return {
-        repository: synced.history.repositoryFullName,
-        reportId: built.report.reportId,
-        findings: built.report.findings.map((finding) => ({
+        repository: history.repositoryFullName,
+        reportId: report.reportId,
+        findings: report.findings.map((finding) => ({
           ruleId: finding.ruleId,
           title: localizedFinding(finding, locale).title,
           patchability: finding.patchability,
           workflowPath: finding.workflowPath,
         })),
-        coverage: coverageRows(built.report.coverage),
+        coverage: coverageRows(report.coverage),
         truncated,
+        reused: synced.reused,
       };
     },
   }));
@@ -370,12 +379,15 @@ export function apply(ctx: Context, config: Config) {
     description: t("dsh.report.description"),
     parameters: {
       cwd: { type: "string", description: t("dsh.param.cwd") },
+      source: { type: "string", enum: ["static", "history"], description: t("report.mode.label") },
     },
     output: {
       schema: {
         type: "object",
         properties: {
           reportId: { type: "string" },
+          source: { type: "string", enum: ["static", "history"] },
+          generatedAt: { type: "string" },
           repository: { type: "string" },
           findings: { type: "array", items: { type: "object", additionalProperties: true } },
           metrics: metricSummary,
@@ -390,11 +402,15 @@ export function apply(ctx: Context, config: Config) {
       const settings = engineSettingsOf(readPluginSettings(config));
       const root = realpathSync(toolRoot(ctx, exec, args.cwd, true));
       const store = PatchStore.open(stateDirOf(config), settings.config.storage);
-      const binding = store.findBindingByRoot(root);
-      const report = binding === null ? null : store.latestReportForBinding(binding.bindingId);
+      const binding = store.reports.findReportBindingByRoot(root);
+      const report = binding === null ? null : args.source === "static" ? store.latestStaticReportForBinding(binding.bindingId)
+        : args.source === "history" ? store.reports.currentHistoryReportForBinding(binding.bindingId)
+          : store.latestReportForBinding(binding.bindingId);
       if (report === null) throw new Error("no report stored yet for this workspace; run ci_diet_scan or ci_diet_sync first");
       return {
         reportId: report.reportId,
+        source: reportMode(report),
+        generatedAt: report.generatedAt,
         repository: binding?.repositoryFullName ?? "unknown",
         findings: report.findings.map((finding) => ({
           ruleId: finding.ruleId,
@@ -499,84 +515,38 @@ export function apply(ctx: Context, config: Config) {
       const settings = engineSettingsOf(readPluginSettings(config));
       const stateDir = stateDirOf(config);
       const store = PatchStore.open(stateDir, settings.config.storage);
-      const now = new Date();
       const root = realpathSync(toolRoot(ctx, exec, args.cwd));
-      const existing = store.findBindingByRoot(root);
-      const current = existing ?? createLocalBinding(root, now.toISOString()).binding;
-      const report = store.latestReportForBinding(current.bindingId);
-      if (report === null) throw new Error("no report stored for this workspace; run ci_diet_scan or ci_diet_sync in it first");
-      const binding = store.readBinding(report.bindingId) ?? current;
-      const history = store.readLatestHistory(binding.bindingId);
       const rule = args.rule as PatchRule;
-      const discovery = discoverWorkflows(binding.workspaceRoot, { maxBytes: settings.config.storage.workflowMaxBytes });
-      const candidates = [...new Set(report.findings.filter((finding) => finding.ruleId === rule).map((finding) => finding.workflowPath))];
-      const workflowPath = args.workflow !== undefined
-        ? args.workflow.replace(/\\/g, "/")
-        : candidates.length === 1
-          ? candidates[0]!
-          : discovery.workflows.length === 1
-            ? discovery.workflows[0]!.path
-            : null;
-      if (workflowPath === null) throw new Error("workflow is required; several workflow files have eligible findings");
-      const file = discovery.workflows.find((entry) => entry.path === workflowPath);
-      if (file === undefined) throw new Error("workflow not found: " + workflowPath);
-      const workflow = parseWorkflow(file.path, file.text);
-      if (workflow.parseError !== null || workflow.unsupported.length > 0) throw new Error("workflow cannot be edited safely: " + file.path);
-
-      const request: PlanRequest = {
+      const requested = prepareWorkspacePlan(store, {
+        root,
+        config: settings.config,
         rule,
+        workflowPath: args.workflow ?? null,
         jobKey: args.job ?? null,
-        stepIndex: (rule === "CD008" || rule === "CD006") ? (args.step ?? null) : null,
+        stepIndex: args.step ?? null,
         minutes: args.minutes ?? null,
-        retentionDays: PROPOSED_RETENTION_DAYS,
-      };
-      const findings = report.findings.filter((finding) => finding.ruleId === rule && finding.workflowPath === workflowPath);
-      const chosenFinding = findFindingForRequest(findings, request);
-      const blockers: string[] = [];
-      if (chosenFinding === null) blockers.push("FINDING_NOT_FOUND");
-      else blockers.push(...targetReasons({ finding: chosenFinding, request, history, workflowText: file.text, workflow }));
-
-      let edits: readonly ByteEdit[] = [];
-      let planDigest: string | null = null;
-      let planId = "";
-      let coverageLevel = "skip";
-      const claims = claimsFromTokens((args.claims ?? []) as string[]);
-      if (chosenFinding !== null) {
-        const requested = buildRequestedPlan({
-          binding,
-          workflow,
-          text: file.text,
-          rule,
-          allowedRules: settings.config.apply.allowedRules,
-          jobKey: request.jobKey,
-          stepIndex: request.stepIndex,
-          minutes: request.minutes,
-          finding: chosenFinding,
-          coverage: report.coverage,
-          claims,
-          history,
-          evidenceRef: "dsh:plan:" + rule,
-          issuedBy: { channel: "human-cli", subjectId: "dsh-session" },
-          now,
-          policyMaxAgeSeconds: settings.config.apply.policyMaxAgeSeconds,
-          attestationTtlSeconds: settings.config.apply.attestationMaxAgeDays * 24 * 60 * 60,
-        });
-        edits = requested.edits;
-        coverageLevel = requested.coverageLevel ?? "skip";
-        if (requested.ok) {
-          store.saveAttestation(requested.attestation);
-          const saved = store.savePlanIfAbsent(requested.plan, { coverageWriteAllowed: true, reportId: report.reportId });
-          planDigest = saved.planDigest;
-          planId = saved.planId;
-        } else {
-          blockers.push(requested.blocker);
-          blockers.push(...requested.reasons);
+        claims: claimsFromTokens(args.claims ?? []),
+        evidenceRef: "dsh:plan:" + rule,
+        issuedBy: { channel: "human-cli", subjectId: "dsh-session" },
+        now: new Date(),
+      });
+      if (!requested.ok) {
+        switch (requested.blocker) {
+          case "REPORT_REQUIRED": throw new Error("no report stored for this workspace; run ci_diet_scan or ci_diet_sync in it first");
+          case "WORKFLOW_REQUIRED": throw new Error("workflow is required; several workflow files have eligible findings");
+          case "WORKFLOW_NOT_FOUND": throw new Error("workflow not found: " + requested.workflowPath);
+          case "WORKFLOW_TOO_LARGE":
+          case "WORKFLOW_UNSUPPORTED": throw new Error("workflow cannot be edited safely: " + requested.workflowPath);
         }
       }
+      const workflowPath = requested.workflowPath;
+      const saved = requested.ok ? savePreparedPlan(store, requested) : null;
+      const planId = saved?.planId ?? "";
+      const blockers = requested.ok ? [...(saved?.payload.blockers ?? [])] : [...new Set([requested.blocker, ...requested.reasons])];
       const nextCommand = buildNextCommand({
         rule,
         workflowPath,
-        cwd: binding.workspaceRoot,
+        cwd: root,
         stateDir,
         job: args.job as string | undefined,
         step: args.step as number | undefined,
@@ -585,11 +555,11 @@ export function apply(ctx: Context, config: Config) {
       });
       return {
         workflowPath,
-        edits: [...edits],
+        edits: [...requested.edits],
         planId,
-        planDigest: planDigest ?? "",
+        planDigest: saved?.planDigest ?? "",
         writeAllowed: blockers.length === 0,
-        coverageLevel,
+        coverageLevel: requested.coverageLevel ?? "skip",
         blockers,
         nextCommand: planId ? "ci-diet plans --plan " + planId + " --state-dir " + shellQuoteArg(stateDir) : nextCommand,
       };

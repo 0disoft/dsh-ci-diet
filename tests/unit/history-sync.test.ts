@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
+import { collectWorkspaceHistory } from "../../src/core/history/workspace-sync.ts";
+import { parseWorkflow } from "../../src/core/workflow/parse.ts";
 import { syncRepositoryHistory } from "../../src/core/history/sync.ts";
 import { GitHubError } from "../../src/adapters/github/errors.ts";
 import type { GhResponse, GhRunner, GhTransport } from "../../src/adapters/github/transport.ts";
 import { DeadlineExceededError } from "../../src/core/support/deadline.ts";
+import { analyseHistoryTimings } from "../../src/core/analysis/history-timings.ts";
 import { composeCoverage, buildCoverage } from "../../src/core/analysis/coverage.ts";
 import { cd005, cd005Recommendations } from "../../src/core/rules/cd005.ts";
 
@@ -24,6 +27,13 @@ const WORKFLOW = [
 ].join("\n");
 
 const NOW = new Date("2026-10-20T00:00:00.000Z");
+const PULL_BASE = "b".repeat(40);
+const PULL_HEAD = "a".repeat(40);
+const shaFor = (number: number) => number.toString(16).padStart(40, "0");
+function pullRef(headSha = PULL_HEAD, baseSha = PULL_BASE) {
+  return { number: 5, base: { sha: baseSha, ref: "main", repo: { id: 1 } },
+    head: { sha: headSha, ref: "feature", repo: { id: 1 } } };
+}
 
 function response(body: unknown, headers: Readonly<Record<string, string>> = {}): GhResponse {
   return { status: 200, headers, body, etag: null, notified304: false };
@@ -45,13 +55,15 @@ function routes(): Route[] {
           id: 100,
           name: "CI",
           path: ".github/workflows/ci.yml",
-          head_sha: "abc123",
+          head_sha: PULL_HEAD,
           head_branch: "feature",
           event: "pull_request",
           created_at: "2026-10-19T10:00:00Z",
+          run_started_at: "2026-10-19T10:00:05Z",
+          status: "completed",
           run_attempt: 1,
           conclusion: "success",
-          pull_requests: [{ number: 5 }],
+          pull_requests: [pullRef()],
         }],
       }),
     },
@@ -70,8 +82,8 @@ function routes(): Route[] {
         }],
       }),
     },
-    { match: /\/contents\//, handle: () => response({ path: ".github/workflows/ci.yml", sha: "blob", size: WORKFLOW.length, encoding: "base64", content: Buffer.from(WORKFLOW, "utf8").toString("base64") }) },
-    { match: /\/pulls\/5$/, handle: () => response({ number: 5, base: { ref: "main" }, head: { ref: "feature" } }) },
+    { match: /\/contents\//, handle: () => response({ type: "file", sha: "blob", size: WORKFLOW.length, encoding: "base64", content: Buffer.from(WORKFLOW, "utf8").toString("base64") }) },
+    { match: /\/compare\//, handle: () => response({ base_commit: { sha: PULL_BASE }, files: [{ filename: "src/app.ts" }] }) },
     { match: /\/permissions\/artifact-and-log-retention$/, handle: () => response({ days: 90, maximum_allowed_days: 90 }) },
     { match: /\/rules\/branches\//, handle: () => response([]) },
     { match: /\/actions\/artifacts$/, handle: () => response({ total_count: 0, artifacts: [] }) },
@@ -83,7 +95,7 @@ function fakeTransport(overrides: { readonly files?: () => never } = {}): GhTran
   const table = routes();
   const transport = {
     async get(request: { readonly path: string }): Promise<GhResponse> {
-      if (overrides.files !== undefined && request.path.endsWith("/pulls/5/files")) overrides.files();
+      if (overrides.files !== undefined && request.path.includes("/compare/")) overrides.files();
       const route = table.find((candidate) => candidate.match.test(request.path));
       if (route === undefined) throw new Error("unexpected request: " + request.path);
       return route.handle();
@@ -102,7 +114,7 @@ for (const createdAt of ["2026-10-13T00:00:00Z", "2026-10-19T10:00:00Z", "2026-1
     const original = transport.get.bind(transport);
     const requestedJobs: string[] = [];
     const template = { id: 100, name: "CI", path: ".github/workflows/ci.yml", workflow_id: 7,
-      head_sha: "abc123", head_branch: "main", event: "push", run_attempt: 1,
+      head_sha: PULL_HEAD, head_branch: "main", event: "push", run_attempt: 1,
       conclusion: "success", pull_requests: [] };
     transport.get = async (request, family) => {
       if (request.path.endsWith("/actions/runs")) {
@@ -132,24 +144,59 @@ for (const createdAt of ["2026-10-13T00:00:00Z", "2026-10-19T10:00:00Z", "2026-1
   });
 }
 
-for (const resource of ["jobs", "pull-files"]) {
+test("sync pins a called workflow to every ref that proves the caller", async () => {
+  const root = "on: pull_request\njobs:\n  verify:\n    uses: ./.github/workflows/shared.yml\n";
+  const child = "on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n";
+  for (const changed of [false, true]) {
+    const transport = fakeTransport();
+    const original = transport.get.bind(transport);
+    const reads: [string, string | undefined][] = [];
+    transport.get = async (request, family) => {
+      if (request.path.includes("/contents/")) {
+        reads.push([request.path, request.query?.ref]);
+        const text = request.path.endsWith("shared.yml")
+          ? child + (changed && request.query?.ref === PULL_HEAD ? "\n# changed at head" : "") : root;
+        return response({ type: "file", size: Buffer.byteLength(text), encoding: "base64", content: Buffer.from(text).toString("base64") });
+      }
+      const result = await original(request, family);
+      if (!request.path.endsWith("/jobs")) return result;
+      const { jobs } = result.body as { jobs: Record<string, unknown>[] };
+      return response({ total_count: 1, jobs: [{ ...jobs[0], name: "verify / build" }] });
+    };
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD005"] });
+    assert.deepEqual(reads.filter(([path]) => path.endsWith("shared.yml")).map(([, ref]) => ref), [PULL_BASE, PULL_HEAD]);
+    assert.equal(history.runs[0]?.definitionEvidence?.kind, "identical-pr-parents");
+    assert.equal(history.runs[0]?.definition?.calledWorkflows?.length ?? 0, changed ? 0 : 1);
+    assert.equal(history.coverage.workflowDefinitions.fetched, changed ? 0 : 1);
+    const timings = analyseHistoryTimings(history).metrics;
+    if (changed) {
+      assert.equal(history.coverage.workflowDefinitions.status, "partial");
+      assert.equal(history.missingScopes.find((scope) => scope.path?.endsWith("shared.yml"))?.reason, "CALLED_WORKFLOW_REF_MISMATCH");
+      assert.match(timings.criticalPathWorkSeconds.reason ?? "", /UNVERIFIED_CALLED_WORKFLOW.*ci.yml#jobs.verify/);
+    } else {
+      assert.equal(history.coverage.workflowDefinitions.status, "complete");
+      assert.equal(timings.criticalPathWorkSeconds.value, 60);
+    }
+  }
+});
+
+for (const resource of ["jobs", "compare"]) {
   test("malformed " + resource + " cannot become complete empty evidence", async () => {
     const transport = fakeTransport();
     const original = transport.get.bind(transport);
     transport.get = async (request, family) => {
       if ((resource === "jobs" && /\/attempts\/\d+\/jobs$/.test(request.path))
-        || (resource === "pull-files" && request.path.endsWith("/pulls/5/files"))) {
+        || (resource === "compare" && request.path.includes("/compare/"))) {
         return response({ message: "unexpected successful response" });
       }
-      if (request.path.endsWith("/pulls/5/files")) return response([]);
       return original(request, family);
     };
-    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport });
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD003"] });
     const dimension = resource === "jobs" ? history.coverage.history : history.coverage.changedFiles;
     assert.equal(dimension.status, "partial");
-    const missing = history.missingScopes.find((scope) => scope.resource === (resource === "jobs" ? "actions.runs.jobs" : "pulls.files"));
-    assert.match(missing?.reason ?? "", /NETWORK_ERROR/);
-    if (resource === "pull-files") assert.equal(history.pulls.get(5)?.files, null);
+    const missing = history.missingScopes.find((scope) => scope.resource === (resource === "jobs" ? "actions.runs.jobs" : "compare.files"));
+    assert.match(missing?.reason ?? "", resource === "jobs" ? /NETWORK_ERROR/ : /RUN_DIFF_UNVERIFIED/);
+    if (resource === "compare") assert.equal(history.runs[0]?.pullDiffs?.[0]?.files, null);
   });
 }
 
@@ -163,14 +210,13 @@ for (const kind of ["not-found", "null", "object", "empty"] as const) {
         if (kind === "not-found") throw new GitHubError("NOT_FOUND", "resource not found", 404);
         return response(kind === "empty" ? [] : kind === "null" ? null : { message: "unexpected response" });
       }
-      if (request.path.endsWith("/pulls/5/files")) return response([{ filename: "src/app.ts" }]);
       if (request.path.endsWith("/protection")) {
         classicReads += 1;
         throw new GitHubError("NOT_FOUND", "branch is not protected", 404);
       }
       return original(request, family);
     };
-    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport });
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD001", "CD003"] });
     const coverage = buildCoverage({ apiVersion: "test", ghVersion: "test",
       requestedFrom: history.requestedFrom, requestedTo: history.requestedTo }, history.coverage);
     assert.equal(history.coverage.changedFiles.status, "complete");
@@ -238,12 +284,13 @@ test("marks changed files partial when pull request files are denied", async () 
     repo: "r",
     config: config(),
     now: NOW,
+    enabledRules: ["CD003"],
     transport: fakeTransport({ files: () => { throw new GitHubError("PERMISSION_DENIED", "Resource not accessible by integration", 403); } }),
   });
   assert.equal(result.history.coverage.changedFiles.status, "partial");
-  assert.deepEqual(result.history.coverage.changedFiles.reasons, ["PULL_FILES_UNAVAILABLE"]);
-  assert.equal(result.history.pulls.get(5)?.files, null);
-  assert.ok(result.history.missingScopes.some((scope) => scope.resource === "pulls.files"));
+  assert.deepEqual(result.history.coverage.changedFiles.reasons, ["RUN_DIFF_UNVERIFIED"]);
+  assert.equal(result.history.runs[0]?.pullDiffs?.[0]?.files, null);
+  assert.ok(result.history.missingScopes.some((scope) => scope.resource === "compare.files"));
   assert.equal(result.history.coverage.history.status, "complete");
   assert.equal(result.history.coverage.workflowDefinitions.status, "complete");
 });
@@ -286,14 +333,18 @@ test("collects changed files when the pull request is readable", async () => {
   const transport = fakeTransport();
   const original = transport.get.bind(transport);
   (transport as unknown as { get: typeof original }).get = async (request: { readonly path: string }, family: Parameters<typeof original>[1]) => {
-    if (request.path.endsWith("/pulls/5/files")) {
-      return response([{ filename: "src/app.ts", previous_filename: "src/old.ts" }]);
+    if (request.path.includes("/compare/")) {
+      return response({ base_commit: { sha: PULL_BASE }, files: [{ filename: "src/app.ts", previous_filename: "src/old.ts" }] });
     }
     return original(request, family);
   };
-  const result = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport });
+  const result = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD003"] });
   assert.equal(result.history.coverage.changedFiles.status, "complete");
-  assert.deepEqual(result.history.pulls.get(5)?.files, ["src/app.ts", "src/old.ts"]);
+  assert.deepEqual(result.history.runs[0]?.pullDiffs?.[0]?.files, ["src/app.ts", "src/old.ts"]);
+  const { metrics } = analyseHistoryTimings(result.history);
+  assert.equal(metrics.queueSeconds.value, 5);
+  assert.equal(metrics.executionSpanSeconds.value, 65);
+  assert.equal(metrics.criticalPathWorkSeconds.value, 60);
 });
 
 test("counts fetched jobs per job instead of per page", async () => {
@@ -405,25 +456,20 @@ test("marks history partial when jobs stop at the page cap", async () => {
   );
 });
 
-test("marks changed files partial when pull files stop at the page cap", async () => {
+test("marks changed files partial when a comparison reaches GitHub's file cap", async () => {
   const transport = fakeTransport();
   const original = transport.get.bind(transport);
-  (transport as unknown as { get: typeof original }).get = async (request: { readonly path: string }, family: Parameters<typeof original>[1]) => {
-    if (request.path.endsWith("/pulls/5/files")) {
-      return response(
-        [{ filename: "src/app.ts" }],
-        { link: '<https://api.github.com/repositories/1/pulls/5/files?page=2>; rel="next"' },
-      );
+  transport.get = async (request, family) => {
+    if (request.path.includes("/compare/")) {
+      return response({ base_commit: { sha: PULL_BASE }, files: Array.from({ length: 300 }, (_, index) => ({ filename: "src/" + index })) });
     }
     return original(request, family);
   };
-  const result = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport });
-  assert.equal(result.history.pulls.get(5)?.files?.length, 30);
-  assert.equal(result.history.coverage.changedFiles.status, "partial");
-  assert.deepEqual(result.history.coverage.changedFiles.reasons, ["PULL_FILES_LIMIT_REACHED"]);
-  assert.ok(
-    result.history.missingScopes.some((scope) => scope.resource === "pulls.files" && scope.reason === "PULL_FILES_LIMIT_REACHED"),
-  );
+  const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD003"] });
+  assert.equal(history.runs[0]?.pullDiffs?.[0]?.files, null);
+  assert.equal(history.coverage.changedFiles.status, "partial");
+  assert.deepEqual(history.coverage.changedFiles.reasons, ["RUN_DIFF_UNVERIFIED"]);
+  assert.ok(history.missingScopes.some((scope) => scope.resource === "compare.files" && scope.runId === "100"));
 });
 
 test("records a discovery scope when the workflow list stops at the page cap", async () => {
@@ -455,7 +501,7 @@ test("reports RUN_LIMIT_REACHED when the final page holds more runs than the win
     name: "CI",
     path: ".github/workflows/ci.yml",
     workflow_id: 7,
-    head_sha: "sha" + String(id),
+    head_sha: shaFor(id),
     head_branch: "main",
     event: "push",
     created_at: "2026-10-19T10:00:00Z",
@@ -491,7 +537,7 @@ test("resolves run.path ref suffixes through the workflow_id listing", async () 
           name: "CI",
           path: ".github/workflows/ci.yml@main",
           workflow_id: 7,
-          head_sha: "abc123",
+          head_sha: PULL_HEAD,
           head_branch: "main",
           event: "push",
           created_at: "2026-10-19T10:00:00Z",
@@ -509,7 +555,7 @@ test("resolves run.path ref suffixes through the workflow_id listing", async () 
   assert.equal(result.history.runs[0]?.jobs[0]?.workflowPath, ".github/workflows/ci.yml");
   assert.equal(contentsRequests.length, 1);
   assert.equal(contentsRequests[0]?.path, "/repos/o/r/contents/.github/workflows/ci.yml");
-  assert.equal(contentsRequests[0]?.query?.ref, "abc123");
+  assert.equal(contentsRequests[0]?.query?.ref, PULL_HEAD);
 });
 
 test("keeps a real @ in a workflow filename and strips a refs suffix without workflow_id", async () => {
@@ -525,7 +571,7 @@ test("keeps a real @ in a workflow filename and strips a refs suffix without wor
             id: 100,
             name: "release",
             path: ".github/workflows/release@2.yml",
-            head_sha: "sha100",
+            head_sha: shaFor(100),
             head_branch: "feature",
             event: "push",
             created_at: "2026-10-19T10:00:00Z",
@@ -537,7 +583,7 @@ test("keeps a real @ in a workflow filename and strips a refs suffix without wor
             id: 101,
             name: "CI",
             path: ".github/workflows/ci.yml@refs/heads/main",
-            head_sha: "sha101",
+            head_sha: shaFor(101),
             head_branch: "main",
             event: "push",
             created_at: "2026-10-19T10:00:00Z",
@@ -567,7 +613,7 @@ test("hands unused jobs quota to the definitions stage", async () => {
         name: "CI",
         path: ".github/workflows/ci.yml",
         workflow_id: 7,
-        head_sha: "sha" + String(index),
+        head_sha: shaFor(index + 1),
         head_branch: "main",
         event: "push",
         created_at: "2026-10-19T10:00:00Z",
@@ -631,7 +677,7 @@ test("stops collecting when the caller aborts between runs", async () => {
     }),
     /cancelled by caller/,
   );
-  assert.equal(calls, 5); // repository, workflows, runs, jobs, contents; aborted before the pull request
+  assert.equal(calls, 6); // repository, workflows, runs, jobs, and two immutable parent definitions
 });
 
 test("a genuinely empty run window is complete, not a partial collection", async () => {
@@ -681,7 +727,7 @@ function workflowRuns(count: number) {
     name: "CI",
     path: ".github/workflows/ci.yml",
     workflow_id: 7,
-    head_sha: "sha" + String(300 + index),
+    head_sha: shaFor(300 + index),
     head_branch: "main",
     event: "push",
     created_at: "2026-10-19T10:00:00Z",
@@ -1070,21 +1116,104 @@ test("caps the total request budget with maxRequests", async () => {
 test("CD003 fetches an immutable run diff once per base/head pair", async () => {
   const transport = fakeTransport();
   const original = transport.get.bind(transport);
-  const baseSha = "b".repeat(40), headSha = "a".repeat(40);
   let compares = 0;
   transport.get = async (request, family) => {
-    const result = await original(request, family).catch((error) => {
-      if (!request.path.includes("/compare/")) throw error;
-      return response({ base_commit: { sha: baseSha }, files: [{ filename: "src/old.ts", previous_filename: "README.md" }] });
-    });
     if (request.path.endsWith("/actions/runs")) {
-      const body = result.body as { workflow_runs: Record<string, unknown>[] };
-      for (const run of body.workflow_runs) { run.head_sha = headSha; run.pull_requests = [{ number: 5, base: { sha: baseSha }, head: { sha: headSha } }]; }
+      const workflow_runs = workflowRuns(2).map((run) => ({ ...run, event: "pull_request", head_sha: PULL_HEAD, pull_requests: [pullRef()] }));
+      return response({ total_count: workflow_runs.length, workflow_runs });
     }
-    if (request.path.includes("/compare/")) { compares++; assert.ok(request.path.endsWith(baseSha + "..." + headSha)); }
-    return result;
+    if (request.path.includes("/compare/")) {
+      compares++;
+      assert.ok(request.path.endsWith(PULL_BASE + "..." + PULL_HEAD));
+      return response({ base_commit: { sha: PULL_BASE }, files: [{ filename: "src/old.ts", previous_filename: "README.md" }] });
+    }
+    return original(request, family);
   };
   const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD003"] });
   assert.equal(compares, 1);
-  assert.deepEqual(history.runs[0]!.pullDiffs?.[0]?.files, ["src/old.ts", "README.md"]);
+  assert.deepEqual(history.runs.map((run) => run.pullDiffs?.[0]?.files), [
+    ["src/old.ts", "README.md"], ["src/old.ts", "README.md"],
+  ]);
+});
+
+for (const kind of ["merge", "wrong-parent", "different-bytes", "fork"] as const) {
+  test("PR workflow proof " + kind + " does not fall back to a moving merge ref", async () => {
+    const transport = fakeTransport();
+    const original = transport.get.bind(transport);
+    const merge = "c".repeat(40);
+    const pull = pullRef();
+    if (kind === "fork") pull.head.repo.id = 999;
+    const refs: string[] = [];
+    transport.get = async (request, family) => {
+      if (request.path.endsWith("/actions/runs")) {
+        const head_sha = kind === "merge" || kind === "wrong-parent" ? merge : PULL_HEAD;
+        return response({ total_count: 1, workflow_runs: [{ ...workflowRuns(1)[0], event: "pull_request", head_sha, pull_requests: [pull] }] });
+      }
+      if (request.path.endsWith("/git/commits/" + merge)) {
+        assert.equal(family, "definitions");
+        return response({ sha: merge, parents: [{ sha: PULL_BASE }, { sha: kind === "merge" ? PULL_HEAD : "d".repeat(40) }] });
+      }
+      if (request.path.includes("/contents/")) {
+        const ref = request.query?.ref ?? "";
+        refs.push(ref);
+        const text = kind === "different-bytes" && ref === PULL_HEAD ? WORKFLOW + "# different\n" : WORKFLOW;
+        return response({ type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") });
+      }
+      return original(request, family);
+    };
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD001"] });
+    const run = history.runs[0]!;
+    assert.equal(run.jobs.length, 1, "runner time remains observable without the definition");
+    if (kind === "merge") {
+      assert.deepEqual(refs, [merge]);
+      assert.equal(run.definitionResolution, "resolved");
+      assert.equal(run.definitionEvidence?.kind, "merge-commit");
+      assert.deepEqual(run.definitionEvidence?.refs, [merge]);
+    } else {
+      assert.deepEqual(refs, kind === "different-bytes" ? [PULL_BASE, PULL_HEAD] : []);
+      assert.equal(run.definition, null);
+      assert.equal(run.definitionEvidence, undefined);
+      assert.equal(history.coverage.workflowDefinitions.status, "partial");
+      assert.equal(history.coverage.workflowDefinitions.missingScopes[0]?.reason,
+        kind === "fork" ? "PR_SNAPSHOT_UNVERIFIABLE" : "PR_MERGE_DEFINITION_UNVERIFIABLE");
+    }
+  });
+}
+
+test("optional PR, protection and artifact families follow the selected rules", async () => {
+  for (const enabledRules of [["CD005"], ["CD003"], ["CD008"]]) {
+    const transport = fakeTransport();
+    const original = transport.get.bind(transport);
+    const calls: string[] = [];
+    transport.get = async (request, family) => {
+      calls.push(request.path);
+      return original(request, family);
+    };
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules });
+    assert.equal(calls.some((path) => path.includes("/compare/")), enabledRules.includes("CD003"));
+    assert.equal(calls.some((path) => path.includes("/rules/branches/")), enabledRules.includes("CD003"));
+    assert.equal(calls.some((path) => path.endsWith("/actions/artifacts")), enabledRules.includes("CD008"));
+    assert.equal(calls.some((path) => path.endsWith("/artifact-and-log-retention")), enabledRules.includes("CD008"));
+    assert.equal(calls.some((path) => path.includes("/pulls/")), false);
+    if (!enabledRules.includes("CD003")) assert.deepEqual(history.coverage.changedFiles.reasons, ["NOT_REQUESTED"]);
+    if (!enabledRules.includes("CD008")) assert.deepEqual(history.coverage.retentionPolicy.reasons, ["NOT_REQUESTED"]);
+  }
+});
+
+test("quality sync collects supplemental PR files while normal report rules stay unchanged", async () => {
+  const transport = fakeTransport();
+  const original = transport.get.bind(transport);
+  let compares = 0;
+  transport.get = async (request, family) => {
+    if (request.path.includes("/compare/")) compares++;
+    return original(request, family);
+  };
+  const options = { owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD001"] as const };
+  const workflows = [parseWorkflow(".github/workflows/ci.yml", WORKFLOW)];
+  const normal = await collectWorkspaceHistory(process.cwd(), workflows, options);
+  assert.equal(compares, 0);
+  const quality = await collectWorkspaceHistory(process.cwd(), workflows, { ...options, reviewQuality: true });
+  assert.ok(compares > 0);
+  assert.ok(quality.history.runs.some((run) => run.pullDiffs?.some((diff) => diff.files !== null)));
+  assert.deepEqual(quality.report.ruleResults.map((row) => row.ruleId), normal.report.ruleResults.map((row) => row.ruleId));
 });

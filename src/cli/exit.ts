@@ -1,0 +1,9 @@
+export const EXIT_OK = 0;
+export const EXIT_USAGE = 1;
+export const EXIT_SCHEMA = 2;
+export const EXIT_INCOMPLETE = 3;
+export const EXIT_INVARIANT = 4;
+export const EXIT_NONCE = 5;
+export const EXIT_BACKUP = 6;
+export const EXIT_STORAGE = 7;
+export const EXIT_CANCELLED = 130;

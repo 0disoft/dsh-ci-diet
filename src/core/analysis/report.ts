@@ -13,6 +13,7 @@ import { computeReportMetrics } from "../savings/report-metrics.ts";
 import { knownString, unknownString } from "../savings/metrics.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { WorkflowDefinition } from "../workflow/index.ts";
+import { analyseHistoryTimings } from "./history-timings.ts";
 
 export interface HistoryReportInput {
   readonly binding: RepositoryBinding;
@@ -26,6 +27,10 @@ export interface HistoryReportInput {
 export interface HistoryReportResult {
   readonly report: AnalysisReport;
   readonly evaluations: readonly RuleEvaluation[];
+}
+
+export function reportMode(report: AnalysisReport): "static" | "history" {
+  return report.normalizedInputs.sourceRefs.some((ref) => ref.startsWith("history:")) ? "history" : "static";
 }
 
 function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]): JobInput[] {
@@ -78,6 +83,7 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
     repositoryFullName: input.binding.repositoryFullName,
     rootIdentityHash: input.binding.rootIdentityHash,
   };
+  const timings = analyseHistoryTimings(input.history);
   const evaluations = evaluateRules(
     {
       identity,
@@ -88,6 +94,7 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
       mode: "history",
       config: input.config,
       history: input.history,
+      timings,
     },
     input.enabledRules,
   );
@@ -115,7 +122,7 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
     findings,
     ruleResults,
     normalizedInputs: { jobs, sourceRefs },
-    metrics,
+    metrics: { ...metrics, ...timings.metrics },
     parentReportId: null,
     pricingSnapshot: PRICING_SNAPSHOT,
   };

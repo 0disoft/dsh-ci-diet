@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { analyseHistoryTimings, workflowTimingKey } from "../../src/core/analysis/history-timings.ts";
+import { buildHistoryReport } from "../../src/core/analysis/report.ts";
+import type { Dimension } from "../../src/core/contracts/schema.ts";
+import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
+import type { HistoryBundle, HistoryRun } from "../../src/core/history/model.ts";
+import { localizedFinding } from "../../src/core/report/localize.ts";
+import { createLocalBinding } from "../../src/core/scan/binding.ts";
+import { attributeWorkflowJobs } from "../../src/core/workflow/attribution.ts";
+import { historyFromRecord, historyRecord } from "../../src/core/history/storage.ts";
+import { parseWorkflow } from "../../src/core/workflow/parse.ts";
+
+const path = ".github/workflows/ci.yml";
+const stamp = (seconds: number) => new Date(Date.UTC(2026, 10, 10, 0, 0, seconds)).toISOString();
+const job = (name: string, start: number, end: number, index: number) => ({
+  jobId: String(index), runId: "100", attempt: 1, name, workflowPath: path, conclusion: "success",
+  startedAt: stamp(start), completedAt: stamp(end), durationMillis: (end - start) * 1000,
+  labels: ["ubuntu-latest"], runnerName: "hosted", sku: "actions_linux",
+});
+const matrixWorkflow = parseWorkflow(path, `on: push
+jobs:
+  start:
+    runs-on: ubuntu-latest
+  build:
+    name: build \${{ matrix.node }}
+    needs: start
+    strategy:
+      matrix:
+        node: [18, 20, 21, 22, 23, 24]
+    runs-on: ubuntu-latest
+  lint:
+    needs: start
+    runs-on: ubuntu-latest
+  finish:
+    needs: [build, lint]
+    runs-on: ubuntu-latest
+`);
+const matrixJobs = [job("start", 10, 20, 1), ...[18, 20, 21, 22, 23, 24].map((node, i) =>
+  job("build " + node, 25, 40 + 2 * i, 2 + i)), job("lint", 20, 45, 8), job("finish", 55, 61, 9)];
+const baseline = {
+  runId: "100", workflowPath: path, workflowName: "CI", headSha: "a".repeat(40), headBranch: "main", event: "push",
+  createdAt: stamp(0), attempt: 1, conclusion: "success", pullRequestNumbers: [],
+  timing: { startedAt: stamp(10), status: "completed" }, jobs: matrixJobs, definition: matrixWorkflow,
+  definitionResolution: "resolved", definitionEvidence: { kind: "commit", refs: ["a".repeat(40)] },
+} satisfies HistoryRun;
+
+function evidence(runs: readonly HistoryRun[]): HistoryBundle {
+  const complete: Dimension = { status: "complete", scope: "repo", fetched: runs.length, expected: runs.length, reasons: [], missingScopes: [] };
+  return { repositoryId: "0", repositoryFullName: "owner/repo", defaultBranch: "main", requestedFrom: stamp(0), requestedTo: stamp(120),
+    runs, pulls: new Map(), workflows: [], artifacts: [], retention: null, protection: null,
+    coverage: { history: complete, workflowDefinitions: complete, changedFiles: complete, protectionRules: complete, retentionPolicy: complete },
+    missingScopes: [] };
+}
+
+test("reports queue, elapsed execution and tied critical paths independently of total runner work", () => {
+  const history = evidence([baseline]);
+  const { metrics, byDefinition } = analyseHistoryTimings(history);
+  assert.equal(metrics.queueSeconds.value, 10);
+  assert.equal(metrics.executionSpanSeconds.value, 51);
+  assert.equal(metrics.criticalPathWorkSeconds.value, 41);
+  const paths = byDefinition.get(workflowTimingKey(matrixWorkflow));
+  assert.equal(paths?.runs, 1);
+  assert.deepEqual(Object.fromEntries(paths?.occurrences ?? []), { start: 1, build: 1, lint: 1, finish: 1 });
+  const binding = createLocalBinding(process.cwd(), stamp(0), { repositoryFullName: "owner/repo" }).binding;
+  const { report } = buildHistoryReport({ binding, workflows: [matrixWorkflow], history, config: DEFAULT_CONFIG,
+    generatedAt: stamp(120), enabledRules: ["CD004"] });
+  assert.equal(report.metrics.observedRunnerSeconds.value, 161);
+  assert.equal(report.metrics.estimatedUserWaitReductionSeconds.status, "unknown");
+  const finding = report.findings[0]!;
+  assert.equal(finding.message?.params?.criticalRuns, 1);
+  assert.match(localizedFinding(finding, "en").text, /critical path in 1 of 1/);
+});
+
+test("keeps separate sample coverage for retries, missing jobs and unsupported dependency graphs", () => {
+  const retry = { ...baseline, runId: "101", attempt: 2 };
+  const missingLeg = { ...baseline, runId: "102", jobs: matrixJobs.slice(1) };
+  const known = analyseHistoryTimings(evidence([baseline, retry, missingLeg])).metrics;
+  assert.match(known.queueSeconds.basis, /2\/3/);
+  assert.match(known.executionSpanSeconds.basis, /2\/3/);
+  assert.match(known.criticalPathWorkSeconds.basis, /1\/3/);
+  assert.equal(analyseHistoryTimings(evidence([missingLeg])).metrics.criticalPathWorkSeconds.reason, "MISSING_JOB_INSTANCES");
+  for (const [text, reason] of [
+    ["    if: success()\n    runs-on: ubuntu-latest", "CONDITIONAL_JOB"],
+    ["    uses: owner/repo/.github/workflows/ci.yml@main", "REUSABLE_JOB"],
+    ["    needs: ${{ inputs.prerequisites }}\n    runs-on: ubuntu-latest", "UNVERIFIED_NEEDS"],
+    ["    needs: build\n    runs-on: ubuntu-latest", "CYCLIC_JOB_DEPENDENCIES"],
+    ["    strategy:\n      matrix: ${{ fromJSON(inputs.matrix) }}\n    runs-on: ubuntu-latest", "UNRESOLVED_MATRIX"],
+  ] as const) {
+    const definition = parseWorkflow(path, "on: push\njobs:\n  build:\n" + text + "\n");
+    const metrics = analyseHistoryTimings(evidence([{ ...baseline, definition }])).metrics;
+    assert.ok(metrics.criticalPathWorkSeconds.reason?.startsWith(reason + " ("), metrics.criticalPathWorkSeconds.reason ?? "");
+    assert.ok(metrics.criticalPathWorkSeconds.reason?.includes(path));
+    assert.equal(metrics.executionSpanSeconds.value, 51);
+  }
+  const legacy = { ...baseline, timing: undefined };
+  assert.equal(analyseHistoryTimings(evidence([legacy])).metrics.queueSeconds.status, "unknown");
+  const unresolved = { ...baseline, definitionEvidence: undefined };
+  assert.equal(analyseHistoryTimings(evidence([unresolved])).metrics.criticalPathWorkSeconds.reason, "UNVERIFIED_WORKFLOW_DEFINITION");
+});
+
+
+test("a same-commit call contributes its child DAG once per caller leg", () => {
+  const child = parseWorkflow(".github/workflows/shared.yml", `on: workflow_call
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+  test:
+    needs: setup
+    name: Test \${{ matrix.runtime }}
+    strategy:
+      matrix:
+        runtime: [20, 22]
+    runs-on: ubuntu-latest
+`);
+  const parent = parseWorkflow(path, `on: push
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+  check:
+    name: Check \${{ matrix.platform }}
+    needs: prepare
+    strategy:
+      matrix:
+        platform: [linux, mac]
+    uses: ./.github/workflows/shared.yml
+  lint:
+    needs: prepare
+    runs-on: ubuntu-latest
+  finish:
+    needs: [check, lint]
+    runs-on: ubuntu-latest
+`);
+  const definition = { ...parent, calledWorkflows: [child] };
+  const rows = [
+    job("prepare", 10, 13, 1),
+    job("Check linux / setup", 13, 15, 2),
+    job("Check linux / Test 20", 15, 19, 3),
+    job("Check linux / Test 22", 15, 20, 4),
+    job("Check mac / setup", 13, 17, 5),
+    job("Check mac / Test 20", 17, 24, 6),
+    job("Check mac / Test 22", 17, 25, 7),
+    job("lint", 13, 23, 8),
+    job("finish", 25, 27, 9),
+  ];
+  const run = { ...baseline, definition, jobs: rows };
+  const bundle = evidence([run, { ...run, runId: "101" }]);
+  const restored = historyFromRecord(JSON.parse(JSON.stringify(historyRecord(bundle))));
+  assert.equal(restored.runs[0]?.definition, restored.runs[1]?.definition, "the existing definition table deduplicates the composed workflow");
+  const { attributions } = attributeWorkflowJobs(restored.runs[0]!.definition!, rows, run.definitionEvidence.refs);
+  const mac = attributions[6]!;
+  assert.ok(mac.ok);
+  assert.deepEqual(mac.instance.matrix, { runtime: 22 });
+  assert.deepEqual(mac.instance.call, { workflowPath: path, jobKey: "check", matrix: { platform: "mac" } });
+  assert.equal(mac.instance.definition.path, child.path);
+  assert.deepEqual(mac.definitionRefs, run.definitionEvidence.refs);
+  assert.equal(new Set(attributions.map((row) => row.ok && row.instance.key)).size, rows.length);
+  const result = analyseHistoryTimings(evidence([restored.runs[0]!]));
+  assert.equal(result.metrics.criticalPathWorkSeconds.value, 17, "prepare 3 + max(linux 2+5, mac 4+8, lint 10) + finish 2");
+  assert.deepEqual(Object.fromEntries(result.byDefinition.get(workflowTimingKey(parent))!.occurrences), { prepare: 1, check: 1, finish: 1 });
+
+  const duplicated = analyseHistoryTimings(evidence([{ ...run, jobs: [...rows, { ...rows[6]!, jobId: "10" }] }]));
+  assert.match(duplicated.metrics.criticalPathWorkSeconds.reason ?? "", /DUPLICATE_JOB_INSTANCE.*jobs.check.*shared.yml#jobs.test/);
+  const withoutChild = { ...run, definition: parent };
+  const missing = analyseHistoryTimings(evidence([withoutChild]));
+  assert.match(missing.metrics.criticalPathWorkSeconds.reason ?? "", /UNVERIFIED_CALLED_WORKFLOW.*ci.yml#jobs.check/);
+  const mixed = analyseHistoryTimings(evidence([run, withoutChild]));
+  assert.equal(mixed.metrics.criticalPathWorkSeconds.value, 17);
+  assert.match(mixed.metrics.criticalPathWorkSeconds.basis, /UNVERIFIED_CALLED_WORKFLOW.*ci.yml#jobs.check/);
+
+  const conditional = { ...definition, calledWorkflows: [parseWorkflow(child.path, `on: workflow_call
+jobs:
+  setup:
+    if: inputs.run
+    runs-on: ubuntu-latest
+`)] };
+  assert.match(analyseHistoryTimings(evidence([{ ...run, definition: conditional }])).metrics.criticalPathWorkSeconds.reason ?? "",
+    /CONDITIONAL_JOB.*jobs.check.*shared.yml#jobs.setup/);
+});

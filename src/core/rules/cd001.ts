@@ -1,6 +1,6 @@
 import type { Finding } from "../contracts/schema.ts";
 import type { HistoryRun } from "../history/model.ts";
-import type { WorkflowDefinition } from "../workflow/model.ts";
+import { isAnalyzable, type WorkflowDefinition } from "../workflow/model.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { knownSeconds, unknownSeconds } from "../savings/metrics.ts";
 import type { RuleRemoval } from "./types.ts";
@@ -10,6 +10,11 @@ import { analyzableRuns, historyInputHash, jobLooksRisky, millis } from "./histo
 import { RULE_VERSION } from "../version.ts";
 
 const RULE_ID = "CD001";
+
+function pullHead(run: HistoryRun): string {
+  const evidence = run.definitionEvidence;
+  return evidence !== undefined && evidence.kind !== "commit" ? evidence.pull.headSha : run.headSha;
+}
 
 /** Cancellation-lag scenarios used to present CD001 as a range. */
 export const CD001_LAGS_SECONDS = [0, 30] as const;
@@ -36,7 +41,7 @@ function indexBucket(runs: readonly HistoryRun[]): BucketIndex {
     const current = runs[index];
     const later = runs[index + 1];
     if (current === undefined || later === undefined) continue;
-    nextDifferent[index] = current.headSha !== later.headSha ? index + 1 : (nextDifferent[index + 1] ?? -1);
+    nextDifferent[index] = pullHead(current) !== pullHead(later) ? index + 1 : (nextDifferent[index + 1] ?? -1);
   }
   return { times, nextDifferent };
 }
@@ -66,7 +71,7 @@ function replacementOf(runs: readonly HistoryRun[], index: number, bucketIndex: 
   const candidateIndex = firstAfter(bucketIndex.times, created);
   const candidate = runs[candidateIndex];
   if (candidate === undefined) return null;
-  if (candidate.headSha !== run.headSha) return candidate;
+  if (pullHead(candidate) !== pullHead(run)) return candidate;
   const different = bucketIndex.nextDifferent[candidateIndex] ?? -1;
   return different === -1 ? null : runs[different] ?? null;
 }
@@ -117,15 +122,17 @@ function protectionBlockers(context: RuleContext, run: HistoryRun): string[] {
     blockers.push("PROTECTION_RULES_UNAVAILABLE");
     return blockers;
   }
-  const pull = context.history?.pulls.get(run.pullRequestNumbers[0] ?? -1) ?? null;
-  if (pull === null) blockers.push("PULL_REQUEST_BASE_BRANCH_UNKNOWN");
-  else if (pull.baseBranch !== protection.defaultBranch) blockers.push("PULL_REQUEST_BASE_BRANCH_NOT_DEFAULT");
+  const evidence = run.definitionEvidence;
+  const baseBranch = evidence !== undefined && evidence.kind !== "commit" ? evidence.pull.baseBranch
+    : context.history?.pulls.get(run.pullRequestNumbers[0] ?? -1)?.baseBranch ?? null;
+  if (baseBranch === null) blockers.push("PULL_REQUEST_BASE_BRANCH_UNKNOWN");
+  else if (baseBranch !== protection.defaultBranch) blockers.push("PULL_REQUEST_BASE_BRANCH_NOT_DEFAULT");
   if (protection.classicProtection !== false) blockers.push("CLASSIC_BRANCH_PROTECTION_UNKNOWN");
   if (protection.ruleCount === null || protection.ruleCount > 0) blockers.push("REQUIRED_CHECK_OWNERSHIP_UNKNOWN");
   return blockers;
 }
 
-function staticBlockers(context: RuleContext, definition: WorkflowDefinition, run: HistoryRun): string[] {
+function staticWorkflowBlockers(definition: WorkflowDefinition): string[] {
   const blockers: string[] = [];
   const triggers = [...definition.triggers].sort();
   if (triggers.length !== 1 || triggers[0] !== "pull_request") blockers.push("WORKFLOW_TRIGGERS_NOT_PR_ONLY");
@@ -133,8 +140,15 @@ function staticBlockers(context: RuleContext, definition: WorkflowDefinition, ru
   if (definition.jobs.some((job) => job.environment !== null)) blockers.push("ENVIRONMENT_DEPENDENCY");
   if (definition.jobs.some((job) => job.reusableWorkflow !== null)) blockers.push("REUSABLE_WORKFLOW_JOB");
   if (definition.jobs.some((job) => jobLooksRisky(job))) blockers.push("DEPLOY_OR_RELEASE_JOB");
-  blockers.push(...protectionBlockers(context, run));
   return blockers;
+}
+
+export function isPrConcurrencyCandidate(definition: WorkflowDefinition): boolean {
+  return isAnalyzable(definition) && staticWorkflowBlockers(definition).length === 0;
+}
+
+function staticBlockers(context: RuleContext, definition: WorkflowDefinition, run: HistoryRun): string[] {
+  return [...staticWorkflowBlockers(definition), ...protectionBlockers(context, run)];
 }
 
 function evaluateCd001(context: RuleContext): RuleEvaluation {
@@ -180,6 +194,11 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
       const removedZero = removalsAtZero.reduce((sum, row) => sum + (row.endMillis - row.startMillis) / 1000, 0);
       const removedThirty = removalsAtThirty.reduce((sum, row) => sum + (row.endMillis - row.startMillis) / 1000, 0);
       const blockers = staticBlockers(context, definition, run);
+      if (context.history.workflowEvidenceVersion === 1) {
+        for (const blocker of protectionBlockers(context, replacement)) {
+          if (!blockers.includes(blocker)) blockers.push(blocker);
+        }
+      }
       if (composition.level !== "full") blockers.push("COVERAGE_" + composition.level.toUpperCase());
       const eligible = blockers.length === 0 && composition.writeAllowed;
       // A degraded coverage level keeps the candidate but drops every historical
@@ -216,6 +235,7 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
           },
         evidenceLevel: "observed",
         patchability: eligible ? "eligible" : "review-only",
+        target: { ruleId: RULE_ID },
         evidenceRefs: [
           "run:" + run.runId,
           "run:" + replacement.runId,
@@ -236,8 +256,8 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
           pullRequest,
           runId: run.runId,
           replacementRunId: replacement.runId,
-          headSha: run.headSha,
-          replacementHeadSha: replacement.headSha,
+          headSha: pullHead(run),
+          replacementHeadSha: pullHead(replacement),
         },
       });
       findings.push(finding);

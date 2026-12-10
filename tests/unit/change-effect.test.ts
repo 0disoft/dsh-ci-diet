@@ -5,24 +5,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectChangeEffect } from "../../src/adapters/github/change-effect.ts";
 import type { GhRunner } from "../../src/adapters/github/transport.ts";
-import type { AppliedChange } from "../../src/core/contracts/schema.ts";
+import type { AppliedChange, Dimension } from "../../src/core/contracts/schema.ts";
 import { sourceHashOf } from "../../src/core/patch/plan.ts";
-import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
-import { compareRuns } from "../../src/core/analysis/run-comparison.ts";
+import { legacyChangeEffect, legacyV3ChangeEffect, legacyV4ChangeEffect, measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
+import { compareRuns, verifiedJobDigest } from "../../src/core/analysis/run-comparison.ts";
+import { sampleProposalId, type VerifiedSelection } from "../../src/core/analysis/change-samples.ts";
 import { savedMeasurementOf } from "../../src/core/analysis/saved-measurement.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
 import { createLocalBinding } from "../../src/core/scan/binding.ts";
 import { measureCommand } from "../../src/cli/measure.ts";
 import { systemClock } from "../../src/core/support/clock.ts";
 
-const workflow = ".github/workflows/ci.yml", beforeText = "name: Before\n", afterText = "name: After\n";
+const workflow = ".github/workflows/ci.yml";
+const jobs = "jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps: [{run: npm test}]\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: npm run build}]\n";
+const beforeText = "name: Before\n" + jobs, afterText = "name: After\n" + jobs;
 const change: AppliedChange = { schemaVersion: 2, provenance: "observed", changeId: "change_measure", bindingId: "binding_measure",
   planId: "plan_measure", planDigest: "sha256:" + "a".repeat(64), workflowPath: workflow, state: "APPLIED",
   before: { path: workflow, hash: sourceHashOf(beforeText), bytes: Buffer.byteLength(beforeText) },
   after: { path: workflow, hash: sourceHashOf(afterText), bytes: Buffer.byteLength(afterText) },
   approvalChannel: "human-cli", approvalReference: "nonce_measure", updatedAt: "2026-10-25T00:00:00Z" };
 
-function api(options: { wrongHash?: boolean; wrongScope?: boolean; changedAttempt?: boolean; pull?: boolean; noSuccess?: boolean; slower?: boolean; beforeRunIds?: readonly number[] } = {}) {
+const sampleTime = (id: number, before: boolean) => before ? "2026-10-24T23:50:00Z"
+  : new Date(Date.UTC(2026, 9, 25, 0, id)).toISOString();
+
+function api(options: { wrongHash?: boolean; wrongScope?: boolean; changedAttempt?: boolean; pull?: boolean; noSuccess?: boolean; slower?: boolean; rerunId?: number; reverse?: boolean; shiftId?: number; beforeRunIds?: readonly number[] } = {}) {
   const calls: string[][] = [], seen = new Map<number, number>();
   const runner: GhRunner = async (args) => {
     calls.push([...args]);
@@ -37,7 +43,7 @@ function api(options: { wrongHash?: boolean; wrongScope?: boolean; changedAttemp
       const before = args.includes("ref=" + "a".repeat(40)) || args.some((arg) => arg.includes("ref=" + "a".repeat(40)));
       body = { type: "file", encoding: "base64", content: Buffer.from(before ? beforeText : options.wrongHash ? "tampered" : afterText).toString("base64") };
     } else if (path.includes("/jobs")) {
-      const end = isBefore ? "00:01:00" : options.slower ? "00:01:30" : "00:00:50";
+      const end = isBefore ? "00:01:00" : options.slower || options.rerunId === id ? "00:01:30" : "00:00:50";
       body = { total_count: 1, jobs: [{ id: id * 10, name: "check", labels: ["ubuntu-latest"], status: "completed", conclusion: "success",
         started_at: "2026-10-25T00:00:00Z", completed_at: "2026-10-25T" + end + "Z", steps: [
           { name: "test", status: "completed", conclusion: "success", started_at: "2026-10-25T00:00:00Z", completed_at: "2026-10-25T00:00:20Z" },
@@ -45,7 +51,8 @@ function api(options: { wrongHash?: boolean; wrongScope?: boolean; changedAttemp
         ] }] };
     } else {
       body = { id, repository: { full_name: "owner/repo" }, path: workflow, status: "completed", conclusion,
-        run_attempt: options.changedAttempt && count > 0 ? 3 : id === 3 ? 2 : 1,
+        run_attempt: options.changedAttempt && count > 0 ? 3 : id === 3 || id === options.rerunId ? 2 : 1,
+        created_at: sampleTime(id + (options.shiftId === id ? 1 : 0), options.reverse === true ? !isBefore : isBefore),
         head_sha: (isBefore ? "a" : "b").repeat(40), head_branch: options.wrongScope && id === 3 ? "other" : "main",
         event: options.pull ? "pull_request" : "push" };
     }
@@ -53,6 +60,80 @@ function api(options: { wrongHash?: boolean; wrongScope?: boolean; changedAttemp
   };
   return { runner, calls };
 }
+
+test("verified parallel measurements distinguish runner work, elapsed span, and a switched critical path", async () => {
+  const yaml = (title: string, needs: string) => "name: " + title + "\non: push\njobs:\n"
+    + "  build:\n    runs-on: ubuntu-latest\n  lint:\n    runs-on: ubuntu-latest\n"
+    + "  finish:\n    needs: " + needs + "\n    runs-on: ubuntu-latest\n";
+  const names = ["build", "lint", "finish"];
+  const jobDigest = verifiedJobDigest(names.map((name) => ({ name, workflowIdentity: name, labels: ["ubuntu-latest"] })))!;
+  const witness = (id: number) => ({ id, attempt: 1, conclusion: "success",
+    createdAt: new Date(sampleTime(id, id === 1)).toISOString(), headSha: (id === 1 ? "a" : "b").repeat(40) });
+  const before = witness(1), after = witness(2);
+  const draft = {
+    before: [before], after: [after], jobDigest,
+    transition: { changeId: change.changeId, planDigest: change.planDigest, appliedAt: new Date(change.updatedAt).toISOString(),
+      historyReportId: null, scope: { branch: "main", event: "push" as const, pullRequest: null },
+      historyFrom: "2026-10-24T00:00:00.000Z", historyThrough: "2026-10-25T03:00:00.000Z",
+      beforeFrom: before.createdAt, lastBefore: { id: "1", createdAt: before.createdAt },
+      firstAfter: { id: "2", createdAt: after.createdAt } },
+  };
+  const verified: VerifiedSelection = { ...draft, proposalId: sampleProposalId(draft) };
+  for (const [afterDurations, afterNeeds, runnerReduction, pathReduction, expectedJobs] of [
+    [[120, 50, 10], "[lint, build]", 40, 0, ["build", "finish"]],
+    [[65, 90, 10], "[build, lint]", 55, 30, ["finish", "lint"]],
+    [[90, 90, 10], "[build, lint]", 30, 30, ["build", "finish", "lint"]],
+    [[65, 90, 10], "[lint]", 55, null, []],
+  ] as const) {
+    const oldYaml = yaml("Before", "[build, lint]"), newYaml = yaml("After", afterNeeds);
+    const applied = { ...change, before: { ...change.before, hash: sourceHashOf(oldYaml) },
+      after: { ...change.after, hash: sourceHashOf(newYaml) } };
+    const mock = api();
+    const started = Date.parse("2026-10-25T01:00:00Z");
+    const at = (seconds: number) => new Date(started + seconds * 1000).toISOString();
+    const runner: GhRunner = async (...args) => {
+      const output = await mock.runner(...args);
+      const request = args[0].find((arg) => arg.startsWith("/repos/"))!;
+      const body = JSON.parse(output.stdout.split("\r\n\r\n")[1]!);
+      if (request.includes("/contents/")) {
+        body.content = Buffer.from(request.includes("a".repeat(40)) ? oldYaml : newYaml).toString("base64");
+      } else if (request.includes("/jobs")) {
+        const first = request.includes("/runs/1/");
+        const durations = first ? [120, 90, 10] : afterDurations;
+        body.jobs = names.map((name, index) => {
+          const start = index < 2 ? 20 : first ? 180 : 150;
+          return { ...body.jobs[0], id: index + 10, steps: [], name, started_at: at(start), completed_at: at(start + durations[index]!) };
+        });
+        body.total_count = names.length;
+      } else {
+        body.run_started_at = at(0);
+      }
+      return { ...output, stdout: "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(body) };
+    };
+    const effect = await collectChangeEffect("owner/repo", applied, [1], [2], { runner, selection: "recommended", verified });
+    assert.equal(effect.comparisonStatus, "verified-transition");
+    assert.equal(effect.observedReductionSeconds, runnerReduction);
+    assert.deepEqual(effect.before.observedExecutionSpan, { samples: 1, medianSeconds: 190 });
+    assert.deepEqual(effect.after.observedExecutionSpan, { samples: 1, medianSeconds: 160 });
+    const modeled = effect.criticalPathScenario;
+    if (pathReduction === null) {
+      assert.deepEqual(modeled, { status: "unavailable", reason: "WORKFLOW_GRAPH_CHANGED" });
+      continue;
+    }
+    assert.ok(modeled.status === "known");
+    assert.equal(modeled.baselineCriticalPathWorkSeconds, 130);
+    assert.equal(modeled.scenarioCriticalPathWorkSeconds, 130 - pathReduction);
+    assert.equal(modeled.reductionSeconds, pathReduction);
+    assert.equal(modeled.pathChanged, pathReduction !== 0);
+    assert.deepEqual(modeled.baselineCriticalJobs.map(({ name }) => name), ["build", "finish"]);
+    assert.deepEqual(modeled.scenarioCriticalJobs.map(({ name }) => name), expectedJobs);
+    const saved = { measuredAt: "2026-10-25T03:00:00Z", bindingId: change.bindingId, effect };
+    assert.deepEqual(savedMeasurementOf(applied, JSON.parse(JSON.stringify(saved)))?.effect, effect);
+    assert.equal(savedMeasurementOf(applied, { ...saved, effect: { ...effect,
+      criticalPathScenario: { ...modeled, reductionSeconds: 999 },
+    } }), null);
+  }
+});
 
 test("20-run measurement shares metadata checks instead of collecting each successful run twice", async (t) => {
   const before = [1, ...Array.from({ length: 9 }, (_, i) => i + 4)];
@@ -81,7 +162,9 @@ test("applied-change measurement links exact file hashes and includes full runne
   assert.equal(report.after.failures, 1);
   assert.equal(report.after.rerunAttempts, 1);
   assert.equal(report.after.rerunRate, 0.5);
-  assert.equal(report.schemaVersion, 2);
+  assert.equal(report.schemaVersion, 5);
+  assert.equal(report.comparisonStatus, "exploratory");
+  assert.equal(report.observedMedianReductionSeconds, 10);
   assert.equal(report.before.runs[0]!.observation!.jobs[0]!.steps[1]!.name, "Post cache save");
   assert.equal(report.comparisons[0]!.beforeRunId, 1);
   assert.equal(report.comparisons[0]!.afterRunId, 2);
@@ -99,7 +182,8 @@ test("applied-change measurement links exact file hashes and includes full runne
 test("shared collection still checks metadata after jobs and rejects every identity or scope change", async () => {
   const changes = [{ run_attempt: 2 }, { head_sha: "c".repeat(40) }, { status: "in_progress" }, { conclusion: "failure" },
     { event: "workflow_dispatch" }, { head_branch: "other" }, { pull_requests: [] }, { id: 999 },
-    { path: ".github/workflows/other.yml" }, { repository: { full_name: "other/repo" } }];
+    { run_started_at: "2026-10-25T00:00:05Z" },
+    { path: ".github/workflows/other.yml" }, { created_at: "2026-10-25T02:00:00Z" }, { repository: { full_name: "other/repo" } }];
   for (const update of changes) {
     const mock = api();
     let jobsRead = false;
@@ -139,6 +223,40 @@ test("shared measurement transport collects every job page before its final meta
   const paths = mock.calls.map((args) => args.find((arg) => arg.startsWith("/repos/"))!);
   assert.equal(paths.filter((path) => path.includes("/jobs")).length, 4);
   assert.equal(paths.filter((path) => /\/actions\/runs\/\d+$/.test(path)).length, 4);
+});
+
+test("measurement resolves called jobs at both commits and refuses changed callee bytes", async () => {
+  const caller = "jobs:\n  call:\n    uses: ./.github/workflows/shared.yml\n";
+  const child = "on: workflow_call\njobs:\n  check:\n    runs-on: ubuntu-latest\n";
+  const before = "name: Before\n" + caller, after = "name: After\n" + caller;
+  const applied = { ...change, before: { ...change.before, hash: sourceHashOf(before) }, after: { ...change.after, hash: sourceHashOf(after) } };
+  for (const changed of [false, true]) {
+    const mock = api();
+    const childRefs: string[] = [];
+    const runner: GhRunner = async (...args) => {
+      const output = await mock.runner(...args);
+      const request = args[0].find((arg) => arg.startsWith("/repos/"))!;
+      const sha = /[?&]ref=([a-f0-9]{40})/.exec(request)?.[1];
+      const body = JSON.parse(output.stdout.split("\r\n\r\n")[1]!);
+      if (request.includes("/contents/")) {
+        const isBefore = sha === "a".repeat(40);
+        if (request.includes("shared.yml")) {
+          childRefs.push(sha ?? "");
+          body.content = Buffer.from(child + (changed && !isBefore ? "\n# changed" : "")).toString("base64");
+        } else {
+          body.content = Buffer.from(isBefore ? before : after).toString("base64");
+        }
+      }
+      if (request.includes("/jobs")) body.jobs[0].name = "call / check";
+      return { ...output, stdout: "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(body) };
+    };
+    const report = await collectChangeEffect("owner/repo", applied, [1], [2], { runner });
+    assert.deepEqual(childRefs, ["a".repeat(40), "b".repeat(40)]);
+    assert.match(report.before.runs[0]?.observation?.jobs[0]?.workflowIdentity ?? "", /^call:sha256:/);
+    assert.equal(report.comparable, !changed);
+    assert.equal(report.observedReductionSeconds, changed ? null : 10);
+    if (changed) assert.ok(report.blockers.includes("DIFFERENT_JOBS_OR_RUNNERS"));
+  }
 });
 
 test("measurement rejects unrelated workflow versions, branch/event mixing and changing attempts", async () => {
@@ -190,18 +308,24 @@ test("10 by 10 measurement keeps each run's steps once without building pairwise
 
 test("legacy measurement caches normalize from samples without mutating cached data", async () => {
   const effect = await collectChangeEffect("owner/repo", change, [1], [2], { runner: api().runner });
-  const legacy = { ...effect, schemaVersion: 1, comparisons: [
+  const v2 = legacyChangeEffect(change, effect.before.runs, effect.after.runs);
+  const legacy = { ...v2, schemaVersion: 1, comparisons: [
     compareRuns(effect.before.runs[0]!.observation!, effect.after.runs[0]!.observation!),
   ] };
   const saved = { measuredAt: change.updatedAt, bindingId: change.bindingId, effect: legacy };
   const originalJson = JSON.stringify(saved);
   assert.deepEqual(savedMeasurementOf(change, saved)?.effect, effect);
   assert.equal(JSON.stringify(saved), originalJson);
+  assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v2 })?.effect, effect);
   assert.equal(savedMeasurementOf(change, { ...saved, effect: { ...legacy, observedReductionSeconds: 999 } }), null);
+  const v3 = legacyV3ChangeEffect(change, effect.before.runs, effect.after.runs, "manual");
+  assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v3 })?.effect, effect);
+  const v4 = legacyV4ChangeEffect(change, effect.before.runs, effect.after.runs, "manual", null);
+  assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v4 })?.effect, effect);
   const current = { ...saved, effect };
   assert.deepEqual(savedMeasurementOf(change, current)?.effect, effect);
   assert.equal(savedMeasurementOf(change, { ...current, effect: { ...effect, comparisons: [] } }), null);
-  assert.equal(savedMeasurementOf(change, { ...current, effect: { ...effect, schemaVersion: 3 } }), null);
+  assert.equal(savedMeasurementOf(change, { ...current, effect: { ...effect, schemaVersion: 6 } }), null);
 });
 
 test("measure CLI enforces network opt-in and workspace binding and preserves output files", async (t) => {
@@ -265,4 +389,207 @@ test("PR measurement requires immutable merge parents, never a moving merge ref"
   await assert.rejects(run("head-only"), /PR_MERGE_DEFINITION_UNVERIFIABLE/);
   await assert.rejects(run("bad-parents"), /PR_MERGE_DEFINITION_UNVERIFIABLE/);
   assert.ok(mock.calls.every((args) => !args.some((a) => a.includes("refs/pull"))));
+});
+
+test("suggestion uses verified history, preserves exclusions and rechecks attempts before collecting jobs", async (t) => {
+  const { DEFAULT_CONFIG } = await import("../../src/core/data/default-config.ts");
+  const { buildHistoryReport } = await import("../../src/core/analysis/report.ts");
+  const { parseWorkflow } = await import("../../src/core/workflow/parse.ts");
+  const { ReviewService } = await import("../../src/dsh/host/review.ts");
+  const { defaultPluginSettings, engineSettingsOf } = await import("../../src/core/config/plugin-settings.ts");
+  const { suggestChangeSamples } = await import("../../src/core/analysis/change-samples.ts");
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-suggest-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state"), store = PatchStore.open(stateDir);
+  const binding = createLocalBinding(root, change.updatedAt, { repositoryFullName: "owner/repo" }).binding;
+  const localChange = { ...change, bindingId: binding.bindingId };
+  const before = parseWorkflow(workflow, beforeText), after = parseWorkflow(workflow, afterText);
+  const now = "2026-10-25T23:59:00Z";
+  const sample = (id: number, definition: typeof before, conclusion = "success", branch = "main", labels = ["ubuntu-latest"]) => ({
+    runId: String(id), workflowPath: workflow, workflowName: "CI", event: "push", headBranch: branch,
+    headSha: (id === 1 ? "a" : "b").repeat(40), createdAt: sampleTime(id, id === 1),
+    timing: { startedAt: now, status: "completed" }, pullRequestNumbers: [],
+    attempt: id === 3 || id === 8 ? 2 : 1, conclusion, definition, definitionResolution: "resolved" as const,
+    definitionEvidence: { kind: "commit" as const, refs: [(id === 1 ? "a" : "b").repeat(40)] as const },
+    jobs: [{ jobId: String(id * 10), runId: String(id), attempt: id === 3 || id === 8 ? 2 : 1, name: "check", workflowPath: workflow,
+      conclusion, startedAt: now, completedAt: now, durationMillis: 0, labels, runnerName: null, sku: null }],
+  });
+  const complete: Dimension = { status: "complete", scope: "repository", expected: null, fetched: 1, reasons: [], missingScopes: [] };
+  const history = { repositoryId: "1", repositoryFullName: "owner/repo", defaultBranch: "main",
+    requestedFrom: "2026-10-24T00:00:00Z", requestedTo: now, pulls: new Map(), artifacts: [], workflows: [],
+    runs: [sample(1, before), sample(2, after), sample(3, after, "failure"), sample(4, after, "success", "other"),
+      sample(5, after, "success", "main", ["macos-latest"]), sample(6, parseWorkflow(workflow, "name: Other\n" + jobs), "success", "unrelated"),
+      { ...sample(7, after, "success", "unrelated"), definitionEvidence: undefined }, sample(8, after)],
+    retention: null, protection: null, missingScopes: [],
+    coverage: { history: complete, workflowDefinitions: complete, changedFiles: complete, protectionRules: complete, retentionPolicy: complete },
+  };
+  assert.equal(suggestChangeSamples(localChange, null).state, "history-required");
+  const report = buildHistoryReport({ binding, workflows: [after], history, config: DEFAULT_CONFIG, generatedAt: now }).report;
+  store.saveHistorySnapshot(binding, history, report);
+  store.saveChange(localChange);
+  let stdout = "", stderr = "";
+  const context = { cwd: root, stdout: { write: (s: string) => { stdout += s; } }, stderr: { write: (s: string) => { stderr += s; } }, env: {}, clock: systemClock };
+  const args = ["--change", localChange.changeId, "--state-dir", stateDir];
+  const mock = api({ rerunId: 8 });
+  assert.equal(await measureCommand([...args, "--suggest"], context, mock.runner), 0, stderr);
+  const proposal = JSON.parse(stdout);
+  assert.deepEqual(proposal.before.map(({ id }: { id: number }) => id), [1]);
+  assert.deepEqual(proposal.after.map(({ id }: { id: number }) => id), [8, 3, 2]);
+  assert.deepEqual(proposal.scope, { branch: "main", event: "push", pullRequest: null });
+  assert.deepEqual(Object.fromEntries(proposal.excluded.map(({ id, reason }: { id: string; reason: string }) => [id, reason])), {
+    "4": "BEFORE_TRANSITION_NOT_OBSERVED", "5": "DIFFERENT_RUN_OR_JOB_SCOPE",
+    "6": "WORKFLOW_HASH_MISMATCH", "7": "UNVERIFIED_WORKFLOW_DEFINITION",
+  });
+  assert.equal(mock.calls.length, 0);
+  assert.equal(store.readMeasurement(localChange.changeId), null);
+  stdout = "";
+  assert.equal(await measureCommand([...args, "--recommended", "--network"], context, mock.runner), 0, stderr);
+  const effect = JSON.parse(stdout);
+  assert.equal(effect.selection, "recommended");
+  assert.equal(effect.after.medianSuccessfulRunnerSeconds, 50);
+  assert.equal(effect.comparisonStatus, "verified-transition");
+  assert.equal(effect.verified.transition.historyReportId, report.reportId);
+  assert.equal(effect.after.successRate, 2 / 3);
+  assert.equal(effect.after.rerunRate, 2 / 3);
+  assert.equal(effect.after.reliabilitySamples, 3);
+  assert.equal(effect.after.timingSamples, 1);
+  assert.deepEqual(effect.criticalPathScenario, { status: "unavailable", reason: "VERIFIED_JOB_GRAPH_UNAVAILABLE" });
+  assert.deepEqual(effect.after.timingRunIds, [2]);
+  assert.equal(store.readMeasurement(localChange.changeId)?.effect.verified?.proposalId, proposal.verified.proposalId);
+  const staleMetadata = api({ rerunId: 8, shiftId: 8 });
+  await assert.rejects(collectChangeEffect("owner/repo", localChange, [1], [8, 3, 2], {
+    runner: staleMetadata.runner, selection: "recommended", verified: proposal.verified,
+  }), /MEASUREMENT_SAMPLE_CHANGED:8/);
+  assert.ok(staleMetadata.calls.every((args) => args.every((arg) => !arg.includes("/runs/8/attempts/"))));
+  const originalRunner = api({ rerunId: 8 }).runner;
+  const changedRunner: GhRunner = async (...args) => {
+    const response = await originalRunner(...args);
+    if (!args[0].some((arg) => arg.includes("/runs/2/attempts/1/jobs"))) return response;
+    const body = JSON.parse(response.stdout.split("\r\n\r\n")[1]!);
+    body.jobs[0].labels = ["macos-latest"];
+    return { ...response, stdout: "HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(body) };
+  };
+  const changedJobs = await collectChangeEffect("owner/repo", localChange, [1], [8, 3, 2], {
+    runner: changedRunner, selection: "recommended", verified: proposal.verified,
+  });
+  assert.equal(changedJobs.comparisonStatus, "blocked");
+  assert.ok(changedJobs.blockers.includes("DIFFERENT_JOBS_OR_RUNNERS"));
+
+  const historicalBefore = sample(9, before, "success", "main", ["windows-latest"]);
+  const rolledBack = suggestChangeSamples(localChange, { ...history, runs: [...history.runs, historicalBefore, sample(10, after)] });
+  assert.equal(rolledBack.state, "no-comparable-samples");
+  assert.ok(rolledBack.excluded.some(({ reason }) => reason === "BEFORE_HASH_REAPPEARED"));
+  const reversed = suggestChangeSamples(localChange, { ...history, runs: [
+    { ...sample(1, before), createdAt: "2026-10-25T00:05:00Z" },
+    sample(2, after),
+  ] });
+  assert.equal(reversed.state, "no-comparable-samples");
+  assert.ok(reversed.excluded.every(({ reason }) => reason === "BEFORE_HASH_REAPPEARED"));
+  const outOfWindow = suggestChangeSamples(localChange, { ...history, requestedFrom: "2026-10-25T00:01:00Z" });
+  assert.equal(outOfWindow.state, "no-comparable-samples");
+  assert.ok(outOfWindow.excluded.some(({ reason }) => reason === "TRANSITION_HISTORY_INCOMPLETE"));
+  const earlyAfter = suggestChangeSamples(localChange, { ...history, runs: [
+    sample(1, before), { ...sample(2, after), createdAt: "2026-10-24T23:30:00Z" },
+  ] });
+  assert.equal(earlyAfter.state, "no-comparable-samples");
+  assert.ok(earlyAfter.excluded.every(({ reason }) => reason === "AFTER_CHANGE_NOT_OBSERVED"));
+  const tied = suggestChangeSamples(localChange, { ...history, runs: [
+    sample(1, before), { ...sample(2, after), createdAt: change.updatedAt },
+  ] });
+  assert.ok(tied.excluded.every(({ reason }) => reason === "TRANSITION_TIMESTAMPS_UNVERIFIED"));
+
+  const offline = new ReviewService(() => root, () => ({
+    engine: engineSettingsOf({ ...defaultPluginSettings(), stateDir, networkEnabled: false }), localApplyEnabled: false,
+  }), async () => { assert.fail("suggest must be offline"); });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await offline.execute({ action: "suggest", sessionId: "test", id: change.changeId }, "owner-ui", signal), proposal);
+  const verifiedReview = new ReviewService(() => root, () => ({
+    engine: engineSettingsOf({ ...defaultPluginSettings(), stateDir, networkEnabled: true }), localApplyEnabled: false,
+  }), async (repository, row, left, right, options) => collectChangeEffect(repository, row, left, right, { ...options, runner: api({ rerunId: 8 }).runner }));
+  const request = { action: "measure", sessionId: "test", id: change.changeId, beforeRuns: [1], afterRuns: [8, 3, 2] };
+  await assert.rejects(verifiedReview.execute({ ...request, proposalId: "sha256:" + "0".repeat(64) }, "owner-ui", signal), /MEASUREMENT_SUGGESTION_CHANGED/);
+  assert.deepEqual(await verifiedReview.execute({ ...request, proposalId: proposal.verified.proposalId }, "owner-ui", signal), { state: "measured", reasons: [] });
+  const mismatch = api();
+  await assert.rejects(collectChangeEffect("owner/repo", change, [1], [2], {
+    expectedAttempts: new Map([[1, 2], [2, 1]]), runner: mismatch.runner,
+  }), /RUN_ATTEMPT_CHANGED_SINCE_SUGGESTION:1/);
+  assert.equal(mismatch.calls.length, 1);
+  await assert.rejects(collectChangeEffect("owner/repo", change, [1], [2], {
+    runner: mismatch.runner, selection: "recommended",
+  }), /CHANGE_TRANSITION_UNVERIFIED/);
+  assert.equal(mismatch.calls.length, 1, "unanchored recommendations must not start collection");
+});
+
+test("compares renamed static matrix jobs by key and leg and keeps unproven cache states separate", async () => {
+  const { attributeMeasurementJobs } = await import("../../src/core/analysis/measurement-jobs.ts");
+  const { parseWorkflow } = await import("../../src/core/workflow/parse.ts");
+  const { verifiedJobSignature } = await import("../../src/core/analysis/run-comparison.ts");
+  const text = [
+    "on: push", "jobs:", "  check:", "    name: Verify ${{ matrix.node }}", "    runs-on: ubuntu-latest",
+    "    strategy:", "      matrix:", "        node: [20, 22]", "    steps:",
+    "      - uses: actions/setup-node@v4", "      - uses: actions/cache@v4", "        id: deps",
+    "      - name: exact hit", "        if: steps.deps.outputs.cache-hit == 'true'", "        run: echo hit",
+    "      - name: full miss", "        if: steps.deps.outputs.cache-hit == ''", "        run: echo miss",
+    "      - name: partial hit", "        if: steps.deps.outputs.cache-hit == 'false'", "        run: echo partial",
+    "      - run: npm ci",
+  ].join("\n");
+  const before = parseWorkflow(workflow, text), after = parseWorkflow(workflow, text.replace("Verify", "Validation"));
+  const attribute = (definition: typeof before, name: string, state: "warm" | "cold" | "unknown", install: number) => attributeMeasurementJobs(definition, [{
+    name, labels: ["ubuntu-latest"], seconds: 100, steps: [
+      { name: "Run actions/setup-node@v4", seconds: 5, conclusion: "success" },
+      { name: "Run actions/cache@v4", seconds: 7, conclusion: "success" },
+      { name: "exact hit", seconds: 0, conclusion: state === "warm" ? "success" : "skipped" },
+      { name: "full miss", seconds: 0, conclusion: state === "cold" ? "success" : "skipped" },
+      { name: "partial hit", seconds: 0, conclusion: state === "unknown" ? "success" : "skipped" },
+      { name: "Run npm ci", seconds: install, conclusion: "success" },
+      { name: "Post Run actions/cache@v4", seconds: 9, conclusion: "success" },
+    ],
+  }]).jobs;
+  const warm = attribute(before, "Verify 20", "warm", 20);
+  const cold = attribute(after, "Validation 20", "cold", 30);
+  const partial = attribute(after, "Validation 20", "unknown", 25);
+  assert.deepEqual(warm[0]!.cacheTiming, { manager: "npm", directory: ".", state: "warm", setupSeconds: 5, installSeconds: 20, cacheSeconds: 16, restoreSeconds: 7, saveSeconds: 9 });
+  assert.equal(cold[0]!.cacheTiming?.state, "cold");
+  assert.equal(partial[0]!.cacheTiming?.state, "unknown");
+  assert.equal(verifiedJobSignature(warm), verifiedJobSignature(cold));
+  assert.notEqual(verifiedJobSignature(warm), verifiedJobSignature(attribute(after, "Validation 22", "cold", 30)));
+  assert.equal(verifiedJobSignature([warm[0]!, { ...warm[0]!, labels: ["windows-latest"] }]), null);
+  assert.equal(verifiedJobSignature(attribute(after, "Verify 20", "cold", 30)), null);
+
+  const sample = (id: number, jobs: typeof warm) => ({ id, attempt: 1, conclusion: "success",
+    workflowHash: id === 1 ? change.before.hash : change.after.hash,
+    observation: { id, attempt: 1, repository: "owner/repo", workflow, branch: "main", event: "push", sha: String(id), jobs } });
+  const effect = measureChangeEffect(change, [sample(1, warm)], [sample(2, cold), sample(3, partial)]);
+  assert.equal(effect.comparable, true);
+  assert.equal(effect.cache[0]!.jobName, "Verify 20");
+  assert.equal(effect.cache[0]!.before.warm.medianTotalSeconds, 41);
+  assert.equal(effect.cache[0]!.after.cold.medianTotalSeconds, 51);
+  assert.equal(effect.cache[0]!.after.unknown.medianTotalSeconds, 46);
+  assert.equal(effect.cache[0]!.after.medianTotalSeconds, 48.5);
+  const [warmState, coldState, unknownState] = effect.cache[0]!.states;
+  assert.equal(warmState?.before.medianRestoreSeconds, 7);
+  assert.equal(warmState?.before.medianSaveSeconds, 9);
+  assert.equal(warmState?.before.medianInstallSeconds, 20);
+  assert.equal(warmState?.reductionSeconds, null);
+  assert.equal(coldState?.after.medianInstallSeconds, 30);
+  assert.equal(unknownState?.after.medianTotalSeconds, 46);
+  assert.equal(unknownState?.reductionSeconds, null);
+
+  const matched = measureChangeEffect(change, [sample(1, warm), { ...sample(4, partial), workflowHash: change.before.hash }], [
+    sample(2, attribute(after, "Validation 20", "warm", 14)), sample(3, partial),
+  ]);
+  assert.equal(matched.cache[0]?.states[0]?.reductionSeconds, 6);
+  assert.equal(matched.cache[0]?.states[2]?.reductionSeconds, null, "unverified states never produce a comparison");
+});
+
+test("manual measurements preserve exploration and block known reversed time order", async () => {
+  const report = await collectChangeEffect("owner/repo", change, [1], [2], { runner: api().runner });
+  assert.equal(report.comparisonStatus, "exploratory");
+  assert.equal(report.observedMedianReductionSeconds, 10);
+  assert.deepEqual(report.criticalPathScenario, { status: "unavailable", reason: "VERIFIED_TRANSITION_REQUIRED" });
+  assert.ok(report.warnings.includes("EXPLORATORY_NO_VERIFIED_TRANSITION"));
+  const reversed = await collectChangeEffect("owner/repo", change, [1], [2], { runner: api({ reverse: true }).runner });
+  assert.equal(reversed.comparisonStatus, "blocked");
+  assert.ok(reversed.blockers.includes("CHANGE_RUN_ORDER_UNVERIFIABLE"));
+  assert.equal(reversed.observedMedianReductionSeconds, null);
 });

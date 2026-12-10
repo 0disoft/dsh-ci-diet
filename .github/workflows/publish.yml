@@ -14,7 +14,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-package:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-smoke.yml
+    with:
+      os: windows-latest
+
   publish:
+    needs: windows-package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -58,6 +66,21 @@ jobs:
       - run: bun run build
       - run: bun run smoke:node
 
+      - name: Verify the release tarball after installation
+        id: package
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          tarball="$RUNNER_TEMP/dsh-ci-diet-$version.tgz"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          npm run smoke:package -- --tarball "$tarball" --evidence package-evidence.json
+          printf 'tarball=%s\n' "$tarball" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: publish-package-evidence
+          path: package-evidence.json
+          if-no-files-found: error
+
       - name: Refuse to overwrite a published version
         run: |
           version="$(node -p "require('./package.json').version")"
@@ -68,6 +91,6 @@ jobs:
           echo "publishing dsh-ci-diet@$version"
 
       - name: Publish with OIDC provenance
-        # The build above already produced and smoke-tested the package. Avoid
-        # running prepack's identical build a second time during publishing.
-        run: npm publish --provenance --access public --ignore-scripts
+        env:
+          TESTED_TARBALL: ${{ steps.package.outputs.tarball }}
+        run: npm publish --provenance --access public --ignore-scripts "$TESTED_TARBALL"

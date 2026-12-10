@@ -1,0 +1,173 @@
+import { digestOf } from "../../shared/cdj1.ts";
+import type { AppliedChange } from "../contracts/schema.ts";
+import type { HistoryBundle, HistoryRun } from "../history/model.ts";
+import { parseHistoryInstant } from "../history/window.ts";
+import { attributeWorkflowJobs } from "../workflow/attribution.ts";
+import { isAnalyzable } from "../workflow/model.ts";
+import { observedTransition, phaseOf, sampleFitsTransition, scopeKey, scopeOfRun,
+  type ChangeTransition, type SamplePhase, type SampleScope } from "./change-transition.ts";
+import { verifiedJobDigest } from "./run-comparison.ts";
+
+export interface SuggestedRun {
+  readonly id: number;
+  readonly attempt: number;
+  readonly conclusion: string;
+  readonly createdAt: string;
+  readonly headSha: string;
+}
+
+export interface SelectedRunIds {
+  readonly before: readonly number[];
+  readonly after: readonly number[];
+}
+
+export interface VerifiedSelection {
+  readonly before: readonly SuggestedRun[];
+  readonly after: readonly SuggestedRun[];
+  readonly transition: ChangeTransition;
+  readonly jobDigest: string;
+  readonly proposalId: string;
+}
+
+export interface ChangeSampleSuggestion {
+  readonly state: "ready" | "history-required" | "no-comparable-samples";
+  readonly before: readonly SuggestedRun[];
+  readonly after: readonly SuggestedRun[];
+  readonly excluded: readonly { readonly id: string; readonly phase: SamplePhase | null; readonly reason: string }[];
+  readonly excludedCount: number;
+  readonly scope: SampleScope | null;
+  readonly historyThrough: string | null;
+  readonly verified: VerifiedSelection | null;
+}
+
+interface Cohort {
+  readonly transition: ChangeTransition;
+  readonly jobDigest: string;
+  readonly before: SuggestedRun[];
+  readonly after: SuggestedRun[];
+}
+
+export const MAX_PHASE_SAMPLES = 10;
+const MAX_EXCLUSIONS = 30;
+
+export function isVerifiedTimingSample(run: { readonly conclusion: string; readonly attempt: number }): boolean {
+  return run.conclusion === "success" && run.attempt === 1;
+}
+
+export function sampleProposalId(value: Omit<VerifiedSelection, "proposalId">): string {
+  return digestOf({ before: value.before, after: value.after, transition: value.transition, jobDigest: value.jobDigest });
+}
+
+export function selectionMatchesIds(selection: VerifiedSelection, before: readonly number[], after: readonly number[]): boolean {
+  return before.length === selection.before.length && before.every((id, index) => id === selection.before[index]?.id)
+    && after.length === selection.after.length && after.every((id, index) => id === selection.after[index]?.id);
+}
+
+function jobDigestOf(run: HistoryRun, partialAttempts: ReadonlySet<string>): string | null {
+  if (run.definition === null || partialAttempts.has("*:*") || partialAttempts.has("*:" + run.attempt)
+    || partialAttempts.has(run.runId + ":*") || partialAttempts.has(run.runId + ":" + run.attempt)) return null;
+  const jobs = run.jobs.filter((job) => job.attempt === run.attempt);
+  if (jobs.some((job) => job.conclusion !== "skipped" && (job.conclusion === null || job.durationMillis === null
+    || job.labels.length === 0 || (run.conclusion === "success" && job.conclusion !== "success")))) return null;
+  const { attributions } = attributeWorkflowJobs(run.definition, jobs, run.definitionEvidence?.refs);
+  return verifiedJobDigest(jobs.map((job, index) => {
+    const row = attributions[index]!;
+    return { name: job.name, workflowIdentity: row.ok ? row.instance.key : null,
+      conclusion: job.conclusion === "skipped" ? "skipped" : "success",
+      labels: job.conclusion === "skipped" ? [] : job.labels };
+  }));
+}
+
+/** Derive the cutover before filtering job shapes so unrelated legs cannot hide a rollback. */
+export function suggestChangeSamples(change: AppliedChange, history: HistoryBundle | null,
+  options: { readonly historyReportId?: string; readonly selected?: SelectedRunIds } = {}): ChangeSampleSuggestion {
+  const empty = { before: [], after: [], scope: null, verified: null, excluded: [], excludedCount: 0, historyThrough: history?.requestedTo ?? null };
+  if (change.state !== "APPLIED") throw new Error("CHANGE_NOT_APPLIED");
+  if (history === null) return { state: "history-required", ...empty };
+  const excluded: ChangeSampleSuggestion["excluded"][number][] = [];
+  let excludedCount = 0;
+  const exclude = (id: string, phase: SamplePhase | null, reason: string) => {
+    excludedCount++;
+    if (excluded.length < MAX_EXCLUSIONS) excluded.push({ id, phase, reason });
+  };
+  const partialAttempts = new Set(history.missingScopes.filter((scope) => scope.family === "jobs")
+    .map((scope) => (scope.runId ?? "*") + ":" + (scope.attempt ?? "*")));
+  const cohorts = new Map<string, Cohort>();
+  const transitions = new Map<string, ChangeTransition | string>();
+  const runs = history.runs.filter((run) => run.workflowPath === change.workflowPath)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || Number(b.runId) - Number(a.runId));
+  const branchRuns = new Map<string, HistoryRun[]>();
+  const branchKey = (run: HistoryRun) => JSON.stringify([run.headBranch, run.event]);
+  for (const run of runs) {
+    const key = branchKey(run), bucket = branchRuns.get(key) ?? [];
+    bucket.push(run);
+    branchRuns.set(key, bucket);
+  }
+  for (const run of runs) {
+    const { definition, definitionEvidence: proof } = run;
+    const phase = phaseOf(change, definition?.sha256);
+    if (definition === null || proof === undefined || run.definitionResolution !== "resolved" || !isAnalyzable(definition)) {
+      exclude(run.runId, phase, "UNVERIFIED_WORKFLOW_DEFINITION");
+      continue;
+    }
+    if (phase === null) { exclude(run.runId, null, "WORKFLOW_HASH_MISMATCH"); continue; }
+    const id = Number(run.runId), createdAt = parseHistoryInstant(run.createdAt);
+    if (run.conclusion === null || run.timing?.status !== "completed" || !Number.isSafeInteger(id) || id < 1
+      || !Number.isSafeInteger(run.attempt) || run.attempt < 1) {
+      exclude(run.runId, phase, "RUN_NOT_COMPLETED");
+      continue;
+    }
+    const scope = scopeOfRun(run.headBranch, run.event, proof);
+    if (scope === null) { exclude(run.runId, phase, "UNVERIFIED_RUN_SCOPE"); continue; }
+    const scopeId = scopeKey(scope);
+    let transition = transitions.get(scopeId);
+    if (transition === undefined) {
+      transition = observedTransition(change, history, scope, branchRuns.get(branchKey(run)) ?? [], options.historyReportId ?? null);
+      transitions.set(scopeId, transition);
+    }
+    if (typeof transition === "string") { exclude(run.runId, phase, transition); continue; }
+    if (createdAt === null || !sampleFitsTransition(phase, createdAt, scope, transition)) { exclude(run.runId, phase, "OUTSIDE_CHANGE_TRANSITION"); continue; }
+    const jobDigest = jobDigestOf(run, partialAttempts);
+    if (jobDigest === null) { exclude(run.runId, phase, "JOB_SCOPE_UNVERIFIED"); continue; }
+    const key = scopeId + ":" + jobDigest;
+    const cohort = cohorts.get(key) ?? { transition, jobDigest, before: [], after: [] };
+    cohort[phase].push({ id, attempt: run.attempt, conclusion: run.conclusion, createdAt, headSha: run.headSha });
+    cohorts.set(key, cohort);
+  }
+
+  const requested = options.selected;
+  let selected: Cohort | undefined;
+  let best = 0;
+  function selectPhase(samples: readonly SuggestedRun[], ids?: readonly number[]): SuggestedRun[] {
+    if (ids !== undefined) {
+      const matching = ids.map((id) => samples.find((run) => run.id === id));
+      return matching.every((run) => run !== undefined) ? matching : [];
+    }
+    const picked = samples.slice(0, MAX_PHASE_SAMPLES);
+    if (!picked.some(isVerifiedTimingSample)) {
+      const timed = samples.find(isVerifiedTimingSample);
+      if (timed !== undefined) picked[picked.length - 1] = timed;
+    }
+    return picked;
+  }
+
+  let before: SuggestedRun[] = [], after: SuggestedRun[] = [];
+  for (const cohort of cohorts.values()) {
+    const left = selectPhase(cohort.before, requested?.before), right = selectPhase(cohort.after, requested?.after);
+    const score = Math.min(left.filter(isVerifiedTimingSample).length, right.filter(isVerifiedTimingSample).length);
+    if (score > best) { selected = cohort; best = score; before = left; after = right; }
+  }
+  for (const cohort of cohorts.values()) {
+    for (const [phase, chosen] of [["before", before], ["after", after]] as const) {
+      const ids = new Set(chosen.map(({ id }) => id));
+      for (const run of cohort[phase]) if (cohort !== selected || !ids.has(run.id)) {
+        exclude(String(run.id), phase, cohort === selected ? "SAMPLE_LIMIT"
+          : selected === undefined ? "NO_MATCHING_SUCCESSFUL_COHORT" : "DIFFERENT_RUN_OR_JOB_SCOPE");
+      }
+    }
+  }
+  if (selected === undefined) return { ...empty, state: "no-comparable-samples", excluded, excludedCount };
+  const facts = { before, after, transition: selected.transition, jobDigest: selected.jobDigest };
+  return { state: "ready", before, after, excluded, excludedCount, scope: selected.transition.scope, historyThrough: history.requestedTo,
+    verified: { ...facts, proposalId: sampleProposalId(facts) } };
+}

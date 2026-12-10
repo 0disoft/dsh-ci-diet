@@ -197,20 +197,18 @@ identity, matrix, and event. Samples whose local scripts or actions changed are
 not the same cohort. If core behaviour identity cannot be established, do not
 emit a p95 recommendation.
 
-Reusable-workflow caller jobs (`jobs.<job_id>.uses`) never seed timeout
-cohorts or recommendations: GitHub does not support `timeout-minutes` on those
-jobs. A timeout must be configured on an execution job inside the called
-workflow. The editor refuses caller targets, and semantic validation rejects
-caller timeout edits from previously saved plans before apply writes any files.
+A reusable-workflow caller job cannot accept `timeout-minutes`. When an
+observed execution job inside a local called workflow is proven, CD005 shows
+its sample under the called file and includes the calling job as evidence.
+These findings are review-only. The plan editor and apply validator reject
+timeouts on the calling job.
 
-The jobs endpoint reports a display name, not the workflow job key. Within one
-job, a display name equal to the key, a literal job `name:` value, or a matrix
-expansion can explain the observed name. Treat those renderings as candidates
-of the same run name and resolve the key only when exactly one job and leg
-remains. A key match never outranks a literal or matrix match, and a literal
-name shared by several matrix legs leaves the leg unknown. When the key cannot
-be resolved, the job may support a reviewer-facing candidate but must not seed
-a cohort, a p95, or a plan.
+CD005 shares job attribution with critical-path analysis and measurement.
+It matches the observed display name against literal or statically expanded
+names in the verified definition and call context. A name shared by multiple
+jobs or matrix legs remains ambiguous. An observed instance contributes at
+most one sample per attempt. Duplicate rows and unresolved jobs provide no
+timeout samples.
 
 With a complete cohort and at least 20 successful samples, compute nearest-rank
 p95. For partial history or definitions, compute a `subset` result and publish

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,6 +91,16 @@ describe("ci-diet scan", () => {
     const result = await runCli(["scan", "--cwd", scanRoot, "--lang", "ko"]);
     assert.equal(result.status, 0);
     assert.match(result.stdout, /발견 사항: 2/);
+  });
+
+  it("starts through an npm-style executable link", { skip: process.platform === "win32" }, () => {
+    const link = join(workspace, "ci-diet");
+    symlinkSync(cliPath, link);
+    const result = spawnSync(process.execPath, [link, "--version"], {
+      cwd: workspace, encoding: "utf8", env: isolatedEnv(),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^ci-diet \d+\.\d+\.\d+/);
   });
 
   it("prints usage and version without scanning", async () => {

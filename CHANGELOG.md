@@ -3,6 +3,154 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.19.0 - 2026-12-11
+
+- Publish an opt-in v1 JSON contract for analysis reports, portfolio reports,
+  PR checks, and change measurements. Share aggregate summaries that omit
+  workspace paths, repository identities, free-text evidence, and run rows.
+- Reopen saved change measurements offline with `measure --saved`, including
+  legacy cache versions 1–4. Document and verify CLI exit codes.
+- Install and exercise the npm tarball on Linux and Windows CI. Publish uses
+  the tarball that passed the installed-package check.
+
+## 0.18.0
+
+- Collect up to 50 Git checkouts from a reusable JSON portfolio profile.
+  Limit concurrent repositories and request dispatches across the collection.
+- Resume a fixed window after cancellation, rate limiting, or a repository
+  failure. Reuse committed repository generations and verified observations.
+- Reopen an exact collection offline and compare it with the adjacent
+  previous window for the same profile.
+- Preserve fractional-second values in the history report contract and
+  retain millisecond precision in portfolio aggregation.
+
+## 0.17.0
+
+- Record finding verdicts and reasons in the CLI and DSH review screen. Hide
+  false positives or deferred findings until a chosen expiry while the
+  checkout binding, fingerprint, and workflow bytes still match.
+- Follow a finding through its prepared plan, applied change, and saved
+  measurement. Keep human patch approval and recovery procedures independent.
+- Evaluate CD003 and CD005 in an opt-in, review-only view. Show reachable
+  samples, exclusion reasons, and false-positive rates from decided findings.
+
+## 0.16.0
+
+- Batch PR workflow and dependency blob reads by Git object ID. Analyze a
+  commit once when the base and head resolve to the same SHA.
+- Carry typed rule targets and source locations through live analysis while
+  keeping saved reports and approval fingerprints compatible.
+- Emit GitHub annotations and a JSON report from one check. Missing commits
+  produce exit 3 and fetch guidance. Ship a read-only Actions example and
+  support starting the CLI through npm's executable link.
+
+## 0.15.0
+
+- Reconcile downloaded GitHub metered usage CSVs offline against saved Actions
+  history by billing account, UTC date, repository, SKU, and unit.
+- Preserve reported gross, discount, and net amounts with exact decimal
+  arithmetic. Show unmatched rows and modeled list-price estimates separately.
+- Save immutable reconciliation results. Reimporting the same CSV and evidence
+  reuses the result, and report retention leaves saved reconciliations readable.
+
+## 0.14.0
+
+- Show observed execution span, observed runner-time reduction, and modeled
+  critical-path reduction as separate measurements.
+- Compare measured median job durations on the same verified dependency graph.
+  Report the critical jobs and whether the path switches or stays the same.
+- Show explicit cache restore and save step costs alongside installation and
+  setup by verified cache state. Compare totals only within the same state.
+- Save measurements in v5 and continue to read v1 through v4.
+
+## 0.13.0
+
+- Attribute observed jobs to their declaration, static matrix values, local
+  caller context, and verified definition refs. Reuse this attribution in
+  critical-path analysis, change measurement, and timeout review.
+- Include one level of repository-local reusable workflows in the observed
+  job graph. Read their definitions at the same immutable refs as the caller.
+- Reject ambiguous names and duplicate job rows as timeout evidence. Show
+  verified called-workflow timeout evidence for manual review.
+
+## 0.12.0
+
+- Separate reports, bindings, and history from the approval and recovery journal.
+  The CLI and DSH can display a current report without loading workflow history.
+- Index workspace bindings and retained report IDs and windows. Rebuild missing
+  catalogs from stored records and release their space when a journal write
+  needs it.
+- Serialize report cleanup with snapshot publishing. Keep existing snapshot
+  formats and validate full evidence when preparing or approving a change.
+
+## 0.11.0
+
+- Recommend samples within an observed transition tied to the applied
+  change. Check time order and hash continuity before matching job cohorts,
+  and revalidate the selected run metadata and job identities on collection.
+- Keep exploratory comparisons visible when the saved history cannot verify a
+  transition. Report separate timing and reliability sample counts. Verified
+  timings use successful first attempts, with reruns counted for reliability.
+- Save the transition and source report ID with the measurement. Existing
+  v1 through v3 saved results remain readable.
+
+## 0.10.0
+
+- Choose the largest fresh portfolio window using retained snapshots. Provide
+  exact start and end timestamps to read or collect one window. Historical
+  collections can be retained without changing the current report.
+- Export portfolio window selection, collection scope, rule versions, pricing
+  snapshot, and the inclusion criteria for each metric. Show alternative
+  windows and per-metric exclusions in text and HTML reports.
+
+## 0.9.0
+
+- Compare explicitly selected local GitHub checkouts in the CLI portfolio.
+  Refresh them within a shared window or read the saved snapshots offline.
+  The report includes per-repository request budgets, coverage gaps, comparable
+  totals, and pooled timing medians with sample counts.
+- Compare static workflow candidates between two local Git commits with
+  `pr-check`. The comparison keeps comment and line changes separate from
+  policy changes and cache regressions. Emit JSON or GitHub Actions annotations
+  with file and line locations. Incomplete evidence stays visible.
+
+## 0.8.0
+
+- Report first-attempt queue, execution span and verified critical-path work
+  separately from total runner time. Matrix review shows how often a matrix
+  job appeared on a critical path when its legs and dependencies are known.
+- Suggest comparable before/after runs from local history in the CLI and DSH
+  Review. Match the applied workflow hashes, branch/event or PR, job keys,
+  matrix legs and runner labels. Recheck the selected attempts on GitHub.
+- Add successful-run medians and scoped cache/install timings to applied-change
+  measurements. Distinguish exact hits and full misses only with verified step
+  evidence. Preserve older saved measurements.
+
+## 0.7.0
+
+- Keep bounded, local checkpoints of completed job attempts and immutable
+  workflow lookups. Each sync lists the current window again, then reuses work
+  from earlier syncs or an interrupted collection. Only completed report
+  generations become visible to planning and review.
+- Collect protection, pinned PR diffs, retention settings, and artifacts only
+  for rules that use them. Keep policy and coverage gaps visible.
+- Verify PR workflow bytes from immutable parents or a verified merge commit.
+  Definitions that cannot be attributed keep their observed runner time and an
+  explicit coverage gap. Concurrency and timeout drafts use verified evidence
+  for the target workflow.
+
+## 0.6.0
+
+- Keep static and Actions history reports separately selectable. History-based
+  plans use the report and history from the same stored generation, even after
+  a newer offline scan.
+- Share workflow selection, evidence checks and draft preparation across the CLI,
+  DSH model tool and browser review. Open a finding to prepare its exact target
+  and review the diff before approval.
+- Use shared analysis for deployment preflight. New DSH profiles get an advisory
+  notice. Existing migrated profiles retain their previous pause behavior, and
+  users can set both the check and pause switches independently.
+
 ## 0.5.2 (2026-10-26)
 
 - Map the installed bundle's `include:<entry>` inventory id back to the

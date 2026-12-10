@@ -5,20 +5,27 @@ history and workflow definitions, then reports wasted runner time and proposes
 YAML edits that a human reviews and applies locally. This directory is the
 normative product specification. It describes behaviour, not the delivery plan.
 
-Status: implemented in version 0.5.2. The CLI, the DSH model tools, the
+Status: implemented in version 0.19.0. The CLI, the DSH model tools, the
 DSH Web Settings screen, and the **Settings → CI Diet Reports** review screen are
 available. The review screen passed a real-browser E2E check before release.
-The plugin defaults preflight, network access, and local apply to on; installation
-and startup do not collect history or modify workflows. Every workflow edit still
-requires explicit human approval. The machine-readable contracts in `contracts/`
-are the authority where prose and schema disagree.
+New profiles enable advisory preflight, network access, and local apply.
+Installation and startup leave history collection to an explicit sync. Every
+workflow edit requires explicit human approval. The machine-readable contracts
+in `contracts/` are the authority where prose and schema disagree. The
+[CLI output contract](../../contracts/output-v1.schema.json) versions the
+external envelope independently of local storage and defines a shareable
+summary for each supported document kind.
 
 Version 0.4.0 also includes offline CD006 npm cache plans and a configurable,
 read-only deployment preflight in the DSH stateless bash tool.
 
 ## Scope
 
-- GitHub.com only, one repository per Binding.
+- GitHub.com only, one repository per Binding. The CLI portfolio aggregates a
+  list of local checkouts, each with its own Binding and request ledger.
+- The CLI PR check compares static candidates from two local Git commit trees.
+  The existing approval and evidence fingerprint also stays tied to the
+  workflow hash for ordinary findings.
 - History comes from the read-only GitHub REST API through the `gh` CLI.
   No OAuth application, no write token, no server component.
 - Seven deterministic rules: CD001, CD002, CD003, CD004, CD005, CD006, CD008.

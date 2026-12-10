@@ -40,3 +40,12 @@ jobs:
       - run: bun run check:contracts
       - run: bun run build
       - run: bun run smoke:node
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    uses: ./.github/workflows/package-smoke.yml
+    with:
+      os: ${{ matrix.os }}

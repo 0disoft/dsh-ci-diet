@@ -231,5 +231,5 @@ export function buildDiagnostics(history: HistoryBundle): DiagnosticsReport {
 
 /** True when any coverage axis is incomplete. */
 export function diagnosticsIncomplete(report: DiagnosticsReport): boolean {
-  return report.coverage.some((axis) => axis.status !== "complete") || report.unresolvedRuns > 0;
+  return report.coverage.some((axis) => axis.status !== "complete" && !axis.reasons.includes("NOT_REQUESTED")) || report.unresolvedRuns > 0;
 }

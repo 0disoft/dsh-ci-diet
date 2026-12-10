@@ -68,7 +68,7 @@ const EXTENDED_VALUES = new Map([
 const PROSE_ONLY = new Set(["examples/README.md"]);
 
 // Files that exist only in this repository.
-const REPO_ONLY = new Set(["contracts/UPSTREAM.md", "contracts/contracts.lock.json"]);
+const REPO_ONLY = new Set(["contracts/UPSTREAM.md", "contracts/contracts.lock.json", "contracts/output-v1.schema.json"]);
 
 const errors = [];
 const listFiles = (dir, prefix) => {

@@ -18,8 +18,14 @@ export function localizedFinding(finding: Finding, locale: Locale): LocalizedFin
   const title = isMessageKey(message.titleKey)
     ? t(message.titleKey, message.params, locale)
     : finding.title;
-  const text = isMessageKey(message.textKey)
-    ? t(message.textKey, message.params, locale)
+  const textKey = message.textKey;
+  const localized = isMessageKey(textKey);
+  let text = localized
+    ? t(textKey, message.params, locale)
     : finding.renderedText;
+  const { criticalRuns, evaluatedRuns } = message.params ?? {};
+  if (localized && finding.ruleId === "CD004" && typeof criticalRuns === "number" && typeof evaluatedRuns === "number") {
+    text += " " + t("finding.CD004.criticalPath", { criticalRuns, evaluatedRuns }, locale);
+  }
   return { title, text };
 }

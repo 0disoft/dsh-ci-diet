@@ -24,13 +24,39 @@ integer milliseconds so that 60.001 seconds never becomes 1 minute.
 | `modeledRoundedMinutes` | Baseline and scenario values after per-job minute rounding. |
 | `listPriceUsd` | Reference amount at confirmed SKU list prices. |
 | `estimatedMarginalUsd` | Marginal cost estimate when the account allowance is known from `billing.includedMinutes` and `billing.accountMinutesUsed`. |
-| `actualBilledUsd` | Actual charge from billing data. v0.1 does not query billing, so this is `unknown`. |
+| `actualBilledUsd` | Actual charge from billing data. History reports leave this `unknown`. Offline reconciliations have their own reported net amount. |
 | `standaloneRunnerSeconds` | Interval removed by one finding in isolation. |
 
 `listPriceUsd` is not a bill. If some jobs have unknown SKUs, the total amount
 must not become `known`; expose a `knownSubsetListPriceUsd` partial sum with
 the covered item count instead, and never use it as the ranking value for
 "savings".
+
+## Offline usage reconciliation
+
+A reconciliation takes a local GitHub metered usage CSV, a declared billing
+account, a repository, and an inclusive range of UTC dates. It reads the
+summarized and detailed report formats. See the
+[GitHub billing report fields](https://docs.github.com/en/billing/reference/billing-reports)
+and the [CLI instructions](../guide/plugin.md#reconcile-github-usage-offline).
+
+The source totals cover the whole CSV. They split into in-scope and excluded
+amounts, and in-scope totals split into matched and unmatched amounts. Every
+sum preserves the source decimal amounts in USD. Discounted or fully included
+usage can have a positive quantity and a zero net amount. The imported
+`net_amount` is retained even when the source row's gross and discount amounts
+do not exactly reconcile. The result identifies those source lines.
+
+Reconciliation groups accepted runner-minute rows by UTC date, repository, and
+SKU. Each bucket uses one declared account and the minute unit. The model
+compares against baseline minutes rounded per observed job. A complete
+run-creation collection must cover the full UTC day. Jobs crossing midnight
+have ambiguous billing-day attribution, so the affected day and SKU are
+excluded from comparisons. The saved model report supplies the pricing snapshot
+for modeled list amounts and candidate savings. Those amounts and GitHub's
+reported gross, discount, and net amounts retain separate provenance. The
+modeled volume covers observed jobs from runs selected by creation time.
+A quantity difference can include jobs outside that observed population.
 
 ## Rounding and overlap
 
@@ -85,7 +111,31 @@ money-saving story.
 | `observedCompletionSeconds` | Creation to last completion for the first attempt. |
 | `criticalPathWorkSeconds` | Longest path of summed job durations in the exactly expanded `needs` DAG. |
 | `scenarioCriticalPathWorkSeconds` | Longest path for a supported time-change scenario on the same DAG. |
-| `estimatedUserWaitReductionSeconds` | Only with real scheduler/queue causality data; `unknown` in v0.1. |
+| `estimatedUserWaitReductionSeconds` | Only with real scheduler/queue causality data; `unknown` without scheduler/queue evidence. |
+
+History reports expose the median of observed first-attempt queue, execution
+span, and critical-path samples, with the number of eligible observations
+and total synced runs in each metric's basis. Execution spans require a
+completed attempt and a complete set of timed jobs. Skipped jobs contribute
+no execution time. Critical-path work expands static matrices and one level
+of repository-local reusable workflows. A dependent job waits for every leg
+of each needed job or call. The metric includes each execution job once and
+uses its verified definition and call context. When attribution is ambiguous
+or a node has an unsupported condition, matrix, or call, the unknown result
+identifies the affected node. Previous snapshots without start/status or
+called-workflow evidence require a fresh sync. Observed completion from run
+creation is defined for interpretation.
+
+Applied-change measurements show observed execution spans separately from runner
+time and scenario work. Observed spans use the actual start and last completed
+job timestamps from successful first attempts. The scenario requires a verified
+workflow transition and the same complete DAG and job identities across the timed
+samples. It computes the baseline with each job's before median and the scenario
+with that job's after median. The report records both totals, the signed change,
+and the critical jobs, including tied paths. Shortening a parallel job outside
+the longest path can reduce runner work while leaving the modeled path unchanged.
+Changes in queues, runner capacity, and other scheduling delays are outside this
+dependency model.
 
 Never compute a retry attempt's queue time from the original run's creation
 time. If an attempt's creation or start is missing, `queueSeconds` is
@@ -95,7 +145,10 @@ For a DAG in topological order, `finish(v) = duration(v) + max(finish(u) for u
 in needs(v))`, with max 0 when there is no predecessor.
 `criticalPathWorkSeconds` is the maximum finish over terminal nodes. If matrix
 fan-out/fan-in, dynamic `needs`, reusable internals, or conditional branches
-cannot be expanded exactly, the value is `unknown`.
+cannot be expanded exactly, the value is `unknown` for that run. A needed
+matrix contributes the slowest leg to the path. All equally long paths count
+in CD004's matrix context. Missing, non-successful or ambiguous job instances
+also leave the path unknown, independently of the queue and span observations.
 
 This number is a work lower bound that excludes runner queues, idle gaps, and
 environment approvals; it is not the observed wall-clock span. Example: A runs

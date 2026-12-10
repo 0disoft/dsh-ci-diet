@@ -35,6 +35,8 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
   const runsByPull = new Map<number, HistoryRun[]>();
   for (const run of context.history.runs) {
     if (run.event !== "pull_request") continue;
+    context.quality?.("pullRequestRuns");
+    if (run.pullRequestNumbers.length === 0) context.quality?.("PULL_REQUEST_UNATTRIBUTED");
     for (const number of new Set(run.pullRequestNumbers)) {
       const bucket = runsByPull.get(number);
       if (bucket === undefined) runsByPull.set(number, [run]);
@@ -64,17 +66,40 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
   };
 
   const findings: Finding[] = [];
-  for (const number of context.history.pulls.keys()) {
+  const pullNumbers = new Set([...context.history.pulls.keys(), ...runsByPull.keys()]);
+  for (const number of pullNumbers) {
     const pullRuns = runsByPull.get(number);
     if (pullRuns === undefined) continue;
     for (const run of pullRuns) {
-      const diff = run.pullDiffs?.find((item) => item.number === number && item.headSha === run.headSha
-        && /^[a-f0-9]{40}$/i.test(item.baseSha));
+      const evidence = run.definitionEvidence;
+      const pull = evidence !== undefined && evidence.kind !== "commit" ? evidence.pull : null;
+      context.quality?.("runPullPairs");
+      if (context.history.workflowEvidenceVersion === 1 && pull === null) {
+        context.quality?.("PR_REVISION_UNVERIFIED");
+        continue;
+      }
+      const diff = run.pullDiffs?.find((item) => item.number === number && item.headSha === (pull?.headSha ?? run.headSha)
+        && (pull === null ? /^[a-f0-9]{40}$/i.test(item.baseSha) : item.baseSha === pull.baseSha && item.number === pull.number));
       const files = diff?.files;
-      if (files === undefined || files === null || files.length === 0 || !files.every(nonProductDoc)) continue;
-      if (run.definition === null || !isAnalyzable(run.definition)) continue;
+      if (files === undefined || files === null || files.length === 0) {
+        context.quality?.("PR_FILES_UNAVAILABLE");
+        continue;
+      }
+      context.quality?.("verifiedFileLists");
+      if (!files.every(nonProductDoc)) {
+        context.quality?.("PRODUCT_FILES_PRESENT");
+        continue;
+      }
+      if (run.definition === null || !isAnalyzable(run.definition)) {
+        context.quality?.("WORKFLOW_DEFINITION_UNAVAILABLE");
+        continue;
+      }
+      context.quality?.("analyzableDocsRuns");
       const heavy = heavyTotals(run);
-      if (heavy.count === 0) continue;
+      if (heavy.count === 0) {
+        context.quality?.("NO_HEAVY_JOB");
+        continue;
+      }
       const heavySeconds = heavy.seconds;
       const blockers = ["PATH_FILTER_NOT_GENERATED", "REQUIRED_CHECK_PENDING_RISK"];
       if (context.coverage.protectionRules.status !== "complete") blockers.push("PROTECTION_RULES_UNVERIFIED");

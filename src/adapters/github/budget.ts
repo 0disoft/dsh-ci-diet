@@ -15,14 +15,42 @@ interface FamilyState {
   state: QuotaLedger["state"];
 }
 
+/** Shared across repository budgets. Admission and consumption run synchronously. */
+export class PortfolioRequestBudget {
+  readonly limit: number;
+  private dispatched = 0;
+
+  constructor(limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("INVALID_PORTFOLIO_REQUEST_LIMIT");
+    this.limit = limit;
+  }
+
+  get remaining(): number { return this.limit - this.dispatched; }
+
+  assertAvailable(): void {
+    if (this.remaining === 0) throw new GitHubError("BUDGET_EXHAUSTED", "portfolio request budget exhausted");
+  }
+
+  consume(): void {
+    this.assertAvailable();
+    this.dispatched++;
+  }
+
+  snapshot() {
+    return { limit: this.limit, dispatchAttempts: this.dispatched, remaining: this.remaining };
+  }
+}
+
 /** Deterministic request ledger: every dispatch attempt consumes one token. */
 export class RequestBudget {
   readonly limit: number;
   private readonly families = new Map<Family, FamilyState>();
   private dispatchAttempts = 0;
   private inFlight = 0;
+  private readonly portfolio: PortfolioRequestBudget | undefined;
 
-  constructor(limits: FamilyLimits, limitOverride?: number) {
+  constructor(limits: FamilyLimits, limitOverride?: number, portfolio?: PortfolioRequestBudget) {
+    this.portfolio = portfolio;
     const quotaTotal = FAMILIES.reduce((total, family) => total + limits[family], 0);
     // A positive override may only tighten the global cap, never raise it above the quotas.
     this.limit = limitOverride !== undefined && limitOverride > 0 ? Math.min(quotaTotal, limitOverride) : quotaTotal;
@@ -54,11 +82,13 @@ export class RequestBudget {
   /** Check admission without reserving a token or changing the ledger. */
   assertAvailable(family: Family): void {
     this.availableState(family);
+    this.portfolio?.assertAvailable();
   }
 
   /** Consume one dispatch token or fail without side effects. */
   consume(family: Family): void {
     const state = this.availableState(family);
+    this.portfolio?.consume();
     state.used += 1;
     state.state = "active";
     this.dispatchAttempts += 1;

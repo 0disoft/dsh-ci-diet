@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { GhRunner } from "../../src/adapters/github/transport.ts";
+import { executeCli } from "../../src/cli/index.ts";
+import { collectPortfolio } from "../../src/cli/portfolio.ts";
+import { readPortfolioCollection, runPortfolioCollection } from "../../src/core/portfolio/collect.ts";
+import { collectionId, loadPortfolioProfile, portfolioProfile, previousPortfolioWindow } from "../../src/core/portfolio/profile.ts";
+import { comparePortfolioPeriods } from "../../src/core/portfolio/comparison.ts";
+import { PatchStore } from "../../src/core/patch/store.ts";
+import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
+import { renderPortfolio } from "../../src/core/report/portfolio.ts";
+
+const NOW = new Date("2026-12-10T00:00:00Z");
+const WORKFLOW = "name: CI\non: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n";
+const FILENAME = ".github/workflows/ci.yml";
+const stamp = (seconds: number) => new Date(Date.UTC(2026, 11, 9, 12, 0, seconds)).toISOString();
+
+function testCheckouts(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-portfolio-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checkout = (folder: string, repository = folder) => {
+    const dir = join(root, folder);
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    execFileSync("git", ["init", "--quiet"], { cwd: dir });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/owner/" + repository + ".git"], { cwd: dir });
+    writeFileSync(join(dir, FILENAME), WORKFLOW);
+    return realpathSync(dir);
+  };
+  const config = { ...DEFAULT_CONFIG, history: { ...DEFAULT_CONFIG.history, additionalRetries: 0 } };
+  return { root, checkout, options: { stateDir: join(root, "state"), config, now: NOW, enabledRules: ["CD004"] as const } };
+}
+
+const REPOS = {
+  one: { id: 1, runs: [{ id: 1, queue: 5, work: 30 }] },
+  two: { id: 2, runs: [{ id: 2, queue: 20, work: 60 }, { id: 3, queue: 40, work: 90 }] },
+  three: { id: 5, runs: [{ id: 5, queue: 12, work: 80 }] },
+  partial: { id: 3, runs: [{ id: 4, queue: 1, work: 100 }] },
+};
+
+function github(unknownSkuFor?: string, catalog: Readonly<Record<string,
+  { readonly id: number; readonly runs: readonly { readonly id: number; readonly queue: number; readonly work: number }[] }>> = REPOS,
+  date = stamp) {
+  const calls: URL[] = [];
+  const runner: GhRunner = async (argv) => {
+    if (argv[0] === "--version") return { exitCode: 0, stdout: "gh version 2.90.0\n", stderr: "" };
+    const url = new URL(argv.at(-1)!, "https://api.github.com");
+    calls.push(url);
+    assert.ok(argv.includes("GET"));
+    const [, , owner, name] = url.pathname.split("/");
+    const repository = catalog[name ?? ""];
+    if (repository === undefined) return { exitCode: 1, stdout: 'HTTP/2 404 Not Found\r\n\r\n{"message":"Not Found"}', stderr: "" };
+    let response: unknown;
+    if (url.pathname === "/repos/" + owner + "/" + name) response = { id: repository.id, full_name: "owner/" + name, default_branch: "main" };
+    else if (url.pathname.endsWith("/actions/workflows")) {
+      response = { total_count: 1, workflows: [{ id: 1, name: "CI", path: FILENAME, state: "active" }] };
+    } else if (url.pathname.endsWith("/actions/runs")) {
+      response = { total_count: repository.runs.length, workflow_runs: repository.runs.map(({ id, queue }) => ({
+        id, workflow_id: 1, name: "CI", path: FILENAME, head_sha: id.toString(16).padStart(40, "0"), head_branch: "main",
+        event: "push", created_at: date(0), run_started_at: date(queue), run_attempt: 1, status: "completed",
+        conclusion: "success", pull_requests: [],
+      })) };
+    } else if (url.pathname.includes("/contents/")) {
+      response = { type: "file", path: FILENAME, encoding: "base64", content: Buffer.from(WORKFLOW).toString("base64") };
+    } else if (url.pathname.endsWith("/jobs")) {
+      const id = Number(/\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(url.pathname)?.[1]);
+      const run = repository.runs.find(({ id: number }) => id === number)!;
+      response = { total_count: name === "partial" ? 2 : 1, jobs: [{ id: id * 100, name: "check",
+        status: "completed", conclusion: "success", started_at: date(run.queue), completed_at: date(run.queue + run.work),
+        labels: [name === unknownSkuFor ? "custom-runner" : "ubuntu-latest"], runner_name: "hosted" }] };
+    } else assert.fail("unexpected GET " + url.pathname);
+    return { exitCode: 0, stdout: "HTTP/2 200 OK\r\n\r\n" + JSON.stringify(response), stderr: "" };
+  };
+  return { runner, calls };
+}
+
+test("portfolio sync freezes one window, retains per-repo budgets and pools verified timings", async (t) => {
+  const env = testCheckouts(t);
+  const one = env.checkout("one"), two = env.checkout("two"), duplicate = env.checkout("copy", "one");
+  const partial = env.checkout("partial"), broken = env.checkout("broken");
+  const mock = github();
+  const report = await collectPortfolio({ ...env.options, paths: [broken, one, duplicate, two, partial], network: true, runner: mock.runner });
+  assert.equal(report.complete, false);
+  assert.deepEqual([...new Set(mock.calls.filter((url) => url.pathname.endsWith("/actions/runs")).map((url) => url.searchParams.get("created")))],
+    ["2026-12-03T00:00:00Z..2026-12-10T00:00:00Z"]);
+  assert.equal(mock.calls.filter((url) => url.pathname === "/repos/owner/one").length, 1);
+  assert.equal(report.totals.observedRunnerSeconds.value, 180);
+  assert.deepEqual(report.totals.observedRunnerSeconds.included, ["owner/one", "owner/two"]);
+  assert.equal(report.timings.queueSeconds.value, 20, "pool the three run observations rather than averaging repo medians");
+  assert.equal(report.timings.queueSeconds.observedRuns, 3);
+  assert.equal(report.timings.criticalPathWorkSeconds.value, 60);
+  const failed = report.repositories.find(({ repository }) => repository === "owner/broken")!;
+  assert.equal(failed.requestBudget?.dispatchAttempts, 1);
+  assert.equal(failed.metrics, null);
+  assert.ok(report.repositories.find((row) => row.checkout === duplicate)?.comparisonBlockers.includes("DUPLICATE_REPOSITORY"));
+  const limited = report.repositories.find(({ repository }) => repository === "owner/partial")!;
+  assert.ok(limited.comparisonBlockers.includes("INCOMPLETE_HISTORY"));
+  assert.equal(limited.metrics?.observedRunnerSeconds.value, 100);
+  assert.match(renderPortfolio(report, "html"), /INCOMPLETE_HISTORY/);
+
+  const offline = await collectPortfolio({ ...env.options, paths: [one, two, partial], network: false,
+    runner: async () => assert.fail("offline report contacted GitHub") });
+  assert.equal(offline.totals.observedRunnerSeconds.value, 180);
+  assert.equal(offline.repositories.find(({ repository }) => repository === "owner/two")?.requestBudget?.dispatchAttempts, 7);
+  const refreshedAt = new Date(NOW.getTime() + 60_000);
+  const refreshed = await collectPortfolio({ ...env.options, now: refreshedAt, paths: [one], network: true, runner: mock.runner });
+  const common = await collectPortfolio({ ...env.options, now: refreshedAt, paths: [two, one], network: false });
+  assert.deepEqual(common.window, report.window);
+  assert.equal(common.totals.observedRunnerSeconds.value, 180);
+  assert.deepEqual(common.windowSelection.alternatives.map(({ repositories }) => repositories), [1]);
+  const mismatched = await collectPortfolio({ ...env.options, now: refreshedAt, paths: [two, one],
+    network: false, window: refreshed.window! });
+  assert.equal(mismatched.totals.observedRunnerSeconds.value, 30);
+  assert.deepEqual(mismatched.repositories.find(({ repository }) => repository === "owner/two")?.comparisonBlockers, ["WINDOW_MISMATCH"]);
+});
+
+test("portfolio CLI reports a missing snapshot without creating a local store", async (t) => {
+  const env = testCheckouts(t);
+  const checkout = env.checkout("one");
+  let stdout = "", stderr = "";
+  const code = await executeCli(["portfolio", "--checkout", checkout, "--state-dir", env.options.stateDir, "--json", "--require-complete"], {
+    cwd: env.root, stdout: { write: (s) => { stdout += s; } }, stderr: { write: (s) => { stderr += s; } },
+  });
+  assert.equal(code, 3, stderr);
+  assert.equal(JSON.parse(stdout).repositories[0].repository, "owner/one");
+  assert.deepEqual(JSON.parse(stdout).repositories[0].comparisonBlockers, ["HISTORY_NOT_FOUND"]);
+  assert.equal(existsSync(env.options.stateDir), false);
+});
+
+test("portfolio keeps unknown costs and differing rule scopes out of savings totals", async (t) => {
+  const env = testCheckouts(t);
+  const one = env.checkout("one"), two = env.checkout("two");
+  const mock = github("two");
+  const synced = await collectPortfolio({ ...env.options, paths: [one, two], network: true, runner: mock.runner });
+  assert.equal(synced.totals.observedRunnerSeconds.value, 180);
+  assert.equal(synced.totals.listPriceUsd.value, "0.000000");
+  assert.deepEqual(synced.totals.listPriceUsd.included, ["owner/one"]);
+  assert.deepEqual(synced.totals.listPriceUsd.excluded, [{ repository: "owner/two", reasons: ["METRIC_UNKNOWN"] }]);
+
+  await collectPortfolio({ ...env.options, enabledRules: ["CD006"], paths: [two], network: true, runner: mock.runner });
+  const offline = await collectPortfolio({ ...env.options, paths: [two, one], network: false });
+  assert.equal(offline.totals.observedRunnerSeconds.value, 180);
+  assert.deepEqual(offline.totals.candidateRemovableSeconds.included, ["owner/one"]);
+  assert.deepEqual(offline.totals.candidateRemovableSeconds.excluded, [{ repository: "owner/two", reasons: ["RULE_SCOPE_MISMATCH"] }]);
+});
+
+test("automatic comparison favors the largest fresh window and marks a stale fallback", async (t) => {
+  const env = testCheckouts(t), mock = github();
+  const one = env.checkout("one"), two = env.checkout("two"), three = env.checkout("three");
+  const early = await collectPortfolio({ ...env.options, paths: [one, two], network: true, runner: mock.runner });
+  const now = new Date(NOW.getTime() + 60_000);
+  const latest = await collectPortfolio({ ...env.options, now, paths: [three], network: true, runner: mock.runner });
+  const paths = [three, two, one];
+  const automatic = await collectPortfolio({ ...env.options, paths, now, network: false });
+  assert.deepEqual(automatic.window, early.window);
+  assert.equal(automatic.windowSelection.fresh, true);
+  assert.equal(automatic.windowSelection.completeRepositories, 2);
+  assert.deepEqual(automatic.totals.observedRunnerSeconds, { value: 180, included: ["owner/one", "owner/two"],
+    excluded: [{ repository: "owner/three", reasons: ["WINDOW_MISMATCH"] }] });
+  const later = new Date(NOW.getTime() + 24 * 3_600_000 + 30_000);
+  const fresh = await collectPortfolio({ ...env.options, paths, now: later, network: false });
+  assert.deepEqual(fresh.window, latest.window);
+  assert.deepEqual(fresh.totals.observedRunnerSeconds.included, ["owner/three"]);
+  const onlyStale = await collectPortfolio({ ...env.options, paths, now: new Date(later.getTime() + 60_000), network: false });
+  assert.deepEqual(onlyStale.window, early.window);
+  assert.equal(onlyStale.windowSelection.fresh, false);
+  assert.equal(onlyStale.complete, false);
+
+  const pinned = await collectPortfolio({ ...env.options, paths, now: later, network: false, window: automatic.window! });
+  assert.deepEqual(pinned.totals, automatic.totals);
+  assert.deepEqual(pinned.timings, automatic.timings);
+  assert.equal(pinned.windowSelection.mode, "explicit");
+  assert.equal(pinned.windowSelection.fresh, false);
+  assert.equal(renderPortfolio(pinned, "text").includes("NO_TIMING_SAMPLES"), false);
+});
+
+test("historical refresh sends exact bounds and retains evidence without replacing the current report", async (t) => {
+  const env = testCheckouts(t), mock = github();
+  const one = env.checkout("one"), two = env.checkout("two");
+  const paths = [one, two], store = new PatchStore(env.options.stateDir);
+  const latest = await collectPortfolio({ ...env.options, paths, network: true, runner: mock.runner });
+  const window = { from: "2026-12-08T14:00:00.000Z", to: "2026-12-09T23:00:00.000Z" };
+  const historical = await collectPortfolio({ ...env.options, paths, window, network: true, runner: mock.runner });
+  assert.deepEqual(historical.window, window);
+  const cuts = mock.calls.filter((url) => url.pathname.endsWith("/actions/runs")).slice(-2);
+  assert.deepEqual(cuts.map((url) => url.searchParams.get("created")),
+    ["2026-12-08T14:00:00Z..2026-12-09T23:00:00Z", "2026-12-08T14:00:00Z..2026-12-09T23:00:00Z"]);
+  assert.deepEqual(historical.comparison.ruleVersions, [{ ruleId: "CD004", ruleVersion: "0.1.0" }]);
+  assert.equal(historical.comparison.collectionScope?.runTimeField, "created_at");
+  assert.ok(historical.comparison.pricingSnapshot?.id);
+  for (const row of latest.repositories) assert.equal(store.readHistoryEvidence(row.bindingId!)?.report.reportId, row.reportId);
+
+  let stdout = "", stderr = "";
+  const code = await executeCli(["portfolio", "--checkout", one, "--checkout", two, "--state-dir", env.options.stateDir, "--json",
+    "--from", "2026-12-08T23:00:00+09:00", "--to", window.to, "--require-complete"], {
+    cwd: env.root, stdout: { write: (s) => { stdout += s; } }, stderr: { write: (s) => { stderr += s; } }, clock: { now: () => NOW },
+  });
+  assert.equal(code, 0, stderr);
+  const replayed = JSON.parse(stdout);
+  assert.deepEqual(replayed.totals, historical.totals);
+  assert.deepEqual(replayed.repositories.map(({ reportId }: { reportId: string }) => reportId), historical.repositories.map(({ reportId }) => reportId));
+  assert.deepEqual(replayed.comparison, historical.comparison);
+});
+
+test("a fixed collection rejects response runs outside the window before fetching jobs", async (t) => {
+  const env = testCheckouts(t), mock = github();
+  const one = env.checkout("one");
+  const window = { from: "2026-12-09T18:00:00.000Z", to: "2026-12-10T00:00:00.000Z" };
+  const report = await collectPortfolio({ ...env.options, paths: [one], window, network: true, runner: mock.runner });
+  assert.equal(report.complete, false);
+  assert.equal(report.repositories[0]?.runCount, 0);
+  assert.ok(report.repositories[0]?.coverage?.history.reasons.includes("RUN_OUTSIDE_REQUESTED_WINDOW"));
+  assert.equal(mock.calls.some((url) => url.pathname.endsWith("/jobs")), false);
+});
+
+test("portfolio reads a legacy window with unavailable collection limits", async (t) => {
+  const env = testCheckouts(t), mock = github();
+  const one = env.checkout("one");
+  const synced = await collectPortfolio({ ...env.options, paths: [one], network: true, runner: mock.runner });
+  const original = new PatchStore(env.options.stateDir).readHistoryEvidence(synced.repositories[0]!.bindingId!)!;
+  const legacyState = join(env.root, "legacy"), store = PatchStore.open(legacyState);
+  store.saveBinding(original.binding);
+  store.saveReport(original.report);
+  store.saveHistory(original.binding.bindingId, { ...original.history, collectionScope: undefined, requestBudget: undefined });
+  const legacy = await collectPortfolio({ ...env.options, paths: [one], stateDir: legacyState, window: synced.window!, network: false });
+  assert.equal(legacy.repositories[0]?.collectionScope?.scopeEvidence, "legacy");
+  assert.equal(legacy.repositories[0]?.collectionScope?.limits, null);
+  assert.deepEqual(legacy.totals, synced.totals);
+});
+
+test("50 repositories resume after authentication, rate limiting and cancellation without repeating completed work", async (t) => {
+  const env = testCheckouts(t);
+  const names = Array.from({ length: 50 }, (_, index) => "repo-" + String(index + 1).padStart(2, "0"));
+  const paths = names.map((name) => env.checkout(name));
+  const catalog = Object.fromEntries(names.map((name, index) => [name, { id: index + 1,
+    runs: [{ id: (index + 1) * 10 + 1, queue: 3, work: 30 }, { id: (index + 1) * 10 + 2, queue: 4, work: 35 }] }]));
+  const mock = github(undefined, catalog);
+  const config = { ...env.options.config, history: { ...env.options.config.history, concurrentRequests: 1 } };
+  const profile = portfolioProfile({ paths, config, rules: ["CD004"], repositoryConcurrency: 4 });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const id = collectionId(profile, window);
+  const controller = new AbortController();
+  const active = new Set<string>();
+  let peak = 0;
+  const ratePath = "/repos/owner/repo-03/actions/runs/32/attempts/1/jobs";
+  const runner: GhRunner = async (argv, timeout, signal) => {
+    if (argv[0] === "--version") return mock.runner(argv, timeout, signal);
+    const url = new URL(argv.at(-1)!, "https://api.github.com");
+    const repo = url.pathname.split("/")[3]!;
+    active.add(repo);
+    peak = Math.max(peak, active.size);
+    try {
+      await new Promise<void>((done) => setImmediate(done));
+      if (url.pathname === "/repos/owner/repo-20") controller.abort(new Error("injected cancellation"));
+      signal?.throwIfAborted();
+      if (url.pathname === "/repos/owner/repo-02") {
+        return { exitCode: 1, stdout: 'HTTP/2 401 Unauthorized\r\n\r\n{"message":"Bad credentials"}', stderr: "" };
+      }
+      if (url.pathname === ratePath) {
+        return { exitCode: 1, stdout: 'HTTP/2 429 Too Many Requests\r\nRetry-After: 0\r\n\r\n{"message":"rate limited"}', stderr: "" };
+      }
+      return await mock.runner(argv, timeout, signal);
+    } finally { active.delete(repo); }
+  };
+  await assert.rejects(runPortfolioCollection({ ...env.options, profile, window, runner, signal: controller.signal }), /injected cancellation/);
+  assert.equal(peak, 4);
+  assert.equal(active.size, 0);
+  const state = new PatchStore(env.options.stateDir);
+  const interrupted = readPortfolioCollection(state, id, NOW);
+  const done = interrupted.collection.rows.filter((row) => row.state === "complete").map((row) => row.repository);
+  assert.ok(done.length >= 10 && done.length < 50, JSON.stringify(interrupted.collection.rows.slice(0, 23).map(({ repository, state, error }) => ({ repository, state, error }))));
+  assert.equal(interrupted.collection.rows[1]?.error, "AUTH_REQUIRED");
+  assert.equal(interrupted.report.repositories.find((row) => row.repository === "owner/repo-03")?.collectionState, "partial");
+  assert.ok(interrupted.report.repositories.find((row) => row.repository === "owner/repo-03")?.coverage?.history
+    .missingScopes.some((scope) => scope.reason.includes("RATE_LIMITED")));
+
+  const recovery = github(undefined, catalog);
+  const resumed = await runPortfolioCollection({ ...env.options, now: new Date(NOW.getTime() + 60_000), resumeId: id, runner: recovery.runner });
+  assert.equal(resumed.report.complete, true);
+  assert.equal(resumed.report.collection.completed, 50);
+  assert.equal(resumed.report.repositories[0]?.metrics?.queueSeconds.value, "3.500");
+  assert.equal(resumed.report.timings.queueSeconds.value, 3.5);
+  assert.equal(resumed.report.collection.reusedRepositories, done.length);
+  const namespaces = new Set(recovery.calls.map((url) => url.pathname.split("/").slice(2, 4).join("/")));
+  for (const repo of done) assert.equal(namespaces.has(repo!), false, "network request for settled " + repo);
+  assert.equal(recovery.calls.some((url) => url.pathname === "/repos/owner/repo-03/actions/runs"), false);
+  assert.equal(recovery.calls.some((url) => url.pathname === "/repos/owner/repo-03/actions/runs/31/attempts/1/jobs"), false);
+  assert.ok(recovery.calls.some((url) => url.pathname === ratePath));
+
+  const freshMock = github(undefined, catalog);
+  const fresh = await runPortfolioCollection({ ...env.options, stateDir: join(env.root, "clean"), profile, window, runner: freshMock.runner });
+  assert.equal(fresh.report.complete, true);
+  assert.deepEqual(resumed.report.totals, fresh.report.totals);
+  assert.deepEqual(resumed.report.timings, fresh.report.timings);
+  assert.deepEqual(resumed.report.repositories.map(({ reportId, coverage }) => ({ reportId, coverage })),
+    fresh.report.repositories.map(({ reportId, coverage }) => ({ reportId, coverage })));
+  const first = resumed.collection.rows[0]!;
+  state.portfolio.save({ ...resumed.collection, rows: [{ checkout: first.checkout, repository: first.repository, state: "pending" },
+    ...resumed.collection.rows.slice(1)] });
+  const recovered = await runPortfolioCollection({ ...env.options, resumeId: id,
+    runner: async () => { assert.fail("committed generation should recover without GitHub"); } });
+  assert.equal(recovered.report.collection.reusedRepositories, 50);
+  assert.equal(recovered.report.repositories[0]?.reportId, fresh.report.repositories[0]?.reportId);
+});
+
+test("portfolio cap is shared between parallel repositories and a later invocation can resume with a new cap", async (t) => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: [env.checkout("one"), env.checkout("two")], config: env.options.config,
+    rules: ["CD004"], repositoryConcurrency: 2, totalMaxRequests: 5 });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const first = github();
+  const limited = await runPortfolioCollection({ ...env.options, profile, window, runner: first.runner });
+  assert.equal(limited.report.complete, false);
+  assert.equal(first.calls.length, 5);
+  assert.deepEqual(limited.report.collection.requests, { limit: 5, dispatchAttempts: 5, remaining: 0 });
+  const retry = github();
+  const resumed = await runPortfolioCollection({ ...env.options, resumeId: limited.collection.id, requestLimit: 20, runner: retry.runner });
+  assert.equal(resumed.report.complete, true);
+  assert.equal(resumed.report.collection.requests?.dispatchAttempts, retry.calls.length);
+  assert.ok(resumed.report.repositories.every((row) => row.requestBudget!.dispatchAttempts <= row.requestBudget!.limit));
+});
+
+test("the CLI reads a declarative profile and compares adjacent saved generations without GitHub", async (t) => {
+  const env = testCheckouts(t);
+  const one = env.checkout("one");
+  const profileFile = join(env.root, "portfolio.json");
+  writeFileSync(profileFile, JSON.stringify({ version: 1, checkouts: ["./one"], rules: ["CD004"],
+    history: { additionalRetries: 0 }, repositoryConcurrency: 2, totalMaxRequests: 20 }));
+  const profile = loadPortfolioProfile(profileFile, DEFAULT_CONFIG);
+  assert.deepEqual(profile.paths, [one]);
+  const now = new Date("2026-12-11T00:00:00Z");
+  const window = { from: NOW.toISOString(), to: now.toISOString() };
+  const priorWindow = previousPortfolioWindow(window);
+  assert.equal(priorWindow.to, "2026-12-09T23:59:59.000Z");
+  const prior = await runPortfolioCollection({ ...env.options, profile, window: priorWindow, runner: github().runner });
+  const current = await runPortfolioCollection({ ...env.options, now, profile, window,
+    runner: github(undefined, { one: { id: 1, runs: [{ id: 1, queue: 5, work: 90 }] } },
+      (seconds) => new Date(Date.UTC(2026, 11, 10, 12, 0, seconds)).toISOString()).runner });
+  let stdout = "", stderr = "";
+  const code = await executeCli(["portfolio", "--profile", profileFile, "--state-dir", env.options.stateDir, "--from", window.from, "--to", window.to,
+    "--compare-previous", "--require-complete", "--json"], { cwd: env.root, clock: { now: () => now },
+    stdout: { write: (s) => { stdout += s; } }, stderr: { write: (s) => { stderr += s; } } });
+  assert.equal(code, 0, stderr);
+  const report = JSON.parse(stdout);
+  assert.equal(report.collection.id, current.collection.id);
+  assert.equal(report.periodComparison.previousCollectionId, prior.collection.id);
+  assert.deepEqual(report.periodComparison.metrics.observedRunnerSeconds,
+    { current: 90, previous: 30, change: 60, repositories: ["owner/one"], reason: null });
+  assert.match(renderPortfolio(report, "html"), /Previous period/);
+  const different = { ...prior.report, repositories: prior.report.repositories.map((row) => ({ ...row, repositoryId: "99" })) };
+  assert.equal(comparePortfolioPeriods(current.report, different, priorWindow, prior.collection.id).metrics.observedRunnerSeconds.reason,
+    "REPOSITORY_COVERAGE_CHANGED");
+  assert.equal(comparePortfolioPeriods(current.report, null, priorWindow, prior.collection.id).metrics.observedRunnerSeconds.reason,
+    "PREVIOUS_COLLECTION_UNAVAILABLE");
+});

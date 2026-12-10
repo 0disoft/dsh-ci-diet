@@ -3,6 +3,7 @@ import { branchSegment, contentsSegments, ownerRepoPath } from "./endpoints.ts";
 import type { EndpointRequest } from "./endpoints.ts";
 import type { Family } from "./budget.ts";
 import type { GhResponse, GhTransport } from "./transport.ts";
+import { commitParentShas } from "./workflow-evidence.ts";
 
 export interface GitHubRepository {
   readonly id: number;
@@ -36,6 +37,7 @@ export interface GitHubRun {
   readonly status: string | null;
   readonly conclusion: string | null;
   readonly created_at: string;
+  readonly run_started_at?: string | null;
   readonly updated_at: string;
   readonly run_attempt: number;
   readonly pull_requests?: readonly GitHubPullReference[];
@@ -184,7 +186,12 @@ export class GitHubClient {
       { path: this.base + "/actions/permissions/artifact-and-log-retention" },
       "policyAndFiles",
     );
-    return response.body as RetentionPolicy;
+    const policy = response.body as RetentionPolicy | null;
+    if (policy === null || !Number.isSafeInteger(policy.days) || !Number.isSafeInteger(policy.maximum_allowed_days)
+      || policy.days < 1 || policy.maximum_allowed_days < policy.days) {
+      throw new GitHubError("NETWORK_ERROR", "GitHub returned invalid artifact retention limits", response.status);
+    }
+    return policy;
   }
 
   async contents(path: string, ref: string): Promise<WorkflowContent | null> {
@@ -192,11 +199,21 @@ export class GitHubClient {
       { path: this.base + "/contents/" + contentsSegments(path), query: { ref } },
       "definitions",
     );
-    const body = response.body as { sha?: string; content?: string; encoding?: string } | null;
-    if (body?.content === undefined || body.encoding !== "base64") return null;
-    const buffer = Buffer.from(body.content.replace(/\s/g, ""), "base64");
+    const body = response.body as { sha?: string; content?: string; encoding?: string; type?: string; path?: string } | null;
+    if (typeof body?.content !== "string" || body.encoding !== "base64" || body.type !== "file"
+      || (body.path !== undefined && body.path !== path)) return null;
+    const encoded = body.content.replace(/\s/g, "");
+    if (encoded.length > Math.ceil(MAX_CONTENT_BYTES / 3) * 4) return null;
+    const buffer = Buffer.from(encoded, "base64");
     if (buffer.byteLength > MAX_CONTENT_BYTES) return null;
-    return { path, sha: body.sha ?? ref, text: buffer.toString("utf8") };
+    const text = buffer.toString("utf8");
+    if (buffer.toString("base64") !== encoded || !Buffer.from(text, "utf8").equals(buffer)) return null;
+    return { path, sha: body.sha ?? ref, text };
+  }
+
+  async commitParents(sha: string): Promise<readonly string[] | null> {
+    const response = await this.get({ path: this.base + "/git/commits/" + sha }, "definitions");
+    return commitParentShas(sha, response.body);
   }
 
   /** Compare immutable refs; GitHub exposes at most 300 files, so the cap is unknown. */
@@ -245,6 +262,9 @@ export class GitHubClient {
   async branchProtection(branch: string): Promise<unknown | null> {
     try {
       const response = await this.get({ path: this.base + "/branches/" + branchSegment(branch) + "/protection" }, "policyAndFiles");
+      if (response.body === null || typeof response.body !== "object" || Array.isArray(response.body)) {
+        throw new GitHubError("NETWORK_ERROR", "GitHub returned an invalid branch-protection response", response.status);
+      }
       return response.body;
     } catch (error) {
       if (error instanceof GitHubError && error.code === "NOT_FOUND") return null;

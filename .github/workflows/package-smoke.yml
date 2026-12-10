@@ -1,0 +1,33 @@
+name: package smoke
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  installed-package:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - if: runner.os == 'Windows'
+        run: node --test tests/unit/patch-apply.test.ts
+      - run: npm run smoke:package -- --evidence package-evidence.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-smoke-${{ runner.os }}
+          path: package-evidence.json
+          if-no-files-found: error

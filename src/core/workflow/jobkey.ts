@@ -1,4 +1,4 @@
-import type { CanonicalJsonValue } from "../../shared/cdj1.ts";
+import { digestOf, type CanonicalJsonValue } from "../../shared/cdj1.ts";
 import { expandMatrix, normalizeName, renderMatrixTemplate } from "./matrix.ts";
 import type { WorkflowJob } from "./model.ts";
 
@@ -28,6 +28,14 @@ function defaultMatrixName(
     parts.push(String(value));
   }
   return normalizeName(key + " (" + parts.join(", ") + ")");
+}
+
+/** Render the job name that an Actions row can prove from this declaration. */
+export function observedJobName(job: WorkflowJob, matrix: JobKeyMatch["matrix"]): string | null {
+  const name = job.displayName === null
+    ? matrix === null ? normalizeName(job.key) : defaultMatrixName(job.key, matrix)
+    : matrix === null ? normalizeName(job.displayName) : renderMatrixTemplate(job.displayName, matrix);
+  return name === null || name === "" || name.includes("${{") ? null : name;
 }
 
 interface JobKeyIndex {
@@ -138,4 +146,8 @@ export function recoverJobKey(displayName: string, jobs: readonly WorkflowJob[])
     candidates.push(candidate);
   }
   return candidates.length === 1 ? candidates[0]! : null;
+}
+
+export function jobInstanceKey(jobKey: string, matrix: JobKeyMatch["matrix"]): string {
+  return matrix === null ? jobKey : jobKey + ":" + digestOf(matrix);
 }

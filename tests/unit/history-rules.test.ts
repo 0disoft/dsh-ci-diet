@@ -1,4 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildHistoryReport } from "../../src/core/analysis/report.ts";
+import { PatchStore } from "../../src/core/patch/store.ts";
+import { latestEvaluations } from "../../src/core/review/findings.ts";
+import { reviewRuleQuality } from "../../src/core/review/quality.ts";
+import { createLocalBinding } from "../../src/core/scan/binding.ts";
+import { ReviewService } from "../../src/dsh/host/review.ts";
+import { engineSettingsOf, defaultPluginSettings } from "../../src/core/config/plugin-settings.ts";
 import { test } from "node:test";
 import { buildCoverage } from "../../src/core/analysis/coverage.ts";
 import { findingFingerprint } from "../../src/core/analysis/fingerprint.ts";
@@ -365,12 +375,29 @@ test("CD003 ignores pull requests that touch product code", () => {
   assert.equal(evaluation.results[0]?.outcome, "no_finding");
 });
 
+/** Each Actions attempt emits a matrix leg at most once. */
+function timeoutRuns(id: string, jobs: readonly HistoryJob[], workflow?: WorkflowDefinition): HistoryRun[] {
+  const byRun: HistoryJob[][] = [];
+  const occurrences = new Map<string, number>();
+  for (const job of jobs) {
+    const index = occurrences.get(job.name) ?? 0;
+    occurrences.set(job.name, index + 1);
+    (byRun[index] ??= []).push({ ...job, runId: id + "-" + index });
+  }
+  return byRun.map((jobs, index) => {
+    const sample = run(id + "-" + index, { jobs, definition: workflow });
+    const baseSha = "b".repeat(40);
+    return { ...sample, definitionEvidence: { kind: "identical-pr-parents", refs: [baseSha, sample.headSha],
+      pull: { number: 7, baseSha, headSha: sample.headSha, baseBranch: "main" } } };
+  });
+}
+
 test("CD005 computes a p95 timeout cohort from 20 successful samples", () => {
   const jobs: HistoryJob[] = [];
   for (let index = 0; index < 20; index += 1) {
     jobs.push(job("t" + index, "500", "2026-10-19T00:00:00.000Z", (10 + index) * 1000));
   }
-  const history = bundle([run("500", { jobs })]);
+  const history = bundle(timeoutRuns("500", jobs));
   const evaluation = rule(evaluateRules(context(history), ["CD005"]), "CD005");
   assert.equal(evaluation.results[0]?.outcome, "candidate");
   const finding = evaluation.findings[0];
@@ -379,10 +406,14 @@ test("CD005 computes a p95 timeout cohort from 20 successful samples", () => {
   assert.ok(finding.blockers.length === 0);
   assert.match(finding.title, /p95 is 28\.0 s/);
   assert.match(finding.renderedText, /timeout of 6 minutes/);
+  const legacy = { ...history, runs: history.runs.map((run) => ({ ...run, definitionEvidence: undefined })) };
+  const review = rule(evaluateRules(context(legacy), ["CD005"]), "CD005").findings[0];
+  assert.equal(review?.patchability, "review-only");
+  assert.ok(review?.blockers.includes("TIMEOUT_JOB_EVIDENCE_INCOMPLETE"));
 });
 
 test("CD005 excludes reusable-workflow callers from findings and stored-finding evidence", () => {
-  const regular = bundle([run("regular", { jobs: twentyJobs("regular") })]);
+  const regular = bundle(timeoutRuns("regular", twentyJobs("regular")));
   const previousFinding = rule(evaluateRules(context(regular), ["CD005"]), "CD005").findings[0];
   assert.ok(previousFinding);
   for (const uses of ["./.github/workflows/tests.yml", "owner/shared/.github/workflows/tests.yml@v1"]) {
@@ -408,7 +439,7 @@ test("CD005 keeps a small cohort review-only", () => {
   for (let index = 0; index < 6; index += 1) {
     jobs.push(job("s" + index, "501", "2026-10-19T00:00:00.000Z", (10 + index) * 1000));
   }
-  const evaluation = rule(evaluateRules(context(bundle([run("501", { jobs })])), ["CD005"]), "CD005");
+  const evaluation = rule(evaluateRules(context(bundle(timeoutRuns("501", jobs))), ["CD005"]), "CD005");
   assert.equal(evaluation.findings[0]?.patchability, "review-only");
   assert.ok(evaluation.findings[0]?.blockers.includes("COHORT_BELOW_20"));
 });
@@ -455,7 +486,7 @@ test("CD005 cannot plan a job-wide timeout when a declared matrix leg has no suc
       ...job("slow-failed", runId, "2026-10-19T00:00:00.000Z", 1_800_000, "failure"),
       name: "test (windows-2022)", labels: ["windows-2022"],
     });
-    const history = bundle([run(runId, { jobs, definition: parsed })]);
+    const history = bundle(timeoutRuns(runId, jobs, parsed));
     const finding = rule(evaluateRules(context(history), ["CD005"]), "CD005").findings[0];
     assert.ok(finding);
     assert.match(finding.renderedText, /6 minutes/);
@@ -479,10 +510,39 @@ test("CD005 never pools unidentifiable dynamic matrix legs into a timeout cohort
   assert.deepEqual(cd005Recommendations(history, parsed.path, parsed.sha256, "test"), []);
 });
 
+test("duplicate rows and colliding names cannot qualify a timeout", () => {
+  const duplicate = bundle([run("repeat", { jobs: twentyJobs("repeat") })]);
+  const parsed = definition(PR_ONLY);
+  assert.deepEqual(cd005Recommendations(duplicate, parsed.path, parsed.sha256, "test"), []);
+  assert.equal(rule(evaluateRules(context(duplicate), ["CD005"]), "CD005").findings.length, 0);
+  const fakeAttempts = twentyJobs("same-job").map((row, index) => ({ ...row, jobId: "same-id", attempt: index + 1 }));
+  assert.deepEqual(cd005Recommendations(bundle([run("same-job", { jobs: fakeAttempts })]), parsed.path, parsed.sha256, "test"), []);
+
+  const collision = definition(PR_ONLY + "\n  other:\n    name: test\n    runs-on: ubuntu-latest\n");
+  const collidingRows = bundle(timeoutRuns("collision", twentyJobs("collision"), collision));
+  assert.equal(rule(evaluateRules(context(collidingRows), ["CD005"]), "CD005").findings.length, 0);
+  assert.deepEqual(cd005Recommendations(collidingRows, collision.path, collision.sha256, "test"), []);
+});
+
+test("CD005 attributes an exact called job to its own workflow for review only", () => {
+  const child = definition("on: workflow_call\njobs:\n  test:\n    runs-on: ubuntu-latest\n", ".github/workflows/child.yml");
+  const root = { ...definition("on: push\njobs:\n  verify:\n    uses: ./.github/workflows/child.yml\n"), calledWorkflows: [child] };
+  const rows = twentyJobs("local-call").map((row) => ({ ...row, name: "verify / test" }));
+  const history = bundle(timeoutRuns("local-call", rows, root));
+  const evaluation = rule(evaluateRules({ ...context(history), workflows: [root, child] }, ["CD005"]), "CD005");
+  const [finding] = evaluation.findings;
+  assert.equal(finding?.workflowPath, child.path);
+  assert.equal(finding?.patchability, "review-only");
+  assert.ok(finding?.blockers.includes("CALLED_WORKFLOW_TIMEOUT_REVIEW_ONLY"));
+  assert.ok(finding?.evidenceRefs.includes("workflow:" + root.path + "#jobs.verify"));
+  assert.deepEqual(cd005Recommendations(history, child.path, child.sha256, "test"), []);
+  assert.deepEqual(cd005Recommendations(history, root.path, root.sha256, "verify"), []);
+});
+
 test("CD005 keeps an equal or smaller literal timeout", () => {
   for (const minutes of [5, 6]) {
     const parsed = definition(TIMEOUT_WORKFLOW(minutes));
-    const history = bundle([run("510", { jobs: twentyJobs("510"), definition: parsed })]);
+    const history = bundle(timeoutRuns("510", twentyJobs("510"), parsed));
     const evaluation = rule(evaluateRules(context(history), ["CD005"]), "CD005");
     assert.equal(evaluation.results[0]?.outcome, "no_finding", "timeout-minutes: " + minutes);
   }
@@ -490,7 +550,7 @@ test("CD005 keeps an equal or smaller literal timeout", () => {
 
 test("CD005 proposes reducing a larger literal timeout", () => {
   const parsed = definition(TIMEOUT_WORKFLOW(30));
-  const history = bundle([run("511", { jobs: twentyJobs("511"), definition: parsed })]);
+  const history = bundle(timeoutRuns("511", twentyJobs("511"), parsed));
   const finding = rule(evaluateRules(context(history), ["CD005"]), "CD005").findings[0];
   assert.ok(finding);
   assert.equal(finding.patchability, "review-only");
@@ -502,7 +562,7 @@ test("CD005 proposes reducing a larger literal timeout", () => {
 
 test("CD005 reports an expression timeout without proposing a literal", () => {
   const parsed = definition(TIMEOUT_WORKFLOW("$" + "{{ inputs.timeout }}"));
-  const history = bundle([run("512", { jobs: twentyJobs("512"), definition: parsed })]);
+  const history = bundle(timeoutRuns("512", twentyJobs("512"), parsed));
   const finding = rule(evaluateRules(context(history), ["CD005"]), "CD005").findings[0];
   assert.ok(finding);
   assert.equal(finding.patchability, "review-only");
@@ -512,7 +572,7 @@ test("CD005 reports an expression timeout without proposing a literal", () => {
 
 test("CD005 ignores a cohort whose definition hash is not the scanned file", () => {
   const sampled = definition(PR_ONLY);
-  const history = bundle([run("513", { jobs: twentyJobs("513"), definition: sampled })]);
+  const history = bundle(timeoutRuns("513", twentyJobs("513"), sampled));
   const edited = definition(TIMEOUT_WORKFLOW(30));
   const evaluation = rule(evaluateRules({ ...context(history), workflows: [edited] }, ["CD005"]), "CD005");
   assert.equal(evaluation.findings.length, 0);
@@ -521,7 +581,7 @@ test("CD005 ignores a cohort whose definition hash is not the scanned file", () 
 
 test("CD005 aggregates matrix legs into one job-wide recommendation", () => {
   const parsed = definition(MATRIX_WORKFLOW);
-  const history = bundle([run("520", { jobs: matrixJobs("520"), definition: parsed })]);
+  const history = bundle(timeoutRuns("520", matrixJobs("520"), parsed));
   const evaluation = rule(evaluateRules(context(history), ["CD005"]), "CD005");
   assert.equal(evaluation.findings.length, 1);
   const finding = evaluation.findings[0];
@@ -629,11 +689,11 @@ test("CD005 keeps definition hashes and job keys in separate cohorts", () => {
   const lintJobs: HistoryJob[] = [];
   for (let index = 0; index < 20; index += 1) {
     testJobs.push(job("a" + index, "610", "2026-10-19T00:00:00.000Z", (10 + index) * 1000));
-    lintJobs.push(job("b" + index, "611", "2026-10-19T00:00:00.000Z", (100 + index) * 1000));
+    lintJobs.push({ ...job("b" + index, "611", "2026-10-19T00:00:00.000Z", (100 + index) * 1000), name: "lint" });
   }
   const history = bundle([
-    run("610", { definition: testDefinition, jobs: testJobs }),
-    run("611", { definition: lintDefinition, jobs: lintJobs }),
+    ...timeoutRuns("610", testJobs, testDefinition),
+    ...timeoutRuns("611", lintJobs, lintDefinition),
   ]);
   const evaluation = rule(evaluateRules(context(history), ["CD005"]), "CD005");
   assert.equal(evaluation.findings.length, 2);
@@ -652,4 +712,53 @@ test("CD003 ignores a current documentation-only PR when the run diff is absent 
   for (const pullDiffs of [undefined, [{ number: 7, baseSha: "b".repeat(40), headSha: "c".repeat(40), files: ["README.md"] }]]) {
     assert.equal(rule(evaluateRules(context(bundle([{ ...r, pullDiffs }], pulls)), ["CD003"]), "CD003").findings.length, 0);
   }
+});
+
+test("quality review counts reachable CD003 and CD005 samples without enabling either rule or building plans", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-rule-quality-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workflow = definition(PR_ONLY);
+  mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(root, workflow.path), PR_ONLY);
+  const stateDir = join(root, "state");
+  const binding = createLocalBinding(root, NOW, { repositoryFullName: "owner/repo" }).binding;
+  const store = PatchStore.open(stateDir);
+  const verified = timeoutRuns("800", Array.from({ length: 20 }, (_, index) => job("t" + index, "800", NOW, 75_000)), workflow);
+  const product = run("900", { event: "pull_request", jobs: [job("product", "900", NOW, 160_000)] });
+  const otherRuns = [{ ...product, pullDiffs: [{ number: 7, baseSha: "b".repeat(40), headSha: product.headSha, files: ["src/index.ts"] }] },
+    { ...run("901"), pullDiffs: [] }];
+  const history = { ...bundle([...verified, ...otherRuns]), repositoryId: binding.repositoryId };
+  const { report } = buildHistoryReport({ binding, workflows: [workflow], history, config: DEFAULT_CONFIG, generatedAt: NOW });
+  assert.ok(report.ruleResults.every(({ ruleId }) => ruleId !== "CD003" && ruleId !== "CD005"));
+  store.saveHistorySnapshot(binding, history, report);
+  const initial = reviewRuleQuality(store, binding, DEFAULT_CONFIG, new Map())!;
+  const [docs, timeouts] = initial.rules;
+  assert.ok(docs && timeouts);
+  assert.equal(docs.samples.runPullPairs, 22);
+  assert.equal(docs.samples.analyzableDocsRuns, 20);
+  assert.equal(docs.reasons.PR_FILES_UNAVAILABLE, 1);
+  assert.equal(docs.reasons.PRODUCT_FILES_PRESENT, 1);
+  assert.equal(docs.candidates, 20);
+  assert.equal(timeouts.samples.uniqueSamples, 21);
+  assert.equal(timeouts.samples.cohortsAtLeast20, 1);
+  assert.equal(timeouts.candidates, 1);
+  assert.equal(timeouts.falsePositiveRate, null);
+  assert.ok(initial.view.findings.every(({ patchability }) => patchability === "review-only"));
+  const timeout = initial.view.findings.find(({ ruleId }) => ruleId === "CD005")!;
+
+  const engine = engineSettingsOf({ ...defaultPluginSettings(), stateDir });
+  const host = new ReviewService(() => root, () => ({ engine, localApplyEnabled: true }));
+  const call = (action: string, extra = {}) => host.execute({ action, sessionId: "session", ...extra }, "owner", new AbortController().signal);
+  const ids = { id: timeout.findingId, reportId: initial.view.reportId };
+  await assert.rejects(call("prepare", ids), /REPORT_CHANGED/);
+  await call("evaluate", { ...ids, verdict: "false_positive", reason: "Sampled manually" });
+  const judged = reviewRuleQuality(store, binding, DEFAULT_CONFIG, latestEvaluations(store.reviews.list(binding.bindingId)))!;
+  assert.equal(judged.view.reportId, initial.view.reportId);
+  assert.equal(judged.rules[1]?.falsePositiveRate, 1);
+  assert.equal(judged.rules[1]?.decided, 1);
+  const view = await call("load", { quality: true });
+  assert.ok("qualityReport" in view);
+  assert.ok(view.qualityReport?.findings.every((finding) => !finding.canPrepare));
+  assert.equal(view.qualityRules?.[1]?.verdicts.false_positive, 1);
+  assert.equal(store.listPlans().length, 0);
 });

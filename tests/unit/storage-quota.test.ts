@@ -10,6 +10,7 @@ import { acquireStoreLock, withStoreWriteLock } from "../../src/core/patch/locks
 import { appliedBackupConfirmToken, PatchStore, StoreCorruptionError, StoreQuotaError } from "../../src/core/patch/store.ts";
 import type { AnalysisReport, AppliedChange, RepositoryBinding } from "../../src/core/contracts/schema.ts";
 import type { HistoryBundle, HistoryPull } from "../../src/core/history/model.ts";
+import { historyRecord } from "../../src/core/history/storage.ts";
 import { buildCoverage } from "../../src/core/analysis/coverage.ts";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
@@ -91,14 +92,14 @@ test("different history reports at the same timestamp retain distinct addressabl
     });
     const first = reportFor(binding, snapshot(60_001));
     const second = reportFor(binding, snapshot(120_001));
-    assert.equal(first.metrics.observedRunnerSeconds.value, 60);
-    assert.equal(second.metrics.observedRunnerSeconds.value, 120);
+    assert.equal(first.metrics.observedRunnerSeconds.value, "60.001");
+    assert.equal(second.metrics.observedRunnerSeconds.value, "120.001");
     const store = PatchStore.open(join(root, "state"));
     store.saveReport(first);
     store.saveReport(second);
-    assert.equal(store.readReport(first.reportId)?.metrics.observedRunnerSeconds.value, 60, "saving new observations must not overwrite the older report");
+    assert.equal(store.readReport(first.reportId)?.metrics.observedRunnerSeconds.value, "60.001", "saving new observations must not overwrite the older report");
     assert.notEqual(first.reportId, second.reportId);
-    assert.equal(store.readReport(second.reportId)?.metrics.observedRunnerSeconds.value, 120);
+    assert.equal(store.readReport(second.reportId)?.metrics.observedRunnerSeconds.value, "120.001");
     assert.equal(reportFor(binding, snapshot(60_001)).reportId, first.reportId, "identical content keeps a deterministic id");
     const changedCoverage = reportFor(binding, { ...snapshot(60_001), apiVersion: "different-api-version" });
     assert.notEqual(changedCoverage.reportId, first.reportId, "coverage changes must also distinguish reports");
@@ -226,12 +227,14 @@ test("a failed report write leaves the previous generation committed", () => {
     const firstReport = reportFor(binding, first);
     assert.equal(store.saveHistorySnapshot(binding, first, firstReport), true);
     const before = store.usage();
+    const indexes = readdirSync(join(state, "index"))
+      .reduce((bytes, file) => bytes + fs.statSync(join(state, "index", file)).size, 0);
 
     const nextBinding = createLocalBinding(root, "2026-10-21T00:00:00Z", { repositoryFullName: "owner/repo" }).binding;
     const next = history("2026-10-21T00:00:00Z");
     const nextReport = reportFor(nextBinding, next);
     const additional = jsonBytes(nextBinding) + jsonBytes(next) + jsonBytes(nextReport);
-    const limited = PatchStore.open(state, limits({ storeMaxBytes: before.bytes + additional - 1 }));
+    const limited = PatchStore.open(state, limits({ storeMaxBytes: before.bytes - indexes + additional - 1 }));
     assert.throws(
       () => limited.saveHistorySnapshot(nextBinding, next, nextReport),
       (error: unknown) => error instanceof StoreQuotaError,
@@ -447,6 +450,216 @@ test("workspace binding lookup reads payloads only for matching snapshot roots",
     writeFileSync(join(generation(target), "history.json"), JSON.stringify(history(NOW.toISOString())));
     writeFileSync(join(generation(target), "report.json"), "{");
     assert.throws(() => store.findBindingByRoot(target.workspaceRoot), StoreCorruptionError, "matching report validation stays mandatory");
+  });
+});
+
+test("indexed report views and retained-window listings avoid unrelated generation payloads", (t) => {
+  withRoot((root) => {
+    const state = join(root, "state");
+    const writer = PatchStore.open(state);
+    const repositories = Array.from({ length: 6 }, (_, repo) => {
+      const cwd = join(root, "repo-" + repo);
+      mkdirSync(cwd);
+      const name = "owner/repo-" + repo;
+      const binding = createLocalBinding(cwd, NOW.toISOString(), { repositoryFullName: name }).binding;
+      const reports = Array.from({ length: 8 }, (_, i) => {
+        const window = { ...history(new Date(NOW.getTime() + i * 86_400_000).toISOString()), repositoryFullName: name };
+        const report = reportFor(binding, window);
+        assert.equal(writer.saveHistorySnapshot(binding, window, report), true);
+        return report;
+      });
+      return { binding, reports };
+    });
+    const { binding, reports } = repositories[3]!;
+    const reader = new PatchStore(state);
+    const io = reader as unknown as { readJson(path: string, kind?: DocumentKind): unknown };
+    const read = io.readJson.bind(reader);
+    const records: string[] = [];
+    t.mock.method(io, "readJson", (path: string, kind?: DocumentKind) => {
+      records.push(path);
+      return read(path, kind);
+    });
+
+    assert.equal(reader.reports.findReportBindingByRoot(binding.workspaceRoot)?.bindingId, binding.bindingId);
+    assert.equal(reader.reports.currentHistoryReportForBinding(binding.bindingId)?.reportId, reports[7]!.reportId);
+    assert.deepEqual(records.map((path) => path.split(/[\\/]/).at(-1)), ["binding.json", "report.json"]);
+    assert.ok(records.every((path) => path.includes(binding.bindingId)));
+    t.diagnostic("Current report across 6 repositories and 48 generations: 1 binding, 1 report, 0 history records");
+
+    records.length = 0;
+    const candidates = reader.historyCandidates(binding.bindingId);
+    assert.deepEqual(candidates.map((candidate) => candidate.reportId), reports.map((report) => report.reportId).reverse());
+    assert.ok(candidates[0]!.current);
+    assert.equal(records.length, 0);
+    assert.equal(reader.readReport(reports[2]!.reportId)?.reportId, reports[2]!.reportId);
+    assert.equal(records.filter((path) => path.includes(join("snapshots", "generations"))).length, 1);
+
+    const retained = candidates.find((candidate) => candidate.reportId === reports[2]!.reportId)!;
+    const damaged = join(state, "snapshots", "generations", binding.bindingId, retained.generationId!, "report.json");
+    writeFileSync(damaged, "{");
+    records.length = 0;
+    assert.equal(reader.historyCandidates(binding.bindingId).some((candidate) => candidate.reportId === retained.reportId), false);
+    assert.deepEqual([...records], [damaged]);
+
+    const pointer = JSON.parse(readFileSync(join(state, "snapshots", "current", binding.bindingId + ".json"), "utf8"));
+    const currentHistory = join(state, "snapshots", "generations", binding.bindingId, pointer.generationId, "history.json");
+    writeFileSync(currentHistory, "{");
+    assert.throws(() => reader.readHistoryEvidence(binding.bindingId), StoreCorruptionError);
+    const cli = spawnSync(process.execPath, [CLI, "report", "--report", "history", "--state-dir", state, "--cwd", binding.workspaceRoot, "--json"],
+      { encoding: "utf8", env: isolatedEnv(), timeout: 15_000 });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(JSON.parse(cli.stdout).reportId, reports[7]!.reportId);
+  });
+});
+
+test("lost catalogs rebuild from canonical files and a later writer persists them", () => {
+  withRoot((root) => {
+    const state = join(root, "state");
+    const writer = PatchStore.open(state);
+    const binding = createLocalBinding(root, NOW.toISOString(), { repositoryFullName: "owner/repo" }).binding;
+    const snapshot = history(NOW.toISOString());
+    const first = reportFor(binding, snapshot);
+    writer.saveHistorySnapshot(binding, snapshot, first);
+    const roots = join(state, "index", "report-roots-v1.json");
+    const windows = join(state, "index", "report-windows-" + binding.bindingId + "-v1.json");
+    const catalog = JSON.parse(readFileSync(windows, "utf8"));
+    writeFileSync(windows, JSON.stringify({ ...catalog, entries: [] }));
+    rmSync(roots);
+
+    const reader = new PatchStore(state);
+    assert.equal(reader.reports.findReportBindingByRoot(root)?.bindingId, binding.bindingId);
+    assert.equal(reader.historyCandidates(binding.bindingId)[0]?.reportId, first.reportId);
+    assert.equal(reader.readRetainedHistoryEvidence(binding.bindingId, reader.historyCandidates(binding.bindingId)[0]!)?.report.reportId, first.reportId);
+    assert.equal(existsSync(roots), false, "read-only recovery never writes the catalog");
+    assert.deepEqual(JSON.parse(readFileSync(windows, "utf8")).entries, []);
+
+    const next = history("2026-10-21T00:00:00Z");
+    const nextReport = reportFor(binding, next);
+    writer.saveHistorySnapshot(binding, next, nextReport);
+    assert.equal(existsSync(roots), true);
+    assert.equal(JSON.parse(readFileSync(windows, "utf8")).entries.length, 2);
+    assert.equal(reader.historyCandidates(binding.bindingId)[0]?.reportId, nextReport.reportId);
+
+    const rebound = createLocalBinding(root, next.requestedTo, { repositoryFullName: "owner/new-repo" }).binding;
+    writer.saveBinding(rebound);
+    assert.equal(reader.reports.findReportBindingByRoot(root)?.bindingId, rebound.bindingId);
+  });
+});
+
+test("current report retries after a concurrent writer replaces and prunes its generation", (t) => {
+  withRoot((root) => {
+    const state = join(root, "state");
+    const writer = PatchStore.open(state);
+    const binding = createLocalBinding(root, NOW.toISOString(), { repositoryFullName: "owner/repo" }).binding;
+    const first = history(NOW.toISOString());
+    const oldReport = reportFor(binding, first);
+    writer.saveHistorySnapshot(binding, first, oldReport);
+    const next = history("2026-10-21T00:00:00Z");
+    const newReport = reportFor(binding, next);
+    const reader = new PatchStore(state);
+    const io = reader as unknown as { readJson(path: string, kind?: DocumentKind): unknown };
+    const read = io.readJson.bind(reader);
+    let pruned = false;
+    t.mock.method(io, "readJson", (path: string, kind?: DocumentKind) => {
+      if (kind === "AnalysisReport" && !pruned) {
+        writer.saveHistorySnapshot(binding, next, newReport);
+        pruned = writer.prune(new Date("2026-10-21T12:00:00Z"),
+          { reportDays: 1, planDays: 7, cacheDays: 30 }).removedReports === 1;
+      }
+      return read(path, kind);
+    });
+
+    assert.equal(reader.reports.currentHistoryReportForBinding(binding.bindingId)?.reportId, newReport.reportId);
+    assert.ok(pruned);
+    assert.equal(reader.readReport(oldReport.reportId), null);
+    assert.equal(reader.readHistoryEvidence(binding.bindingId)?.report.reportId, newReport.reportId);
+  });
+});
+
+for (const boundary of ["before-publish", "after-publish"] as const) {
+  test("SIGKILL " + boundary + " preserves approval and recovery records", { skip: process.platform === "win32" }, () => {
+    withRoot((root) => {
+      const state = join(root, "state");
+      const store = PatchStore.open(state);
+      const binding = createLocalBinding(root, NOW.toISOString(), { repositoryFullName: "owner/repo" }).binding;
+      const first = history(NOW.toISOString());
+      const firstReport = reportFor(binding, first);
+      store.saveHistorySnapshot(binding, first, firstReport);
+      const changeId = "c_" + "3".repeat(16);
+      const baseChange = change(changeId, "RECOVERY_REQUIRED");
+      const target = join(root, baseChange.workflowPath);
+      mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+      writeFileSync(target, "after");
+      const backup = store.writeBackup(changeId, "before", "after", baseChange.workflowPath, NOW);
+      const applied = { ...baseChange, bindingId: binding.bindingId,
+        before: { path: target, hash: backup.beforeHash, bytes: backup.beforeBytes },
+        after: { path: target, hash: backup.afterHash, bytes: backup.afterBytes } };
+      store.saveChange(applied);
+      const nonce = { nonceId: "nonce-1", channel: "human-cli" as const, subjectId: "tester", planDigest: HASH, createdAt: NOW.toISOString() };
+      store.saveNonce(applied.planId, nonce);
+
+      const next = history("2026-10-21T00:00:00Z");
+      const nextReport = reportFor(binding, next);
+      const script = `
+        import { join } from "node:path";
+        import { PatchStore } from ${JSON.stringify(new URL("../../src/core/patch/store.ts", import.meta.url).href)};
+        import { historyFromRecord } from ${JSON.stringify(new URL("../../src/core/history/storage.ts", import.meta.url).href)};
+        const [root, boundary, payload] = process.argv.slice(1);
+        const { binding, record, report } = JSON.parse(payload);
+        const store = PatchStore.open(root);
+        const write = store.writeJsonUnlocked.bind(store);
+        store.writeJsonUnlocked = (path, value, evictIndexes) => {
+          write(path, value, evictIndexes);
+          if ((boundary === "before-publish" && path.includes(".pending-") && path.endsWith("report.json"))
+            || (boundary === "after-publish" && path.includes(join("snapshots", "current")))) {
+            process.kill(process.pid, "SIGKILL");
+          }
+        };
+        store.saveHistorySnapshot(binding, historyFromRecord(record), report);
+      `;
+      const killed = spawnSync(process.execPath, ["--input-type=module", "--eval", script, state, boundary,
+        JSON.stringify({ binding, record: historyRecord(next), report: nextReport })], { encoding: "utf8", timeout: 15_000 });
+      assert.equal(killed.signal, "SIGKILL", killed.stderr);
+
+      const reader = new PatchStore(state);
+      const expected = boundary === "before-publish" ? firstReport : nextReport;
+      assert.equal(reader.reports.findReportBindingByRoot(root)?.bindingId, binding.bindingId);
+      assert.equal(reader.reports.currentHistoryReportForBinding(binding.bindingId)?.reportId, expected.reportId);
+      assert.equal(reader.readHistoryEvidence(binding.bindingId)?.report.reportId, expected.reportId);
+      assert.equal(reader.historyCandidates(binding.bindingId)[0]?.reportId, expected.reportId);
+      assert.deepEqual(reader.readNonce(applied.planId), nonce);
+      assert.deepEqual(reader.readChange(changeId), applied);
+      assert.deepEqual(reader.readBackup(changeId), { manifest: backup, beforeText: "before", afterText: "after" });
+
+      const cleanup = reader.prune(new Date("2026-10-22T00:00:00Z"), { reportDays: 90, planDays: 7, cacheDays: 30 });
+      assert.equal(cleanup.removedReports, 0);
+      assert.equal(readdirSync(join(state, "snapshots", "generations", binding.bindingId)).some((name) => name.startsWith(".pending-")), false);
+      const reverted = spawnSync(process.execPath, [CLI, "revert", "--change", changeId, "--state-dir", state, "--cwd", root, "--json"],
+        { encoding: "utf8", env: isolatedEnv(), timeout: 15_000 });
+      assert.equal(reverted.status, 0, reverted.stderr);
+      assert.equal(reader.readChange(changeId)?.state, "REVERTED");
+      assert.equal(readFileSync(target, "utf8"), "before");
+      assert.equal(reader.consumeNonce(applied.planId, nonce.nonceId), true);
+      assert.deepEqual(reader.readBackup(changeId)?.manifest, backup);
+    });
+  });
+}
+
+test("the recovery journal can reclaim catalog space at quota", () => {
+  withRoot((root) => {
+    const state = join(root, "state");
+    const writer = PatchStore.open(state);
+    const binding = createLocalBinding(root, NOW.toISOString()).binding;
+    writer.saveBinding(binding);
+    const index = join(state, "index", "report-roots-v1.json");
+    const applied = { ...change("c_" + "4".repeat(16), "RECOVERY_REQUIRED"), bindingId: binding.bindingId };
+    const limit = writer.usage().bytes - fs.statSync(index).size + jsonBytes(applied);
+    const limited = PatchStore.open(state, limits({ storeMaxBytes: limit }));
+    limited.saveChange(applied);
+    assert.equal(limited.usage().bytes, limit);
+    assert.equal(existsSync(index), false);
+    assert.deepEqual(limited.readChange(applied.changeId), applied);
+    assert.equal(limited.reports.findReportBindingByRoot(root)?.bindingId, binding.bindingId);
   });
 });
 

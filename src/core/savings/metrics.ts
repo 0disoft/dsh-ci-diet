@@ -16,7 +16,7 @@ export function knownCount(value: number, basis: string): CountMetric {
 }
 
 export function knownSeconds(value: number, basis: string): SecondsMetric {
-  return build<SecondsMetric>("known", value, basis, null);
+  return build<SecondsMetric>("known", Number.isInteger(value) ? value : value.toFixed(3), basis, null);
 }
 
 export function knownString(value: string, basis: string): StringMetric {
@@ -70,5 +70,5 @@ export function formatUsd(microUsd: number): string {
 
 /** Seconds rendered with at most three decimals and no float noise. */
 export function secondsFromMillis(millis: number): number {
-  return Math.round(millis / 10) / 100;
+  return Math.round(millis) / 1000;
 }

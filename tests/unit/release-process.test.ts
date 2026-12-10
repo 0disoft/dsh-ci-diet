@@ -69,6 +69,9 @@ test("the published package builds its artifacts before packing", () => {
   // hook is what turns a clean checkout into a package with a working bin.
   assert.equal(packageJson.scripts.prepack, "npm run build");
   assert.match(packageJson.scripts.build ?? "", /tsc -p tsconfig\.build\.json/);
+  assert.ok(packageJson.files.includes("contracts/output-v1.schema.json"));
+  assert.ok(packageJson.files.includes("contracts/ci-diet.schema.json"));
+  assert.equal(packageJson.exports["./contracts/output-v1.schema.json"], "./contracts/output-v1.schema.json");
   assert.ok(packageJson.files.includes("dist"), "files must ship dist/");
   assert.equal(packageJson.bin["ci-diet"], "./dist/cli/index.js");
   assert.equal(packageJson.exports["."], "./dist/dsh/bootstrap.js");
@@ -262,4 +265,12 @@ test("publish workflow publishes on v* tags with OIDC and no token", () => {
   const publishIndex = steps.findIndex((step) => String(step.run).startsWith("npm publish"));
   assert.ok(buildIndex >= 0 && buildIndex < smokeIndex && smokeIndex < publishIndex, "publishing without prepack requires a prior build and smoke test");
   assert.match(runs, /npm view "dsh-ci-diet@\$version" version/);
+  const tarballTest = steps.findIndex((step) => String(step.run).includes("npm run smoke:package -- --tarball"));
+  assert.ok(tarballTest > smokeIndex && tarballTest < publishIndex);
+  assert.match(String(steps[publishIndex]?.run), /--ignore-scripts "\$TESTED_TARBALL"/);
+  assert.deepEqual(steps[publishIndex]?.env, { TESTED_TARBALL: "${{ steps.package.outputs.tarball }}" });
+  assert.equal(job.needs, "windows-package");
+  const matrix = parse(readFileSync(ciWorkflow, "utf8")).jobs.package;
+  assert.deepEqual(matrix.strategy.matrix.os, ["ubuntu-latest", "windows-latest"]);
+  assert.equal(matrix.uses, "./.github/workflows/package-smoke.yml");
 });

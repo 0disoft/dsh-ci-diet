@@ -1,24 +1,29 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { DEFAULT_ENABLED_RULES } from "../../core/rules/index.ts";
 
-export const DEFAULTS_REVISION = 2;
+export const BILLING_DEFAULTS_REVISION = 2;
+export const DEFAULTS_REVISION = 3;
 
 /** Run once per profile, including explicit legacy false overrides. */
 export function migratePluginDefaults(raw: Record<string, unknown>): Record<string, unknown> {
-  if (typeof raw.defaultsRevision === "number" && raw.defaultsRevision >= DEFAULTS_REVISION) return raw;
+  const revision = typeof raw.defaultsRevision === "number" ? raw.defaultsRevision : 0;
+  if (revision >= DEFAULTS_REVISION) return raw;
   const next: Record<string, unknown> = {
     ...raw,
-    ...(typeof raw.defaultsRevision === "number" && raw.defaultsRevision >= 1 ? {} : {
-      preflightEnabled: true,
+    ...(revision >= 1 ? {} : {
+      preflightEnabled: raw.preflightEnabled !== false,
       networkEnabled: true,
       localApplyEnabled: true,
       rules: [...new Set([...DEFAULT_ENABLED_RULES, ...(Array.isArray(raw.rules) ? raw.rules : [])])],
     }),
     defaultsRevision: DEFAULTS_REVISION,
   };
+  // Installed profiles already used a first-command block. Preserve that
+  // behavior for profiles that had finished a previous defaults migration.
+  if (revision >= 1 && raw.preflightBlocking === undefined) next.preflightBlocking = raw.preflightEnabled !== false;
   // Only explicitly enabled legacy billing implied zero for omitted values.
   // Other profiles now inherit null, without changing any saved numeric input.
-  if (raw.billingEnabled === true) {
+  if (revision < BILLING_DEFAULTS_REVISION && raw.billingEnabled === true) {
     if (raw.billingIncludedMinutes === undefined) next.billingIncludedMinutes = 0;
     if (raw.billingAccountMinutesUsed === undefined) next.billingAccountMinutesUsed = 0;
   }

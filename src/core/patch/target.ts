@@ -2,13 +2,14 @@ import type { Finding } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import { cd005Recommendations } from "../rules/cd005.ts";
 import { PROPOSED_RETENTION_DAYS } from "../rules/cd008.ts";
+import { ruleFindingTarget } from "../rules/types.ts";
 import { sourceHashOf } from "./plan.ts";
 import type { PatchRule } from "./eligibility.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
 
 const UPLOAD_ARTIFACT = /^actions\/upload-artifact@/i;
-const TIMEOUT_REF = /^workflow:(.+)#jobs\.([^.]+)\.timeout-minutes$/;
-const RETENTION_REF = /^workflow:(.+)#jobs\.([^.]+)\.steps\[(\d+)\]$/;
+const TIMEOUT_REF = /^([^.]+)\.timeout-minutes$/;
+const STEP_REF = /^([^.]+)\.steps\[(\d+)\]$/;
 
 /** The job and step a finding actually measured. CD001 targets runs, not a job. */
 export interface FindingTarget {
@@ -25,25 +26,23 @@ export interface PlanRequest {
   readonly retentionDays: number;
 }
 
-function workflowPathOf(ref: string): string | null {
-  const hash = ref.lastIndexOf("#");
-  if (hash <= 0) return null;
-  return ref.slice("workflow:".length, hash);
-}
-
-/** Read the measured target back out of the finding evidence references. */
+/** Saved reports predate live source anchors and use their evidence references. */
 export function findingTarget(finding: Finding): FindingTarget | null {
-  for (const ref of finding.evidenceRefs) {
-    if (!ref.startsWith("workflow:")) continue;
-    if (workflowPathOf(ref) !== finding.workflowPath) continue;
-    const timeout = TIMEOUT_REF.exec(ref);
-    if (timeout !== null && timeout[2] !== undefined) return { jobKey: timeout[2], stepIndex: null };
-    const retention = RETENTION_REF.exec(ref);
-    if (retention !== null && retention[2] !== undefined && retention[3] !== undefined) {
-      return { jobKey: retention[2], stepIndex: Number(retention[3]) };
-    }
-  }
   if (finding.ruleId === "CD001") return { jobKey: null, stepIndex: null };
+  const live = ruleFindingTarget(finding);
+  if (live?.ruleId === "CD005") return { jobKey: live.jobKey, stepIndex: null };
+  if (live?.ruleId === "CD006" || live?.ruleId === "CD008") return { jobKey: live.jobKey, stepIndex: live.stepIndex };
+  const pattern = finding.ruleId === "CD005" ? TIMEOUT_REF
+    : finding.ruleId === "CD006" || finding.ruleId === "CD008" ? STEP_REF : null;
+  if (pattern === null) return null;
+  const prefix = "workflow:" + finding.workflowPath + "#jobs.";
+  for (const ref of finding.evidenceRefs) {
+    if (!ref.startsWith(prefix)) continue;
+    const match = pattern.exec(ref.slice(prefix.length));
+    if (match === null) continue;
+    const stepIndex = match[2] === undefined ? null : Number(match[2]);
+    if (stepIndex === null || Number.isSafeInteger(stepIndex)) return { jobKey: match[1]!, stepIndex };
+  }
   return null;
 }
 
@@ -84,6 +83,17 @@ export function targetReasons(input: TargetInput): string[] {
 
   if (request.rule === "CD001") {
     if (request.jobKey !== null || request.stepIndex !== null) reasons.push("TARGET_NOT_APPLICABLE");
+    const history = input.history;
+    if (history !== null) {
+      const refs = finding.evidenceRefs.filter((ref) => /^run:[0-9]+$/.test(ref));
+      const runs = refs.map((ref) => history.runs.find((run) => run.runId === ref.slice(4)));
+      const [before, after] = runs.map((run) => run?.definitionEvidence);
+      if (refs.length !== 2 || runs.some((run) => run?.workflowPath !== finding.workflowPath || run.definitionResolution !== "resolved")
+        || runs[0]?.definition?.sha256 !== finding.workflowHash || before === undefined || after === undefined
+        || before.kind === "commit" || after.kind === "commit" || before.pull.number !== after.pull.number
+        || before.pull.headSha === after.pull.headSha || before.pull.baseBranch === null || before.pull.baseBranch !== after.pull.baseBranch
+        || before.pull.baseBranch !== history.protection?.defaultBranch) reasons.push("PR_WORKFLOW_EVIDENCE_UNVERIFIED");
+    }
     return reasons;
   }
 

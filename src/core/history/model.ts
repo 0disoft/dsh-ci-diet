@@ -1,4 +1,4 @@
-import type { Dimension, MissingScope } from "../contracts/schema.ts";
+import type { BudgetLedger, Dimension, MissingScope } from "../contracts/schema.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
 
 export interface HistoryJob {
@@ -23,6 +23,14 @@ export interface HistoryPull {
   readonly files: readonly string[] | null;
 }
 
+export type WorkflowDefinitionEvidence =
+  | { readonly kind: "commit"; readonly refs: readonly [string] }
+  | {
+      readonly kind: "merge-commit" | "identical-pr-parents";
+      readonly refs: readonly [string] | readonly [string, string];
+      readonly pull: { readonly number: number; readonly baseSha: string; readonly headSha: string; readonly baseBranch: string | null };
+    };
+
 export interface HistoryRun {
   readonly runId: string;
   readonly workflowPath: string;
@@ -34,11 +42,14 @@ export interface HistoryRun {
   readonly attempt: number;
   readonly conclusion: string | null;
   readonly pullRequestNumbers: readonly number[];
+  readonly timing?: { readonly startedAt: string | null; readonly status: string | null };
   /** File evidence pinned to this run, never the PR's current diff. */
   readonly pullDiffs?: readonly { readonly number: number; readonly baseSha: string; readonly headSha: string; readonly files: readonly string[] | null }[];
   readonly jobs: readonly HistoryJob[];
   readonly definition: WorkflowDefinition | null;
   readonly definitionResolution: "resolved" | "unresolved";
+  /** Present only when this run's immutable definition was verified by sync. */
+  readonly definitionEvidence?: WorkflowDefinitionEvidence;
 }
 
 export interface ArtifactRecord {
@@ -63,11 +74,23 @@ export interface ProtectionSnapshot {
   readonly fetchedAt: string;
 }
 
+export interface HistoryCollectionScope {
+  readonly source: "github-actions";
+  readonly runTimeField: "created_at";
+  readonly workflows: "all";
+  readonly events: "all";
+  readonly attempts: "all";
+  readonly limits: { readonly maxRuns: number; readonly maxRequests: number };
+}
+
 export interface HistoryBundle {
   /** GitHub REST API version the sync negotiated, or "unknown" for bundles saved before 0.1.0. */
   readonly apiVersion?: string;
   /** `gh --version` string recorded during sync, or "unknown" when it could not be read. */
   readonly ghVersion?: string;
+  readonly workflowEvidenceVersion?: 1;
+  readonly requestBudget?: BudgetLedger;
+  readonly collectionScope?: HistoryCollectionScope;
   readonly repositoryId: string;
   readonly repositoryFullName: string;
   readonly defaultBranch: string;

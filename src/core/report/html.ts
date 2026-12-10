@@ -2,6 +2,7 @@ import type { AnalysisReport, Finding, Metric } from "../contracts/schema.ts";
 import { t, type Locale } from "../../shared/i18n/index.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import { localizedFinding } from "./localize.ts";
+import { reportMode } from "../analysis/report.ts";
 
 export interface HtmlReportOptions {
   readonly title?: string;
@@ -81,6 +82,7 @@ function ruleRows(report: AnalysisReport, locale: Locale): string {
 export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOptions = {}): string {
   const locale = options.locale ?? "en";
   const title = options.title ?? t("report.title", undefined, locale);
+  const mode = t(reportMode(report) === "history" ? "report.mode.history" : "report.mode.static", undefined, locale);
   const metrics = report.metrics;
   const metricRows: readonly (readonly [string, Metric])[] = [
     [t("metric.observedRunnerSeconds", undefined, locale), metrics.observedRunnerSeconds],
@@ -89,6 +91,9 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
     [t("metric.listPriceUsd", undefined, locale), metrics.listPriceUsd],
     [t("metric.estimatedMarginalUsd", undefined, locale), metrics.estimatedMarginalUsd],
     [t("metric.actualBilledUsd", undefined, locale), metrics.actualBilledUsd],
+    [t("metric.queueSeconds", undefined, locale), metrics.queueSeconds],
+    [t("metric.executionSpanSeconds", undefined, locale), metrics.executionSpanSeconds],
+    [t("metric.criticalPathWorkSeconds", undefined, locale), metrics.criticalPathWorkSeconds],
   ];
   const provenance = t("report.provenance", {
     provenance: report.provenance,
@@ -97,29 +102,9 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
     reportId: report.reportId,
   }, locale);
 
-  return [
-    "<!doctype html>",
-    '<html lang="' + escapeHtml(locale) + '">',
-    "<head>",
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    "<title>" + escapeHtml(title) + "</title>",
-    "<style>",
-    ":root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--bg:#ffffff;--accent:#0969da}",
-    "@media (prefers-color-scheme:dark){:root{--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--bg:#0d1117;--accent:#4493f8}}",
-    "body{margin:0;padding:32px;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif}",
-    "main{max-width:1080px;margin:0 auto}",
-    "h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}",
-    "p{margin:4px 0}.muted{color:var(--muted)}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--fg) 8%,transparent);padding:1px 4px;border-radius:4px}",
-    "table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}",
-    "th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}",
-    ".unknown{color:var(--muted);font-style:italic}.empty{color:var(--muted)}",
-    ".note{margin-top:32px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}",
-    "</style>",
-    "</head>",
-    "<body><main>",
+  return renderHtmlDocument(title, [
     "<h1>" + escapeHtml(title) + "</h1>",
-    '<p class="muted">' + escapeHtml(provenance) + "</p>",
+    '<p class="muted">' + escapeHtml(mode + " · " + provenance) + "</p>",
     "<h2>" + escapeHtml(t("report.coverage", undefined, locale)) + "</h2>",
     "<table><thead><tr><th>" + escapeHtml(t("report.axis", undefined, locale)) + "</th><th>" + escapeHtml(t("report.status", undefined, locale)) + "</th><th>" + escapeHtml(t("report.reasons", undefined, locale)) + "</th></tr></thead><tbody>",
     coverageRow(t("report.axis.history", undefined, locale), report.coverage.history),
@@ -143,6 +128,32 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
       generator: options.generatedBy ?? "dsh-ci-diet " + ENGINE_VERSION,
     }, locale)),
     "</p>",
+  ], locale);
+}
+
+export function renderHtmlDocument(title: string, body: readonly string[], locale: Locale): string {
+  return [
+    "<!doctype html>",
+    '<html lang="' + escapeHtml(locale) + '">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    "<title>" + escapeHtml(title) + "</title>",
+    "<style>",
+    ":root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--bg:#ffffff;--accent:#0969da}",
+    "@media (prefers-color-scheme:dark){:root{--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--bg:#0d1117;--accent:#4493f8}}",
+    "body{margin:0;padding:32px;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif}",
+    "main{max-width:1080px;margin:0 auto}",
+    "h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}",
+    "p{margin:4px 0}.muted{color:var(--muted)}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--fg) 8%,transparent);padding:1px 4px;border-radius:4px}",
+    "table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}",
+    "th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}",
+    ".unknown{color:var(--muted);font-style:italic}.empty{color:var(--muted)}",
+    ".note{margin-top:32px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}",
+    "</style>",
+    "</head>",
+    "<body><main>",
+    ...body,
     "</main></body></html>",
     "",
   ].join("\n");

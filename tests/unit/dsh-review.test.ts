@@ -323,7 +323,9 @@ test("review sends only chart data while preserving full measurement evidence in
   const sample = (id: number, before: boolean) => ({ id, attempt: 1, conclusion: "success",
     workflowHash: before ? change.before.hash : change.after.hash,
     observation: { id, attempt: 1, repository: "owner/repo", workflow: change.workflowPath, branch: "main", event: "push", sha: String(id),
+      timing: { startedAt: "2026-10-25T00:00:00Z", graph: null },
       jobs: Array.from({ length: 100 }, (_, j) => ({ name: "job_" + j, labels: ["ubuntu-latest"], seconds: before ? 60 : 50,
+        startedAt: "2026-10-25T00:00:05Z", completedAt: before ? "2026-10-25T00:01:05Z" : "2026-10-25T00:00:55Z",
         steps: Array.from({ length: 20 }, (_, s) => ({ name: "step_" + s, seconds: 2 })) })) } });
   const before = Array.from({ length: 10 }, (_, i) => sample(i + 1, true));
   const after = Array.from({ length: 10 }, (_, i) => sample(i + 101, false));
@@ -342,6 +344,9 @@ test("review sends only chart data while preserving full measurement evidence in
   assert.ok(viewBytes < fullBytes / 20, "browser payload must omit unused raw evidence");
   assert.equal(measurement.measuredAt, saved.measuredAt);
   assert.equal(measurement.effect.observedReductionSeconds, effect.observedReductionSeconds);
+  assert.deepEqual(measurement.effect.criticalPathScenario, { status: "unavailable", reason: "VERIFIED_TRANSITION_REQUIRED" });
+  assert.deepEqual(measurement.effect.before.observedExecutionSpan, { samples: 10, medianSeconds: 65 });
+  assert.deepEqual(measurement.effect.after.observedExecutionSpan, { samples: 10, medianSeconds: 55 });
   assert.deepEqual(measurement.effect.blockers, effect.blockers);
   assert.deepEqual(measurement.effect.warnings, effect.warnings);
   for (const phase of ["before", "after"] as const) {

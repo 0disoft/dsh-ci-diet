@@ -16,16 +16,37 @@ CI Diet est une CLI et un plugin DeepSeek Harness (DSH) en phase alpha. Il lit l
 
 ## Installation
 
-La CLI nécessite Node `^22.19.0 || >=24.0.0`. La version npm actuelle est `0.5.2`.
+La CLI nécessite Node `^22.19.0 || >=24.0.0`.
 
 ```bash
-npm install --global dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 dsh --profile web
 ```
 
-Le plugin enregistre les outils DSH ainsi que les écrans **Settings → CI Diet** et **Revue CI Diet**. L’installation seule n’analyse pas un dépôt, ne fait pas gagner de minutes runner et ne modifie pas un workflow. Sans installation globale de la CLI, utilisez `npx dsh-ci-diet@0.5.2` à la place de `ci-diet`.
+Le plugin enregistre les outils DSH ainsi que les écrans **Settings → CI Diet** et **Revue CI Diet**. L’installation seule n’analyse pas un dépôt, ne fait pas gagner de minutes runner et ne modifie pas un workflow. Sans installation globale de la CLI, utilisez `npx dsh-ci-diet@0.19.0` à la place de `ci-diet`.
+
+## Essayer la v0.19.0 depuis les sources
+
+Compilez la version `v0.19.0` avec Bun depuis la racine du projet. Consultez le [journal des modifications](CHANGELOG.md).
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+```
+
+Pour exécuter les exemples suivants avec la version compilée, remplacez `ci-diet` par `node /chemin/vers/dsh-ci-diet/dist/cli/index.js` et lancez les commandes depuis le dépôt à analyser.
+
+| Tâche | Commande et guide |
+| --- | --- |
+| Repérer les nouveaux constats dans une PR | `ci-diet pr-check --base origin/main --head HEAD` compare les commits locaux. [Contrôle des PR](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
+| Comparer plusieurs dépôts | `ci-diet portfolio --profile portfolio.json --network` démarre une collecte que vous pouvez reprendre. [Profils de portefeuille](docs/guide/plugin.md#comparing-multiple-repositories) |
+| Examiner les constats | `ci-diet review list` affiche les constats enregistrés. La CLI et DSH permettent de consigner des décisions, de masquer temporairement des constats et d’examiner la qualité de CD003 et CD005. [Revue](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
+| Rapprocher la consommation GitHub | `ci-diet billing reconcile --help` indique comment rapprocher un CSV de consommation des données conservées, hors ligne. [Rapprochement](docs/guide/plugin.md#reconcile-github-usage-offline) |
+| Mesurer un changement | `ci-diet measure --change CHANGE_ID --suggest` recherche des exécutions dans l’historique enregistré. `--saved` rouvre une mesure hors ligne. [Mesures](docs/guide/plugin.md#measuring-an-applied-change) |
+| Partager un JSON agrégé | `ci-diet report --contract summary-v1` exporte la couverture et les indicateurs agrégés. [Contrat JSON](docs/guide/plugin.md#json-export-contract-v1) |
 
 ## Premier scan et historique
 
@@ -140,11 +161,11 @@ Garder ces valeurs séparées évite de transformer des minutes modélisées en 
 | Une mesure réelle de l’overhead du cache | [Revue du cache du 2026-10-25](docs/measurements/2026-10-25-cache-review.md) |
 
 <details>
-<summary>Valeurs par défaut, migration et compatibilité du plugin</summary>
+<summary>Valeurs par défaut, migration et compatibilité du plugin compilé depuis les sources</summary>
 
-Les nouveaux profils DSH activent `preflightEnabled`, `networkEnabled`, `localApplyEnabled` et les règles CD001, CD002, CD004, CD006 et CD008. La migration unique enregistre `defaultsRevision: 2` ; les choix ultérieurs de switches et de règles survivent aux redémarrages. CD003 et CD005 restent désactivées jusqu’à leur activation explicite. Les chemins d’état, la rétention, les quotas et les entrées de facturation existantes sont conservés.
+Les nouveaux profils DSH activent `preflightEnabled`, `networkEnabled`, `localApplyEnabled` et les règles CD001, CD002, CD004, CD006 et CD008. La migration unique enregistre `defaultsRevision: 3` ; les choix ultérieurs de switches et de règles survivent aux redémarrages. CD003 et CD005 restent désactivées jusqu’à leur activation explicite. Les chemins d’état, la rétention, les quotas et les entrées de facturation existantes sont conservés.
 
-Le plugin cible DSH `>=0.2.1-rc.2 <0.3.0-0` et `>=0.2.2-rc.1 <0.3.0-0`. DSH `0.3.0` n’est pas pris en charge. La vérification préalable du plugin examine les commandes de déploiement prises en charge avant leur exécution, mais ne fait aucune requête réseau ni modification de fichier et ignore les shells opaques. L’historique CLI nécessite `--network` ; l’interrupteur réseau du plugin autorise les appels à `gh` uniquement lorsque l’outil de sync est invoqué. Mettez à jour avec les mêmes commandes et `@latest`, puis redémarrez DSH.
+Le plugin cible DSH `>=0.2.1-rc.2 <0.3.0-0` et `>=0.2.2-rc.1 <0.3.0-0`. La vérification préalable analyse localement les commandes de déploiement prises en charge et ignore les shells qu’elle ne peut pas interpréter. La collecte de l’historique et les mesures en direct dans la CLI nécessitent `--network`. Dans la version compilée depuis les sources, le réglage réseau de DSH contrôle la synchronisation et les mesures en direct dans l’écran de revue. Pour installer le dernier paquet publié, utilisez `@latest` dans les commandes d’installation, puis redémarrez DSH.
 
 </details>
 

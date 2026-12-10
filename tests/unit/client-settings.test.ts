@@ -662,18 +662,61 @@ test("tab keyboard navigation wraps and focuses the selected tab", () => {
   assert.equal(prevented, 3);
 });
 
+test("review displays observed spans, the modeled bottleneck switch and matched cache costs separately", async () => {
+  const phase = (id: number, runner: number, span: number) => ({
+    selectedRuns: 1, successes: 1, reliabilitySamples: 1, timingSamples: 1, successRate: 1, rerunRate: 0,
+    meanSuccessfulRunnerSeconds: runner, medianSuccessfulRunnerSeconds: runner, observedExecutionSpan: { samples: 1, medianSeconds: span },
+    runs: [{ id, observation: { jobs: [{ seconds: runner }] } }],
+  });
+  const cache = (install: number) => ({ samples: 1, medianSetupSeconds: 5, medianInstallSeconds: install, medianCacheSeconds: 9,
+    medianTotalSeconds: install + 14, medianRestoreSeconds: 4, medianSaveSeconds: 5, restoreSamples: 1, saveSamples: 1 });
+  const empty = { samples: 0, medianSetupSeconds: null, medianInstallSeconds: null, medianCacheSeconds: null, medianTotalSeconds: null,
+    medianRestoreSeconds: null, medianSaveSeconds: null, restoreSamples: 0, saveSamples: 0 };
+  const before = cache(20), after = cache(10);
+  const h = reviewHarness(async () => ({
+    root: "C:/workspace", bindingId: "b_one", localApplyEnabled: false, networkEnabled: false, report: null, plans: [],
+    changes: [{ changeId: "change_one", workflowPath: ".github/workflows/ci.yml", state: "APPLIED", measurement: {
+      measuredAt: "2026-10-25T01:00:00Z", effect: { changeId: "change_one", comparable: true, comparisonStatus: "verified-transition",
+        transition: { lastBefore: { createdAt: "2026-10-24T23:00:00Z" }, firstAfter: { createdAt: "2026-10-25T00:20:00Z" },
+          historyThrough: "2026-10-25T01:00:00Z" },
+        observedReductionSeconds: 55, observedMedianReductionSeconds: 55, before: phase(1, 220, 190), after: phase(2, 165, 160),
+        criticalPathScenario: { status: "known", baselineSeconds: 130, scenarioSeconds: 100, reductionSeconds: 30,
+          beforeSamples: 1, afterSamples: 1, pathChanged: true, baselineJobs: ["build"], scenarioJobs: ["lint"],
+          baselineJobCount: 1, scenarioJobCount: 1 },
+        cacheCount: 1, cache: [{ jobIdentity: "build", jobName: "Build", manager: "npm", directory: ".",
+          before: { ...before, warm: before, cold: empty, unknown: empty }, after: { ...after, warm: after, cold: empty, unknown: empty },
+          states: [{ state: "warm", before, after, reductionSeconds: 10 }, { state: "cold", before: empty, after: empty, reductionSeconds: null },
+            { state: "unknown", before: empty, after: empty, reductionSeconds: null }] }], blockers: [], warnings: [],
+      } } }],
+  }));
+  h.render(); await h.settle();
+  const rendered = JSON.stringify(h.render());
+  for (const text of ["Observed execution span 190.0 s", "Observed execution span 160.0 s", "Observed runner time reduction",
+    "130.0 s → 100.0 s", "Critical path changed", "build → lint", "Restore step 4.0 s", "Save step 5.0 s"]) {
+    assert.ok(rendered.includes(text), text);
+  }
+});
+
 test("review measurement shows signed samples and only collects explicitly selected runs", async () => {
   const calls: Record<string, unknown>[] = [];
   let blocked = false;
-  const summary = (id: number, seconds: number) => ({ selectedRuns: 1, successes: 1, failures: 0, otherConclusions: 0,
-    successRate: 1, rerunRate: 0, meanSuccessfulRunnerSeconds: seconds, runs: [{ id, observation: { jobs: [{ seconds }] } }] });
+  const summary = (id: number, seconds: number) => ({ selectedRuns: 1, timingSamples: blocked ? 0 : 1, reliabilitySamples: 1, successes: 1, failures: 0, otherConclusions: 0,
+    successRate: 1, rerunRate: 0, meanSuccessfulRunnerSeconds: blocked ? null : seconds, medianSuccessfulRunnerSeconds: blocked ? null : seconds, runs: [{ id, observation: { jobs: [{ seconds }] } }] });
   const h = reviewHarness(async (payload) => {
     calls.push(payload);
+    if (payload.action === "suggest") return {
+      state: "ready", verified: { proposalId: "sha256:" + "a".repeat(64), transition: {
+        lastBefore: { createdAt: "2026-10-24T23:50:00Z" }, firstAfter: { createdAt: "2026-10-25T00:02:00Z" },
+        historyThrough: "2026-10-25T00:30:00Z",
+      } }, before: [{ id: 10, attempt: 1, conclusion: "success" }], after: [{ id: 20, attempt: 2, conclusion: "success" }],
+      excluded: [{ id: "30", phase: "after", reason: "WORKFLOW_HASH_MISMATCH" }], excludedCount: 1,
+      scope: { branch: "main", event: "push", pullRequest: null }, historyThrough: "2026-10-25T00:00:00Z",
+    };
     if (payload.action !== "load") return { state: "measured" };
     return { root: "C:/workspace", bindingId: "b_one", localApplyEnabled: false, networkEnabled: true, report: null, plans: [],
       changes: [{ changeId: "change_one", workflowPath: ".github/workflows/ci.yml", state: "APPLIED", measurement: {
-        measuredAt: "2026-10-25T00:00:00Z", effect: { changeId: "change_one", comparable: !blocked,
-          observedReductionSeconds: blocked ? null : -5, before: summary(1, 30), after: summary(2, 35),
+        measuredAt: "2026-10-25T00:00:00Z", effect: { changeId: "change_one", comparable: !blocked, transition: null, comparisonStatus: blocked ? "blocked" : "exploratory",
+          observedReductionSeconds: blocked ? null : -5, observedMedianReductionSeconds: blocked ? null : -5, cache: [], cacheCount: 0, before: summary(1, 30), after: summary(2, 35),
           blockers: blocked ? ["DIFFERENT_JOBS_OR_RUNNERS"] : [], warnings: ["USER_SELECTED_SAMPLES_MAY_BE_BIASED"] } } }] };
   });
   h.render(); await h.settle();
@@ -693,6 +736,18 @@ test("review measurement shows signed samples and only collects explicitly selec
   assert.deepEqual([...request.beforeRuns as number[]], [1]);
   assert.deepEqual([...request.afterRuns as number[]], [2]);
   assert.equal(calls.some((p) => p.action === "approve" || p.action === "apply"), false);
+  const suggest = findElement(h.render(), (e) => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.suggest"])!;
+  (suggest.props.onClick as () => void)(); await h.settle();
+  assert.ok(JSON.stringify(h.render()).includes("Candidates filled in"));
+  assert.equal(calls.filter((p) => p.action === "measure").length, 1);
+  (measureButton().props.onClick as () => void)(); await h.settle();
+  const guided = calls.filter((p) => p.action === "measure")[1]!;
+  assert.deepEqual([...guided.beforeRuns as number[]], [10]);
+  assert.deepEqual([...guided.afterRuns as number[]], [20]);
+  assert.equal(guided.proposalId, "sha256:" + "a".repeat(64));
+  assert.ok(JSON.stringify(h.render()).includes("Observed transition bounds"));
+  assert.ok(JSON.stringify(h.render()).includes("Exploratory comparison"));
+
   blocked = true;
   const refresh = findElement(h.render(), (e) => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["page.refresh"])!;
   (refresh.props.onClick as () => void)(); await h.settle();
@@ -700,4 +755,37 @@ test("review measurement shows signed samples and only collects explicitly selec
   assert.ok(JSON.stringify(tree).includes("DIFFERENT_JOBS_OR_RUNNERS"));
   assert.equal(findElement(tree, (e) => e.type === "svg"), undefined);
   assert.equal(JSON.stringify(tree).includes(REVIEW_DICTIONARIES.en["measure.delta"]), false);
+});
+
+test("review hides active findings until requested and links history to measurements", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const record = {
+    evaluation: { evaluationId: "e_one", verdict: "deferred", reason: "Wait for migration", at: "2026-12-10T00:00:00Z" },
+    suppression: { expiresAt: "2099-01-01T00:00:00Z" },
+    workflowPath: ".github/workflows/ci.yml", ruleId: "CD006",
+    lifecycle: { planIds: ["p_review"], changes: [{ changeId: "c_review", state: "APPLIED", measuredAt: "2026-12-10T12:00:00Z" }] },
+  };
+  const h = reviewHarness(async (payload) => {
+    calls.push(payload);
+    const report = { reportId: "r_1", findings: [{ id: "f_one", ruleId: "CD006", title: "Hidden test candidate",
+      suppression: "active", record, lifecycle: record.lifecycle }] };
+    return { root: "C:/workspace", bindingId: "b_one", report, reviewHistory: [record],
+      qualityReport: payload.quality === true ? { mode: "quality", reportId: "quality_report", findings: [] } : null,
+      qualityRules: [{ ruleId: "CD005", candidates: 2, decided: 1, falsePositiveRate: 1, reasons: { COHORT_BELOW_5: 3 } }],
+      plans: [REVIEW_PLAN], changes: [{ changeId: "c_review", state: "APPLIED" }] };
+  });
+  h.render(); await h.settle();
+  const byText = (label: string) => findElement(h.render(), (element) => element.props.children === label);
+  assert.equal(byText("Hidden test candidate"), undefined);
+  const showHidden = byText("Show hidden findings (1)")!;
+  assert.ok(showHidden);
+  (showHidden.props.onClick as () => void)();
+  assert.ok(byText("Hidden test candidate"));
+  const measure = findElement(h.render(), (element) => element.props.href === "#ci-diet-effect-c_review");
+  assert.ok(measure);
+  assert.ok(findElement(h.render(), (element) => element.props.id === "ci-diet-effect-c_review"));
+  const quality = byText(REVIEW_DICTIONARIES.en["review.quality"])!;
+  (quality.props.onClick as () => void)(); await h.settle();
+  assert.equal(calls.at(-1)?.quality, true);
+  assert.ok(byText("CD005 · 2 candidates · 1 decided · false-positive rate 100.0%"));
 });

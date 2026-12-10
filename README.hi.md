@@ -16,16 +16,37 @@ CI Diet alpha चरण का CLI और DeepSeek Harness (DSH) plugin है�
 
 ## Install
 
-CLI के लिए Node `^22.19.0 || >=24.0.0` चाहिए। यह npm का मौजूदा release, `0.5.2` है।
+CLI के लिए Node `^22.19.0 || >=24.0.0` चाहिए।
 
 ```bash
-npm install --global dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 dsh --profile web
 ```
 
-Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.5.2` इस्तेमाल करें।
+Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.19.0` इस्तेमाल करें।
+
+## स्रोत से v0.19.0 चलाएँ
+
+`v0.19.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+```
+
+नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।
+
+| काम | कमांड और गाइड |
+| --- | --- |
+| PR में नई workflow findings जाँचें | `ci-diet pr-check --base origin/main --head HEAD` स्थानीय Git commits की तुलना करता है। [PR जाँच](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
+| कई repositories की तुलना करें | `ci-diet portfolio --profile portfolio.json --network` ऐसा collection शुरू करता है जिसे बाद में जारी रख सकते हैं। [Portfolio profiles](docs/guide/plugin.md#comparing-multiple-repositories) |
+| Findings की समीक्षा करें | `ci-diet review list` सहेजी गई findings दिखाता है। CLI और DSH में निर्णय दर्ज करें, findings अस्थायी रूप से छिपाएँ और CD003 तथा CD005 की गुणवत्ता जाँचें। [समीक्षा](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
+| GitHub उपयोग का मिलान करें | `ci-diet billing reconcile --help` डाउनलोड किए गए CSV को सहेजे गए इतिहास से ऑफ़लाइन मिलाने के विकल्प दिखाता है। [उपयोग का मिलान](docs/guide/plugin.md#reconcile-github-usage-offline) |
+| बदलाव का असर मापें | `ci-diet measure --change CHANGE_ID --suggest` सहेजे गए इतिहास में उपयुक्त runs खोजता है। सहेजा गया माप ऑफ़लाइन खोलने के लिए `--saved` इस्तेमाल करें। [माप](docs/guide/plugin.md#measuring-an-applied-change) |
+| JSON सारांश साझा करें | `ci-diet report --contract summary-v1` कवरेज और समेकित आँकड़े निर्यात करता है। [JSON अनुबंध](docs/guide/plugin.md#json-export-contract-v1) |
 
 ## पहला scan और history
 
@@ -140,11 +161,11 @@ Approval केवल उसी plan के लिए है। Apply backup ब
 | असली cache-overhead measurement | [2026-10-25 cache review](docs/measurements/2026-10-25-cache-review.md) |
 
 <details>
-<summary>Plugin defaults, migration और compatibility</summary>
+<summary>स्रोत से बनाए गए plugin के defaults, migration और compatibility</summary>
 
-नए DSH profiles `preflightEnabled`, `networkEnabled`, `localApplyEnabled` और CD001, CD002, CD004, CD006, CD008 चालू करते हैं। One-time migration `defaultsRevision: 2` record करता है; बाद में बदले switches और rule choices restart के बाद भी बने रहते हैं। CD003 और CD005 साफ़ रूप से चालू करने तक बंद रहते हैं। State paths, retention, quotas और मौजूदा billing inputs सुरक्षित रहते हैं।
+नए DSH profiles `preflightEnabled`, `networkEnabled`, `localApplyEnabled` और CD001, CD002, CD004, CD006, CD008 चालू करते हैं। One-time migration `defaultsRevision: 3` record करता है; बाद में बदले switches और rule choices restart के बाद भी बने रहते हैं। CD003 और CD005 साफ़ रूप से चालू करने तक बंद रहते हैं। State paths, retention, quotas और मौजूदा billing inputs सुरक्षित रहते हैं।
 
-Plugin DSH `>=0.2.1-rc.2 <0.3.0-0` और `>=0.2.2-rc.1 <0.3.0-0` को target करता है। DSH `0.3.0` supported नहीं है। Plugin preflight supported deploy commands को चलने से पहले जाँचता है, लेकिन network request या file change नहीं करता और opaque shells छोड़ देता है। CLI history के लिए `--network` चाहिए; plugin network switch केवल sync tool चलने पर `gh` calls की अनुमति देता है। वही commands `@latest` के साथ चलाकर update करें, फिर DSH restart करें।
+Plugin DSH `>=0.2.1-rc.2 <0.3.0-0` और `>=0.2.2-rc.1 <0.3.0-0` को support करता है। Preflight समर्थित deploy commands की स्थानीय जाँच करता है और जिन्हें समझ नहीं सकता, उन shells को छोड़ देता है। CLI में इतिहास इकट्ठा करने और लाइव माप के लिए `--network` चाहिए। स्रोत से बनाए गए संस्करण में DSH की नेटवर्क सेटिंग इतिहास sync और समीक्षा स्क्रीन से लाइव माप को नियंत्रित करती है। नया प्रकाशित package लगाने के लिए install commands में `@latest` दें, फिर DSH restart करें।
 
 </details>
 

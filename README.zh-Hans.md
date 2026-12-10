@@ -16,16 +16,37 @@ CI Diet 是 alpha 阶段的 CLI 和 DeepSeek Harness（DSH）插件。它会读�
 
 ## 安装
 
-CLI 需要 Node `^22.19.0 || >=24.0.0`。当前 npm 版本是 `0.5.2`。
+CLI 需要 Node `^22.19.0 || >=24.0.0`。
 
 ```bash
-npm install --global dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 dsh --profile web
 ```
 
-插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@0.5.2`。
+插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@0.19.0`。
+
+## 从源码试用 v0.19.0
+
+在项目根目录中使用 Bun 构建`v0.19.0` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+```
+
+若要使用源码构建的 CLI 运行下方示例，请将 `ci-diet` 替换为 `node /path/to/dsh-ci-diet/dist/cli/index.js`，并在要分析的仓库中运行。
+
+| 任务 | 命令与指南 |
+| --- | --- |
+| 检查 PR 中新增的工作流问题 | `ci-diet pr-check --base origin/main --head HEAD` 比较本地 Git 提交。[PR 检查](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
+| 比较多个仓库 | `ci-diet portfolio --profile portfolio.json --network` 启动可继续执行的采集任务。[多仓库配置](docs/guide/plugin.md#comparing-multiple-repositories) |
+| 审查发现 | `ci-diet review list` 显示已保存的发现。可通过 CLI 或 DSH 记录判断、临时隐藏发现并审查 CD003 和 CD005 的质量。[发现审查](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
+| 核对 GitHub 用量 | `ci-diet billing reconcile --help` 显示如何离线核对下载的用量 CSV 与已保存的证据。[用量核对](docs/guide/plugin.md#reconcile-github-usage-offline) |
+| 测量变更 | `ci-diet measure --change CHANGE_ID --suggest` 从已保存的历史中寻找候选运行。用 `--saved` 离线打开已保存的测量结果。[变更测量](docs/guide/plugin.md#measuring-an-applied-change) |
+| 分享汇总 JSON | `ci-diet report --contract summary-v1` 导出覆盖范围和汇总指标。[JSON 导出契约](docs/guide/plugin.md#json-export-contract-v1) |
 
 ## 首次扫描与历史
 
@@ -140,11 +161,11 @@ ci-diet revert --cwd . --change CHANGE_ID
 | 一次真实的缓存开销测量 | [2026-10-25 缓存审查](docs/measurements/2026-10-25-cache-review.md) |
 
 <details>
-<summary>插件默认值、迁移与兼容性</summary>
+<summary>源码版本的插件默认值、迁移与兼容性</summary>
 
-新的 DSH 配置会启用 `preflightEnabled`、`networkEnabled`、`localApplyEnabled` 和 CD001、CD002、CD004、CD006、CD008。一次性迁移会记录 `defaultsRevision: 2`；之后选择的开关和规则在重启后仍会保留。CD003 和 CD005 在显式启用前保持关闭。状态路径、保留期、配额和现有费用输入都会保留。
+新的 DSH 配置会启用 `preflightEnabled`、`networkEnabled`、`localApplyEnabled` 和 CD001、CD002、CD004、CD006、CD008。一次性迁移会记录 `defaultsRevision: 3`；之后选择的开关和规则在重启后仍会保留。CD003 和 CD005 在显式启用前保持关闭。状态路径、保留期、配额和现有费用输入都会保留。
 
-插件支持 DSH `>=0.2.1-rc.2 <0.3.0-0` 和 `>=0.2.2-rc.1 <0.3.0-0`。不支持 DSH `0.3.0`。插件 preflight 会在受支持的部署命令运行前检查，但不会发起网络请求或修改文件，并会跳过无法识别的 shell。CLI 历史需要 `--network`；插件网络开关只允许 sync 工具调用 `gh`。使用相同命令并加上 `@latest` 更新，然后重启 DSH。
+插件支持 DSH `>=0.2.1-rc.2 <0.3.0-0` 和 `>=0.2.2-rc.1 <0.3.0-0`。预检会在本地检查受支持的部署命令，并跳过无法识别的 shell。CLI 采集历史和实时测量都需要 `--network`。源码版本中的 DSH 网络开关控制历史同步和审查页面的实时测量。要安装最新公开版，请在安装命令中使用 `@latest`，然后重启 DSH。
 
 </details>
 

@@ -38,9 +38,12 @@ function makeRepo(workflow = WORKFLOW): { root: string; file: string } {
   return { root, file };
 }
 
-function seed(root: string, stateDir: string, workflowText = WORKFLOW): void {
+function seed(root: string, stateDir: string, workflowText = WORKFLOW, generation = false, verified = true): string {
   const binding = createLocalBinding(root, NOW, { repositoryFullName: "owner/repo" }).binding;
   const definition = parseWorkflow(".github/workflows/pr.yml", workflowText);
+  const baseSha = "c".repeat(40);
+  const evidence = (headSha: string) => ({ kind: "identical-pr-parents" as const, refs: [baseSha, headSha] as const,
+    pull: { number: 7, baseSha, headSha, baseBranch: "main" } });
   const first = {
     runId: "100",
     workflowPath: ".github/workflows/pr.yml",
@@ -70,11 +73,13 @@ function seed(root: string, stateDir: string, workflowText = WORKFLOW): void {
     ],
     definition,
     definitionResolution: "resolved",
+    ...(verified ? { definitionEvidence: evidence("a".repeat(40)) } : {}),
   } as HistoryRun;
   const second = {
     ...first,
     runId: "101",
     headSha: "b".repeat(40),
+    ...(verified ? { definitionEvidence: evidence("b".repeat(40)) } : {}),
     createdAt: "2026-10-19T01:00:00.000Z",
     jobs: [{ ...first.jobs[0]!, jobId: "j2", runId: "101" }],
   } as HistoryRun;
@@ -115,9 +120,52 @@ function seed(root: string, stateDir: string, workflowText = WORKFLOW): void {
     generatedAt: NOW,
   });
   const store = PatchStore.open(stateDir);
-  store.saveBinding(binding);
-  store.saveReport(built.report);
-  store.saveHistory(binding.bindingId, history);
+  if (generation) store.saveHistorySnapshot(binding, history, built.report);
+  else {
+    store.saveBinding(binding);
+    store.saveReport(built.report);
+    store.saveHistory(binding.bindingId, history);
+  }
+  return built.report.reportId;
+}
+
+test("older reports remain readable but an unverified PR definition cannot authorize a new plan", async (t) => {
+  const { root } = makeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, ".state");
+  const reportId = seed(root, stateDir, WORKFLOW, true, false);
+  const historical = await cli(["report", "--report", "history", "--state-dir", stateDir, "--json"], root);
+  assert.equal(historical.status, 0, historical.stderr);
+  assert.equal((JSON.parse(historical.stdout) as { reportId: string }).reportId, reportId);
+  const planned = await cli(["plan", "--rule", "CD001", "--claims", "ci-only,replace-safe", "--state-dir", stateDir], root);
+  assert.equal(planned.status, 3);
+  assert.match(planned.stderr, /PR_WORKFLOW_EVIDENCE_UNVERIFIED/);
+});
+
+for (const generation of [false, true]) {
+  test("a later scan keeps the " + (generation ? "committed" : "legacy") + " history report usable for planning", async (t) => {
+    const { root } = makeRepo();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const args of [["init", "--quiet"], ["remote", "add", "origin", "https://github.com/owner/repo"]]) {
+      const git = spawnSync("git", args, { cwd: root, encoding: "utf8", env: isolatedEnv() });
+      assert.equal(git.status, 0, git.stderr);
+    }
+    const stateDir = join(root, ".state");
+    const historyId = seed(root, stateDir, WORKFLOW, generation);
+    const scanned = await cli(["scan", "--state-dir", stateDir, "--json"], root);
+    assert.equal(scanned.status, 0, scanned.stderr);
+    const staticId = (JSON.parse(scanned.stdout) as { reportId: string }).reportId;
+    assert.notEqual(staticId, historyId);
+    for (const [mode, expectedId] of [["static", staticId], ["history", historyId]] as const) {
+      const result = await cli(["report", "--report", mode, "--state-dir", stateDir, "--json"], root);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal((JSON.parse(result.stdout) as { reportId: string }).reportId, expectedId);
+    }
+    const result = await cli(["plan", "--rule", "CD001", "--claims", "ci-only,replace-safe", "--state-dir", stateDir, "--json"], root);
+    assert.equal(result.status, 0, result.stderr);
+    const plan = JSON.parse(result.stdout) as { planId: string };
+    assert.equal(new PatchStore(stateDir).readPlan(plan.planId)?.meta.reportId, historyId);
+  });
 }
 
 function cliProcess(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,17 +122,19 @@ test("exposes every engine-facing setting as live", () => {
 test("defaults match the contract and rule defaults", () => {
   const settings = engineSettingsOf(defaultPluginSettings());
   assert.deepEqual(settings.config, { ...DEFAULT_CONFIG, networkEnabled: true });
-  const shipped = Config({}) as unknown as { networkEnabled: { get(): boolean }; localApplyEnabled: { get(): boolean }; preflightEnabled: { get(): boolean } };
+  const shipped = Config({}) as unknown as { networkEnabled: { get(): boolean }; localApplyEnabled: { get(): boolean };
+    preflightEnabled: { get(): boolean }; preflightBlocking: { get(): boolean } };
   assert.equal(shipped.networkEnabled.get(), true);
   assert.equal(shipped.localApplyEnabled.get(), true);
   assert.equal(shipped.preflightEnabled.get(), true);
+  assert.equal(shipped.preflightBlocking.get(), false);
   assert.equal(DEFAULT_CONFIG.networkEnabled, false, "CLI remains offline by default");
   assert.deepEqual(settings.enabledRules, ["CD001", "CD002", "CD004", "CD006", "CD008"]);
   assert.equal(settings.config.storage.storeMaxBytes, 268435456);
   assert.equal(settings.config.billing, undefined);
 });
 
-test("ci_diet_plan previews the npm cache patch with network disabled and no history", async () => {
+test("the model tool and browser prepare an unapproved cache plan from the same offline finding", async () => {
   const { tools, stateDir } = harness({ networkEnabled: false });
   const root = workspace();
   const workflow = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: npm ci\n";
@@ -141,7 +143,7 @@ test("ci_diet_plan previews the npm cache patch with network disabled and no his
   writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}');
   for (const args of [["init", "--quiet"], ["add", "--", "package.json", "package-lock.json"]]) execFileSync("git", args, { cwd: root, stdio: "pipe", windowsHide: true, timeout: 5000 });
   const exec = { signal: new AbortController().signal };
-  await tools.get("ci_diet_scan")!.execute({ cwd: root }, exec);
+  // The model tool follows the same fresh static path as CLI even before a scan is saved.
   const result = await tools.get("ci_diet_plan")!.execute({ rule: "CD006", cwd: root, job: "test", step: 1 }, exec) as { planId: string; writeAllowed: boolean; blockers: string[]; nextCommand: string };
   assert.equal(result.writeAllowed, true, JSON.stringify(result));
   assert.deepEqual(result.blockers, []);
@@ -152,8 +154,25 @@ test("ci_diet_plan previews the npm cache patch with network disabled and no his
   assert.equal(new PatchStore(stateDir).readNonce(result.planId), null);
   const { ReviewService } = await import("../../src/dsh/host/review.ts");
   const service = new ReviewService(() => root, () => ({ engine: engineSettingsOf({ ...defaultPluginSettings(), stateDir }), localApplyEnabled: true }));
-  const review = await service.execute({ action: "load", sessionId: "test" }, "browser", new AbortController().signal) as { plans: { id: string }[] };
+  await tools.get("ci_diet_scan")!.execute({ cwd: root }, exec);
+  const review = await service.execute({ action: "load", sessionId: "test" }, "browser", exec.signal) as {
+    report: { reportId: string; mode: string; findings: { id: string; ruleId: string; canPrepare: boolean; target: unknown }[] };
+    plans: { id: string }[];
+  };
   assert.ok(review.plans.some((plan) => plan.id === result.planId));
+  assert.equal(review.report.mode, "static");
+  const finding = review.report.findings.find(({ ruleId }) => ruleId === "CD006")!;
+  assert.equal(finding.canPrepare, true);
+  assert.deepEqual(finding.target, { jobKey: "test", stepIndex: 1 });
+  const request = { action: "prepare", sessionId: "test", id: finding.id, reportId: review.report.reportId };
+  const prepared = await service.execute(request, "browser", exec.signal) as { state: string; planId: string };
+  assert.equal(prepared.state, "draft");
+  const store = new PatchStore(stateDir);
+  assert.deepEqual(store.readPlan(prepared.planId)?.plan.payload.edits, saved?.plan.payload.edits);
+  assert.equal(store.readNonce(prepared.planId), null);
+  assert.equal(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"), workflow);
+  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3,"name":"changed"}');
+  assert.deepEqual(await service.execute(request, "browser", exec.signal), { state: "blocked", reasons: ["REPORT_CHANGED"] });
 });
 
 test("rejects an out-of-contract lookback and zero rules", () => {

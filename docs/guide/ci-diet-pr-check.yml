@@ -1,0 +1,40 @@
+name: CI Diet PR check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci-diet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+
+      - name: Install CI Diet
+        run: npm install --global --ignore-scripts dsh-ci-diet@0.19.0
+
+      - name: Check workflow changes
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          ci-diet pr-check --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" \
+            --format github --json-out "$RUNNER_TEMP/ci-diet-pr-check.json" --require-complete
+
+      - name: Upload JSON report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-diet-pr-check
+          path: ${{ runner.temp }}/ci-diet-pr-check.json
+          if-no-files-found: ignore

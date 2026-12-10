@@ -135,7 +135,7 @@ describe("github client", () => {
   it("fetches a nested workflow file as path segments", async () => {
     const text = "name: CI\non: push\n";
     const { runner, calls } = runnerFrom(
-      httpResponse(200, { sha: "abc123", content: Buffer.from(text, "utf8").toString("base64"), encoding: "base64" }),
+      httpResponse(200, { type: "file", sha: "abc123", content: Buffer.from(text, "utf8").toString("base64"), encoding: "base64" }),
     );
     const transport = new GhTransport({ budget: budget(), runner, retries: 0 });
     const client = new GitHubClient(transport, "0disoft", "dsh-ci-diet");

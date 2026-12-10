@@ -4,6 +4,18 @@ import { execFileSync } from "node:child_process";
 import { sha256Hex } from "../../shared/cdj1.ts";
 import type { WorkflowDefinition, WorkflowJob, WorkflowStep } from "../workflow/model.ts";
 
+export interface CacheFiles {
+  has(ref: string): boolean;
+  invalid?(ref: string): void;
+  readTracked(ref: string): Buffer;
+}
+
+export type CacheWorkspace = string | CacheFiles;
+
+export function cacheFileExists(workspace: CacheWorkspace, ref: string): boolean {
+  return typeof workspace === "string" ? existsSync(join(workspace, ref)) : workspace.has(ref);
+}
+
 export type CacheManager = "npm" | "pnpm" | "bun";
 export interface NpmCacheTarget {
   readonly job: WorkflowJob;
@@ -20,13 +32,16 @@ export function directoryOf(workflow: WorkflowDefinition, job: WorkflowJob, inst
   return dir.replace(/^\.\//, "").replace(/\/$/, "") || ".";
 }
 
-function packageManifest(root: string, directory: string): Record<string, unknown> | null {
-  try { return JSON.parse(readPinned(root, (directory === "." ? "" : directory + "/") + "package.json").toString("utf8")); }
-  catch { return null; }
+function packageManifest(root: CacheWorkspace, directory: string): Record<string, unknown> | null {
+  const ref = (directory === "." ? "" : directory + "/") + "package.json";
+  try {
+    const bytes = typeof root === "string" ? readPinned(root, ref) : root.readTracked(ref);
+    return parseManifest(root, ref, bytes);
+  } catch { return null; }
 }
 
 /** Add cache inputs only where the install and selected lockfile are unambiguous. */
-export function npmCacheTargets(workflow: WorkflowDefinition, root?: string): NpmCacheTarget[] {
+export function npmCacheTargets(workflow: WorkflowDefinition, root?: CacheWorkspace): NpmCacheTarget[] {
   if (workflow.parseError !== null || workflow.unsupported.length > 0) return [];
   const targets: NpmCacheTarget[] = [];
   for (const job of workflow.jobs) {
@@ -86,20 +101,59 @@ export function readPinned(root: string, ref: string, alreadyTracked = false): B
   return readFileSync(path);
 }
 
-export function npmCacheDependencies(root: string, target: Pick<NpmCacheTarget, "directory" | "manager" | "lockfile"> = { directory: ".", manager: "npm", lockfile: "package-lock.json" }): { ref: string; sha256: string }[] | null {
+function parseManifest(workspace: CacheWorkspace, ref: string, bytes: Buffer): Record<string, unknown> {
+  try {
+    const value = JSON.parse(bytes.toString("utf8"));
+    if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid manifest");
+    if (ref.endsWith("package-lock.json") && ![1, 2, 3].includes(value.lockfileVersion)) throw new Error("unsupported lockfile");
+    return value;
+  } catch (error) {
+    if (typeof workspace !== "string") workspace.invalid?.(ref);
+    throw error;
+  }
+}
+
+export function npmCacheDependencies(root: CacheWorkspace, target: Pick<NpmCacheTarget, "directory" | "manager" | "lockfile"> = { directory: ".", manager: "npm", lockfile: "package-lock.json" }): { ref: string; sha256: string }[] | null {
   try {
     const prefix = target.directory === "." ? "" : target.directory + "/";
-    if (target.manager === "npm" && existsSync(join(root, prefix, "npm-shrinkwrap.json"))) return null;
+    if (target.manager === "npm" && cacheFileExists(root, prefix + "npm-shrinkwrap.json")) return null;
     const refs = [...new Set(["package.json", prefix + "package.json", target.lockfile])];
-    execFileSync("git", ["ls-files", "--error-unmatch", "--", ...refs], { cwd: root, timeout: 10_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (typeof root === "string") execFileSync("git", ["ls-files", "--error-unmatch", "--", ...refs], { cwd: root, timeout: 10_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     return refs.map((ref) => {
-      const bytes = readPinned(root, ref, true);
-      if (ref.endsWith(".json")) {
-        const value = JSON.parse(bytes.toString("utf8"));
-        if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid manifest");
-        if (ref.endsWith("package-lock.json") && ![1, 2, 3].includes(value.lockfileVersion)) throw new Error("unsupported lockfile");
-      }
+      const bytes = typeof root === "string" ? readPinned(root, ref, true) : root.readTracked(ref);
+      if (ref.endsWith(".json")) parseManifest(root, ref, bytes);
       return { ref, sha256: "sha256:" + sha256Hex(bytes.toString("utf8")) };
     });
   } catch { return null; }
+}
+
+/** Prefetch likely tracked inputs for a source provider that reads Git in batches. */
+export function cacheDependencyPaths(workflows: readonly WorkflowDefinition[]): string[] {
+  const refs = new Set<string>();
+  for (const workflow of workflows) {
+    if (workflow.parseError !== null || workflow.unsupported.length > 0) continue;
+    for (const job of workflow.jobs) {
+      for (const step of job.steps) {
+        const command = step.run?.trim();
+        if (command !== "npm ci" && command !== "pnpm install --frozen-lockfile" && command !== "bun install --frozen-lockfile") continue;
+        const directory = directoryOf(workflow, job, step);
+        if (directory === null) continue;
+        const prefix = directory === "." ? "" : directory + "/";
+        refs.add("package.json");
+        refs.add(prefix + "package.json");
+        if (command === "npm ci") {
+          refs.add(prefix + "npm-shrinkwrap.json");
+          refs.add(prefix + "package-lock.json");
+        } else if (command === "pnpm install --frozen-lockfile") {
+          refs.add(prefix + "pnpm-lock.yaml");
+        } else {
+          refs.add("bunfig.toml");
+          refs.add(prefix + "bunfig.toml");
+          refs.add(prefix + "bun.lockb");
+          refs.add(prefix + "bun.lock");
+        }
+      }
+    }
+  }
+  return [...refs];
 }

@@ -4,13 +4,18 @@ CI Diet ships as one npm package with a command-line tool and a DeepSeek Harness
 
 The plugin checks supported DSH deployment commands automatically for savings candidates. Its scan, sync, report, prune, and plan tools remain available on request; it has no approval, apply, or revert tools. Workflow changes require review and human approval through the CLI or the CI Diet Review page. Its default-on preflight checks supported deploy commands from a stateless DSH bash tool before running them; ordinary CLI runs have no hook. The Settings page changes tool configuration; it does not optimize a workflow.
 
-`preflightEnabled` is on by default. Before a literal `git push`, `npm|pnpm|bun publish`, `wrangler deploy`, or `npm|pnpm|bun run deploy` in a supported stateless DSH bash tool (one with a `workdir` argument), CI Diet runs an offline check. It flags npm CD006 candidates, a missing concurrency block in a PR-only workflow, and a Bun frozen install without an explicit download cache for review. When a candidate exists, the first command does not run; after the model reviews the items, retrying the same command is allowed. Preflight itself makes no network request and no automatic file change, and applying a plan still needs human approval. Persistent shells and complex shell wrappers cannot be identified reliably, so preflight skips them. Savings remain unmeasured, so no saving is claimed.
+Preflight checks literal `git push`, `npm|pnpm|bun publish`, `wrangler deploy`,
+and `npm|pnpm|bun run deploy` in the stateless DSH bash tool with a `workdir`
+argument. It reuses the offline CD006 scan and flags PR-only concurrency
+candidates for further investigation. New profiles attach an advisory notice
+to the tool result. In pause mode, retry the first matching command to continue
+after reviewing the notice. The check takes no network or write action.
 
 ## Install and update
 
 ```
-npm install --global dsh-ci-diet@0.5.2
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
 The plugin supports DSH `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0`. Version `0.3.1` was tested against DSH `0.2.1-rc.2`; DSH `0.3.0` is not supported. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
@@ -30,6 +35,20 @@ ci-diet report --cwd . --format html --out report.html
 ```
 
 CLI `scan` prints and saves the static report, so `ci-diet report` can follow immediately without network. Use `--json` or `--out FILE` to export it. The sequence above uses `sync --network` when execution history is wanted. `sync` needs `gh` installed, authenticated, and able to read the repository's Actions runs and jobs. It uses read-only access and does not need GitHub write permission.
+
+Run the same sync command again to reuse completed job attempts and immutable
+workflow lookups. Each sync checks the current run list for new runs and reruns.
+An interruption or deadline can leave completed cache entries for the retry.
+The last saved history report remains available while a retry is collecting.
+Text output and `ci_diet_sync` show how much data the collector reused.
+
+Protection is collected for CD001 and CD003. CD003 compares the base and head
+commits recorded for the run. CD008 collects retention policy and artifact
+metadata. A coverage axis skipped by rule selection is marked `NOT_REQUESTED`.
+If a PR's executed workflow cannot be verified from immutable refs, its job
+times still count as observations and its definition is marked unresolved.
+For a new concurrency or timeout plan from older history, sync again to
+collect the required definition evidence. [GitHub Actions event refs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 With DSH, call `ci_diet_scan` with an absolute `cwd` for static analysis. It saves a report, so `ci_diet_report` can follow immediately without network. Network access is on by default, so after `gh` is installed and authenticated you can call `ci_diet_sync` for the same `cwd`, followed by `ci_diet_report`. The switch only permits that tool to call `gh`; installation, startup, and saving settings do not collect history. To block plugin network use, turn off **Allow network access** in **Settings → CI Diet** and choose **Save changes**. The plugin setting does not enable the CLI's `--network` flag.
 
@@ -52,7 +71,7 @@ reload the page before editing so an existing draft cannot target the new entry.
 
 | Group | Fields |
 | --- | --- |
-| Connection | `networkEnabled`, `stateDir`, `preflightEnabled`, `localApplyEnabled` |
+| Connection | `networkEnabled`, `stateDir`, `preflightEnabled`, `preflightBlocking`, `localApplyEnabled` |
 | Analysis rules | `rules` (`CD001`, `CD002`, `CD003`, `CD004`, `CD005`, `CD006`, `CD008`); at least one remains enabled |
 | History collection | `historyLookbackDays`, `historyMaxRuns`, `historyMaxRequests`, `historyConcurrentRequests`, `historyRequestTimeoutMs` |
 | Storage | `storageStoreMaxBytes`, `storageWorkflowMaxBytes`, `storageCacheMaxBytes`, `storageCacheDays`, `storageReportDays`, `storagePlanDays`; zero disables that cap |
@@ -77,40 +96,28 @@ either input makes the monetary estimate unknown without hiding runner time.
 The old `billingEnabled` switch is hidden and no longer controls calculation.
 No billing API is queried. Existing stored reports need a new analysis to update.
 
-An existing profile below `defaultsRevision: 2` is migrated when the plugin
-starts. CI Diet finds its own active loader entry and calls DSH `configEditor.edit`,
-which takes the profile lock and reads the latest raw config. One save sets the
-three switches on and unions the five default rules into the existing rule list
-only for profiles that have never completed revision 1. Revision 1 profiles keep
-all later switch and rule choices. The save records `defaultsRevision: 2` in the
-profile. For previously enabled billing, omitted numeric values are explicitly
-saved as their former zero defaults; existing numeric inputs and explicit nulls
-are preserved. Other omitted inputs remain unknown. The obsolete switch is
-removed. The marker is stored in that
-profile, not in the bundle. State paths, history and storage limits, retention,
-quotas, and an existing explicit CD003 or CD005 enablement are
-left unchanged. A failed edit keeps the old configuration and is retried on a
-later start.
+New profiles use advisory preflight. CI Diet checks supported deployment
+commands and attaches any findings to the tool result. Turn on **Pause deployment
+for CI review** to pause the first supported command for the same finding
+set. To continue, retry the command. Turn off **Check CI before deployment**
+to disable both modes.
 
-The revision 1 upgrade adds the five default rules even when an older profile
-had excluded them. After that upgrade, turning a switch off or excluding a rule
-survives restarts and updates, including revision 2. Clearing `defaultsRevision`
-requests the initial default-on migration again.
-
-The earlier revision 1 migration was verified on DSH `0.2.1-rc.2` with `configEditor`,
-`SettingsForms`, and the Loader in a temporary profile. The test saved legacy
-`false` values as `true`, then verified that a later explicit `false` stayed
-false after restart. This checked the profile runtime and storage path, not a
-new browser render. The **CI Diet Reports** review controls had already passed
-a real-browser E2E check in an earlier commit.
+Revision 3 uses DSH's locked profile editor to preserve the pause behavior of
+previously migrated profiles with preflight enabled. Existing opt-outs and saved
+pause settings are kept. Earlier revisions still migrate legacy account inputs
+and initial rule defaults. If the editor cannot save the revision, startup can
+retry the migration later.
 
 ## Reports and approval
 
-**Settings → CI Diet Reports** shows the latest stored report and the plans and
-applied changes for the current DSH session. Start with `ci_diet_scan` (static)
-or `ci_diet_sync` (Actions history), then run `ci_diet_plan` when you want a
-change plan. Use **Refresh** after running those tools. Opening the page does
-not run a scan, make a plan, or modify a workflow.
+**Settings → CI Diet Reports** shows reports, plans, and applied changes for the
+current DSH session. Run `ci_diet_scan` or `ci_diet_sync`, then refresh. When
+both reports exist, use **Actions history** and **Static scan** to switch
+between them. The page shows the report source and generation time.
+
+Open **Review target** on a supported finding to prepare its exact workflow,
+job, and step. Confirm the rule-specific facts when prompted. **Prepare plan**
+saves a draft and links to its diff for approval.
 
 The report view lists findings and incomplete coverage dimensions. Every metric
 shows its status, basis, and reason; an unknown or inapplicable value is not
@@ -130,10 +137,9 @@ and current bytes. After every load, approval, apply, or revert request, the
 page reloads host state. A session change clears the visible result and ignores
 an older in-flight response.
 
-The page uses the public `ctx.connection.rpc.call("/api", "ciDiet/review", ...)`
-channel and `ctx.sessions.list`; it does not use a private Typert remote shape.
-The host owns session identity and accepts only `load`, `approve`, `apply`, and
-`revert`. Approval TTLs, one-use approvals, policy freshness, dependency and
+The page calls `ctx.connection.rpc.call("/api", "ci-diet-review", ...)` for
+`load`, `prepare`, `approve`, `apply`, `revert`, `suggest`, and `measure`. The host
+resolves the workspace from the live session. Approval TTLs, one-use approvals, policy freshness, dependency and
 source hashes, backups, and locks are still enforced on the host. Reports and
 plans remain session-scoped, and the model tools still have no approve, apply,
 or revert action.
@@ -146,17 +152,25 @@ or revert action.
 | `ci_diet_sync` | yes | saves history and a report | Read-only GitHub Actions history sync with `gh` |
 | `ci_diet_report` | no | nothing | Summarize the latest saved report |
 | `ci_diet_prune` | no | deletes expired data | Apply configured report, plan, and cache retention to the local store |
-| `ci_diet_plan` | no | nothing | Preview patch eligibility and edits; does not save or approve a plan |
+| `ci_diet_plan` | no | saves an eligible draft | Preview patch eligibility and edits for human review |
 
 `ci_diet_scan` accepts `cwd` and an optional `rules` list. Use an absolute repository path so the binding and saved report target the intended checkout. It never fetches history.
 
 `ci_diet_sync` accepts `cwd`, optional `repo`, and `days`. Without `repo`, it uses the checkout's GitHub origin. It requires the Settings network switch. A partial collection still saves a report and marks incomplete coverage.
 
-`ci_diet_report` reads the latest saved report. Run scan or sync first. It does not update evidence.
+`ci_diet_report` reads the latest saved report. Pass `source: "static"` or
+`source: "history"` to select a specific kind. Run scan or sync first.
 
 `ci_diet_prune` removes reports, plans, and cache entries according to live storage settings, then reports freed bytes and quota state. It never deletes applied-change backups. Removing those requires the listing token from the CLI.
 
-`ci_diet_plan` takes `rule`, `workflow`, `cwd`, optional `job`, numeric `step`, `minutes`, and `claims`. CD006 and CD008 require `job` and `step`. Numeric `step` is the zero-based index in the workflow's step array, not a label such as `upload`; for CD006 it indexes the setup-node or setup-bun step. The tool returns edits, coverage, blockers, a plan digest, and `nextCommand`; it does not create or save a durable plan and never approves or applies anything. It reads a saved report, so run `ci_diet_scan` first for an offline CD006 preview. `nextCommand` reruns CLI `ci-diet plan` with the same absolute cwd and state directory so a human can inspect and save the plan there. `ci-only` and `replace-safe` are human attestations for eligible PR-only CD001 changes, not bypass switches.
+`ci_diet_plan` takes `rule`, `workflow`, `cwd`, optional `job`, numeric
+`step`, `minutes`, and `claims`. CD006 and CD008 use the zero-based step
+index. CD006 performs a fresh offline scan. CD001, CD005, and CD008 use
+the matching stored history generation for a draft that can be approved.
+The tool returns edits, coverage, blockers, and `nextCommand`. An eligible
+draft appears in DSH Reports and can be inspected with `ci-diet plans`.
+CD001 requires human `ci-only` and `replace-safe` attestations.
+
 
 ## Command line
 
@@ -183,9 +197,19 @@ ci-diet report --cwd . --lang ko
 
 Replace `PLAN_ID` with the id printed by `plan`, `CONFIRMATION` with the final 12 characters of the plan digest, and `CHANGE_ID` with the id printed by `apply`. `OWNER/REPO` is a literal argument shape, not a shell redirection. The CD006 `--step 1` example assumes checkout at index 0 and setup-node at index 1. The CD008 `--step 0` command is valid only when the target retention step is actually step index zero; use the correct zero-based numeric index for another step.
 
-CLI `scan` prints a report or writes it to `--out`; it does not add the report to the state store. CLI `sync` stores history and a report. `report`, `plan`, approve, apply, revert, list, and prune operations rely on the state store.
+CLI `scan` saves a static report and optionally exports it to `--out`. CLI
+`sync` saves the history and its report as one generation. Use
+`ci-diet report --report static` or `ci-diet report --report history` to select
+a report. A later scan leaves the stored history generation available to plans.
 
-For CD001, CD005, and CD008, `plan` requires a matching saved report and eligibility. Missing workflow or argument errors can exit `1`; stale evidence, incomplete coverage, a changed source, and other refused writes exit `3`. It prints a real plan id and confirmation and saves the plan. `plans --plan` reopens it. If the workspace or workflow has disappeared, or workflow bytes no longer match the saved source hash, the saved-plan view hides the diff, preserves the plan JSON, asks for a replan, and exits `3`.
+For CD001, CD005, and CD008, `plan` requires a matching saved history
+report and eligible evidence. A single workflow with a matching rule finding
+can be selected automatically. Missing workflow or argument errors can exit
+`1`. Stale evidence, incomplete coverage, a changed source, and other refused
+writes exit `3`. The command saves the plan and prints its ID and confirmation.
+Use `plans --plan` to reopen it. If the workspace or workflow has disappeared,
+or the workflow bytes have changed, the saved-plan view hides the diff,
+preserves the plan JSON, asks for a replan, and exits `3`.
 
 CD006 is the exception to the sync requirement: `plan --rule CD006` runs a fresh static scan in memory and saves the binding, attestation, and plan without replacing the latest saved report. The narrow target uses root-level `actions/checkout` without user `with` options, one `actions/setup-node@v3` or `@v4` step without caching, and the immediately following `npm ci`. The plan adds only `cache: npm` and `cache-dependency-path: package-lock.json`; Node and action versions, `npm ci`, tests, and local cache steps stay unchanged. The manifest hashes are fixed at planning, so a later manifest change makes apply refuse with `DEPENDENCY_HASH_MISMATCH`. The benefit of a warm cache is unmeasured, so the plan makes no time or money saving claim.
 
@@ -195,7 +219,7 @@ All commands accept `--config FILE`, which merges a partial JSON configuration o
 
 ## Plan requirements and blockers
 
-Except for CD006, a plan requires a patch-eligible finding in the latest saved report for the same binding. It refuses when evidence no longer matches, coverage does not permit a write, or a required policy snapshot is stale. CD006 plans from its fresh in-memory static scan and a targeted job and step.
+Except for CD006, a plan requires a patch-eligible finding in the stored history generation for the same binding. It refuses when evidence no longer matches, coverage does not permit a write, or a required policy snapshot is stale. CD006 plans from its fresh in-memory static scan and a targeted job and step.
 
 | Rule | Human claims | Other evidence |
 | --- | --- | --- |
@@ -206,18 +230,56 @@ Except for CD006, a plan requires a patch-eligible finding in the latest saved r
 
 CD005 caps abnormal runs and does not reduce normal job runtime. CD008 changes artifact storage retention, not runner minutes. CD003 and CD005 are disabled by default until their quality gates pass. CD006 is enabled by default: npm/pnpm variants edit setup-node cache inputs, while the Bun variant inserts a guarded download-cache step and identifies setup-bun. Installation and tests still run. No saving is claimed before cold and warm runs are compared.
 
+## JSON export contract v1
+
+Pass `--contract v1` to `scan`, `sync`, `report`, `portfolio`, `pr-check`,
+or `measure` to get the versioned JSON envelope. Existing `--json` and
+`--format json` invocations emit the original shape. The envelope's
+`contractVersion` is independent of the stored record's `schemaVersion`.
+`kind` describes the document and `view` is `full` or `summary`. The full
+view carries the detailed report in `data` and may gain optional fields.
+
+```sh
+ci-diet report --report history --contract v1
+ci-diet portfolio --collection COLLECTION_ID --contract summary-v1
+ci-diet pr-check --base origin/main --format github --json-out pr-check.json --contract summary-v1
+ci-diet measure --change CHANGE_ID --saved --contract summary-v1
+```
+
+`--contract summary-v1` exports coverage, counts, and aggregate metrics
+from a fixed field list. It omits checkout, workflow, and dependency paths,
+repository and account identities, Git refs and hashes, job and step labels,
+free-text reasons, raw evidence, and individual run, finding, and review rows.
+Dates, rule IDs, and numeric aggregates are part of the summary. The choice
+applies to JSON only. GitHub annotations and the step summary still display
+workflow locations, so use the JSON artifact as the sharing surface.
+
+Use [the output schema](../../contracts/output-v1.schema.json) and register
+[the core record schema](../../contracts/ci-diet.schema.json) by its
+`urn:ci-diet:schema:2` identifier. Both ship under the npm package's
+`contracts/` exports. `measure --saved` reads and verifies the saved effect
+offline. It exports the normalized v5 measurement when the stored cache
+uses v1–v4. An unsuccessful measured comparison still emits structured
+evidence. Missing saved data gives exit `3` and a diagnostic on stderr.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success; a partial report can still succeed |
-| `1` | Usage or unexpected error |
-| `2` | Contract violation |
-| `3` | Incomplete evidence or refused write |
-| `4` | Invariant failure, including a revert that cannot restore matching bytes |
+| `0` | Success. A partial report can succeed without a completeness gate |
+| `1` | Usage, missing input, or other command error |
+| `2` | Invalid configuration, contract violation, or corrupt state |
+| `3` | Incomplete or unavailable evidence. Also used for authentication, request-budget, and rate-limit failures in history collection or measurement |
+| `4` | Policy or recovery failure. For PR checks, `--fail-on-new` found a verified new candidate |
 | `5` | Approval refused or nonce invalid |
 | `6` | Backup unavailable |
+| `7` | Store quota exceeded |
 | `130` | Cancelled with Ctrl+C |
+
+In `pr-check`, unavailable base/head commits and a failed
+`--require-complete` gate take precedence over `--fail-on-new`. Use the
+exit code alongside the JSON's coverage fields. Usage errors and failures
+before a document is available write a diagnostic on stderr.
 
 ## State
 
@@ -275,50 +337,123 @@ The detailed specs and decisions remain English: [specification index](../spec/R
 `ci_diet_plan` now saves eligible plans as unapproved drafts and returns `planId`. Open **CI Diet Review** to inspect the diff, type its digest suffix, approve, and separately apply it. The model tool cannot approve or apply. The returned CLI command inspects the same saved plan instead of generating another one. Repeated publication never resets an existing approval.
 
 
+## Reviewing findings and rule quality
+
+Use the CI Diet review screen in DSH or the offline CLI to record a finding
+as valid, a false positive, or deferred. Include a reason with each decision.
+
+```sh
+ci-diet review list --cwd .
+ci-diet review record --report REPORT_ID --finding FINDING_ID --verdict deferred --reason "Revisit after the runner migration" --suppress-days 14
+ci-diet review list --cwd . --show-hidden
+ci-diet review history --cwd . --json
+```
+
+A false-positive or deferred finding can be hidden for 1–365 days. The hidden
+state applies to the exact binding and fingerprint while the working workflow
+hash matches. An expired hide period, changed source, or new fingerprint brings the
+candidate back into the review list. Record a new decision without a hide period
+to show the candidate immediately. Findings and metrics in saved analysis reports
+reflect the original analysis. The review history links to available plan previews,
+applied changes, and cached measurements. Approval still requires the existing
+explicit confirmation.
+
+To collect additional PR file evidence, run `ci-diet sync --network --quality`
+or invoke `ci_diet_sync` with `quality: true` in DSH. Use the CD003/CD005 review
+button or `ci-diet review quality --json` to analyze the saved window offline.
+The quality view supplies review-only findings and reports the observed PR/run
+or job/cohort counts and the reasons candidates were excluded. CD005 reports
+cohorts reaching 5 and 20 samples. Use the returned quality report ID to record
+a verdict via the CLI.
+
+The false-positive rate is false positives divided by valid plus false-positive
+decisions among distinct candidates in the quality view. Deferred and unreviewed
+candidates are excluded from that denominator. Zero decided candidates produces
+an unavailable rate. The default rule set retains CD003 and CD005 as opt-ins.
+To consider a default change, review at least 30 candidates per rule from at
+least five representative repositories and check that the false-positive rate
+is at most 10%. Record the sampled windows and scope. For CD005, verify the
+20-sample condition independently for each cohort used in a patch-eligible
+recommendation. The [A0a evidence](../spikes/a0a-rules.md#gate-decisions)
+provides historical reachability counts. This release still needs representative
+manual verdicts to assess default activation.
+
 ## Measuring an applied change
 
 After reviewing/applying a plan, commit and run the workflow through your normal
-process. CI Diet does not push, deploy, trigger CI, or select convenient samples.
-Use the change ID from `ci-diet changes` and run IDs from GitHub Actions:
+process and sync Actions history. Use the change ID from `ci-diet changes`.
+The suggestion command reads local history and shows matching run IDs, attempts,
+and exclusion reasons. Recommended measurement fetches and verifies those runs.
+You can also enter run IDs from GitHub Actions directly.
 
 ```sh
-ci-diet measure --cwd . --state-dir .ci-diet --change change_123 --before-runs 100,101 --after-runs 110,111 --network --out effect.json
+ci-diet measure --cwd . --state-dir .ci-diet --change change_123 --suggest
+ci-diet measure --cwd . --state-dir .ci-diet --change change_123 --recommended --network --out effect.json
+ci-diet measure --cwd . --state-dir .ci-diet --change change_123 --before-runs 100,101 --after-runs 110,111 --network
 ```
 
-Select at most 10 runs per phase, from the same repository, workflow, branch and
-event. The command reads the journal's repository binding, fetches workflow bytes
-at each run SHA, and requires the before/after hashes recorded by apply. `push` and `workflow_dispatch` use the immutable run SHA. For same-repository
+Suggestions use a complete saved history window that covers the local
+application time. The selector checks the repository, workflow, branch, event,
+and PR where applicable. It looks for the last observed before-version run
+and the first observed after-version run since local application.
+It then checks for an unbroken after-version sequence through the end of the
+saved history. A reappearance of the before hash or an intervening unknown
+version blocks a verified recommendation for that scope. Sync a narrower
+window around the application if the run limit left coverage incomplete.
+
+Within that observed transition, the selector checks workflow hashes, stable
+job and matrix leg identities, and runner labels. It keeps up to ten recent
+runs per phase with at least one successful first attempt in each phase.
+Compatible failures and reruns contribute to the selected-sample reliability
+rates. GitHub fixes the original commit and ref for reruns, so their latest
+attempts are excluded from verified timing summaries. [GitHub Actions reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+An explicit selection can use the same verified interval when its runs are
+in the saved evidence. Other comparable hand-picked runs produce an
+`exploratory` comparison with their observed successful-attempt times.
+Known reversed or overlapping creation times block the comparison. Select
+at most ten runs per phase. Live collection rechecks the selected run's
+attempt, creation time, workflow hash, and job scope against the recommendation.
+If the proposal has changed, refresh the suggestion before measuring.
+
+The command reads workflow bytes at immutable SHAs. For same-repository
 `pull_request` runs, the recorded PR snapshot must identify exactly one PR and
-its base/head SHAs. A merge SHA must have exactly those two parents; a head-only
-SHA is accepted only if both immutable parents have identical workflow bytes.
-Moving `refs/pull/.../merge` refs, missing snapshots, forks, `pull_request_target`
-and unverifiable merge definitions are refused. Comparisons stay within one PR.
-See [GitHub's merge-ref semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request). Reverted changes,
-mixed versions/scopes, duplicate runs and attempts changing during collection
-are refused. It makes only read-only GitHub calls, bounded by a two-minute deadline.
+its base and head SHAs. A merge SHA must have those two parents. A head-only
+SHA requires identical workflow bytes at both parents. Comparisons are scoped
+to a single PR and base branch when recorded. All collection uses the
+read-only GitHub API with a two-minute deadline. [GitHub pull request workflow semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
-The JSON links the change ID, plan ID/digest and run attempts. It reports mean
-**successful-run total runner seconds** (all jobs, including cache restore/save),
-signed observed difference, selected-sample success rate, failed/other conclusions,
-rerun rate, and rerun attempt counts. Failed and previous-attempt durations are not included
-in those means; hidden step-level retries cannot be counted. These limits and
-selection bias are explicit warnings. Runs without successful comparable samples
-return JSON with null reduction and exit 3. Slower runs produce negative values.
-Byte differences caused by commit-time line-ending normalization also require new matching evidence; this slice does not normalize hashes. Actual billing and verified causal savings stay unknown/false. No report claims
-that an observed difference was caused by this patch. The output file is created
-without overwriting an existing file. The latest measurement per change is also saved
-in the local cache (subject to cache retention/cap and store quota). DSH rendering
-reads this saved result without network access. The browser owner can explicitly
-collect selected before/after run IDs when network access is enabled; local apply
-need not be enabled. Measurements cannot approve or apply a plan.
+The JSON links the change ID, plan digest, source history report, transition
+bounds and run attempts. It reports mean and median successful-run runner
+seconds, signed observed differences, and selected-sample success and rerun
+rates. `timingSamples` and `reliabilitySamples` give the separate denominators.
+Incompatible samples produce a null reduction and exit 3. Negative differences
+indicate slower runs. Actual billing and causal savings remain unverified.
 
-Measurement JSON uses `schemaVersion: 2`. Raw jobs and steps appear once in
-`before.runs` and `after.runs`; each `comparisons` entry contains run IDs,
-attempts, scope blockers, warnings and timing totals rather than another copy
-of both runs and their step diffs. Existing v1 caches remain readable: their
-samples and aggregate metrics are revalidated and returned in v2 form without
-rewriting the cache. The separate `compare` command still includes detailed
-job/step differences.
+Measurement JSON uses `schemaVersion: 5`. Raw jobs and steps appear once in
+`before.runs` and `after.runs`. Each `comparisons` entry records run IDs,
+attempts, scope blockers, warnings, and totals. Existing v1 through v4
+measurements are revalidated on read. A saved v4 transition remains available,
+and timings missing from older records stay unavailable. The output file is
+created exclusively, and the latest
+measurement per change also stays in the local cache. The separate `compare`
+command includes detailed job and step differences.
+
+Each phase shows the median observed execution span and its sample count.
+`criticalPathScenario` shows the baseline and modeled critical-path work
+using before and after median job durations on the same verified graph. The
+critical job lists and path-change flag identify the modeled bottleneck. See
+the [timing specification](../spec/cost-model.md#wait-span-and-critical-path).
+
+For recognized npm, pnpm, and Bun installs, `cache` groups each job or matrix
+leg by package manager and working directory. Within each cache state, the
+report shows setup, installation, cache action totals, and the explicit restore
+and save step durations that could be attributed. Recorded post steps count
+toward the total. Cache work embedded in setup stays under setup. Successful
+marker steps guarded by the exact `actions/cache` restore output can prove an
+exact hit or a full miss. Partial hits, missing markers, and integrated cache
+actions remain unverified. A before-to-after difference is available only when
+both samples belong to the same confirmed state.
 
 Collection reads each selected run's metadata once before collecting its
 workflow definition and jobs, then once afterward to reject changed attempts,
@@ -329,19 +464,46 @@ Repeated immutable workflow SHAs reuse their definition hash within the request.
 
 CD006 Bun cache plans use the setup-bun step index, require a tracked text `bun.lock`, and preserve frozen installation and tests. Custom Bun configuration stays review-only; see the [rule specification](../spec/rules.md#bun-dependency-cache-variant). Cache restore/save overhead can exceed its benefit.
 
+### Reconcile GitHub usage offline
+
+Download a summarized or detailed metered usage CSV from GitHub Billing.
+Use the matching billing account and inclusive UTC dates. The command uses the
+workspace's saved history by default. Use `--report <id>` to pin a retained
+history report or `--repository <owner/repo>` to select the repository
+explicitly. With a known repository and no saved history, the source totals
+remain available and matches are reported as unavailable.
+
+```bash
+ci-diet billing reconcile --cwd . --usage usage.csv --account organization:example --from 2026-10-12 --to 2026-10-18
+ci-diet billing report --id <reconciliation-id>
+```
+
+Account prefixes are `organization:`, `user:`, and `enterprise:`. Use the
+account that produced the export. For an organization or user export, a bare
+repository name uses the declared account when the row has no organization.
+Enterprise reconciliation requires organization attribution in the source row.
+Both commands run offline and emit JSON. Use `--state-dir` to select the store
+or `--out` to write to a new file. A reconciliation can use up to 366 UTC days
+and a CSV up to 16 MiB with 100,000 data rows.
+
+The result separates matched, unmatched, and excluded source amounts and
+retains the model report and pricing snapshot identifiers. Interpret the
+reported net amount as usage after discounts and the modeled savings as a
+list-price estimate. See the [cost model](../spec/cost-model.md#offline-usage-reconciliation).
+
 ### Measured effects in DSH
 
-In **CI Diet Review**, each applied change has a measured-effect panel. Enter
-1–10 comma-separated before/after run IDs and choose **Measure selected runs**.
-Network access must be enabled, but local apply need not be enabled. A saved
-CLI measurement appears on refresh as well. The panel shows signed observed
-reduction (negative means slower), successful-run means, selected success/rerun
-rates and sample counts. The chart plots the selected successful samples in
-selection order, not chronological history or a causal forecast; dashed lines
-are before samples and solid lines are after samples. All job time includes
-cache restore/save. Failure and earlier-attempt times are excluded from means.
-Blocked comparisons show reasons and no reduction. Expand measurement limits
-for selection bias and other warnings. Actual billing remains unknown.
+In **CI Diet Review**, choose **Find candidate runs** to fill the before and
+after fields from saved history and review exclusions. You can also enter
+1–10 comma-separated IDs per phase. Choose **Measure selected runs** with
+network access enabled. A saved CLI measurement appears on refresh.
+The panel shows the verified transition bounds or an exploratory label,
+signed runner-time differences, observed execution spans and the modeled
+critical path. It also gives timing and reliability sample counts and the
+selected success and rerun rates. Expand cache and install timings for
+per-state setup, install, restore, and save costs. The chart shows eligible timing samples
+in selection order. Dashed lines mark before samples and solid lines mark
+after samples. Blocked comparisons show the reason and a null reduction.
 
 The browser receives summary metrics and job durations for the chart, rather
 than the full raw steps, runner metadata and run-pair comparisons. The complete
@@ -351,3 +513,141 @@ neither rewrites that evidence nor makes a GitHub request.
 See the [measured cache-removal example](../measurements/2026-10-25-cache-review.md)
 for a real run pair where cache overhead exceeded installation time, and why its
 overall runner-time difference cannot be attributed to the cache alone.
+
+## Comparing multiple repositories
+
+Run `portfolio` with one to fifty local Git checkouts and a shared state
+directory. With `--network`, each GitHub origin uses one frozen window.
+Repositories run concurrently within a shared request limit and their own
+request limits. A failed repository leaves its reason and the command
+continues other collections while requests remain available.
+
+```sh
+ci-diet portfolio --checkout ./frontend --checkout ./api --state-dir .ci-diet --network --days 7 --format json
+ci-diet portfolio --checkout ./frontend --checkout ./api --state-dir .ci-diet --format html --out portfolio.html
+```
+
+For repeated collections, save a JSON profile. Checkout paths are relative
+to that file. `history` supports the regular history settings, including
+`lookbackDays`, `maxRuns`, `maxRequests` per repository, and
+`concurrentRequests` within a repository. `repositoryConcurrency` defaults
+to 3 and accepts 1–8. `totalMaxRequests` caps requests across all repositories
+in one invocation, including retry attempts. Its default is the per-repository
+limit multiplied by the checkout count, up to 100,000. An optional
+`quality: true` collects PR file evidence for CD003/CD005 review.
+
+```json
+{
+  "version": 1,
+  "checkouts": ["./frontend", "./api"],
+  "history": { "lookbackDays": 7, "maxRuns": 100, "maxRequests": 250 },
+  "rules": ["CD001", "CD002", "CD004", "CD006"],
+  "repositoryConcurrency": 3,
+  "totalMaxRequests": 500
+}
+```
+
+```sh
+ci-diet portfolio --profile portfolio.json --state-dir .ci-diet --network --require-complete
+ci-diet portfolio --resume COLLECTION_ID --state-dir .ci-diet --network --require-complete
+ci-diet portfolio --collection COLLECTION_ID --state-dir .ci-diet --compare-previous --format json
+```
+
+The command prints the collection ID before contacting GitHub. Resume uses
+the same profile and window. It skips complete repositories and reuses
+checkpointed terminal job attempts, immutable definitions, and complete
+terminal discovery for unfinished repositories. Repository identity is
+verified before reusing those observations. Mutable policy data and discovery
+that could not be closed conclusively are collected again when needed.
+`--request-limit` can override the total limit for a single invocation, such
+as a resume after the original limit was reached. Authentication and rate
+limit failures remain visible per repository. Request counts refer to
+`gh api` dispatches. GitHub CLI's internal wire retries are unobserved.
+
+`--collection` reopens the exact saved generations offline. `--profile` with
+explicit `--from` and `--to` can select the same result by window.
+`--compare-previous` uses the adjacent window with the same number of
+seconds and the same profile. Since the API uses inclusive bounds, the
+previous window ends one second before the current window starts. To
+populate it, collect the shown previous bounds with `--network --profile`.
+Delta values require the same participating GitHub repository identities
+and compatible metric scopes. The report gives a reason when either
+condition is missing. `--require-complete` also checks the previous
+collection when comparison is requested.
+
+Offline mode groups retained history snapshots by exact start and end time.
+By default a window is fresh if it ended in the past 24 hours. The report
+picks the fresh window with the most distinct repositories with complete
+history, then uses the number of recorded repositories and the latest end
+time to break ties. If all windows are stale, the widest retained group
+remains visible with a stale status. Set `--max-age-hours` to adjust this
+threshold for automatic offline selection.
+
+Use `--from` and `--to` to open an exact window. Timestamps accept UTC or a
+numeric offset and are shown in UTC. Add `--network` to collect that exact
+window. Explicit network windows use whole seconds, span at most 30 days, and
+end by the time collection starts. A historical refresh saves a retained
+generation while a newer current snapshot remains active.
+
+```sh
+ci-diet portfolio --checkout ./frontend --checkout ./api --state-dir .ci-diet --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --format json
+```
+
+Only matching windows with complete run history and a comparable collection
+scope contribute to runner totals and pooled first-attempt timing medians.
+Savings metrics also require complete relevant coverage and matching rule
+versions. List-price deltas require a common pricing snapshot. The JSON
+records the selected window, alternate groups, the per-repository history
+report IDs and collection limits, and the inclusion conditions and exclusions
+for each metric. Older snapshots remain readable even when request budgets
+and collection limits are absent.
+
+Use `--require-complete` for exit 3 when automatic selection falls back to a
+stale group or the selected group has missing or incompatible history or
+coverage. An explicit historic window can be complete despite its age.
+Refreshing the same window may produce a newer generation with updated run
+evidence. The exported JSON retains the report IDs and results used at export.
+
+## Checking PRs for new workflow candidates
+
+Run `pr-check` with the base and head Git commits available locally. It uses
+CD004 for matrix review, CD006 for dependency download caching, and CD008 for
+artifact retention. The default head is `HEAD`. Workflow and dependency bytes
+come from the selected commits. The checker batches Git blob reads and scans a
+commit once when both refs resolve to it.
+
+```sh
+ci-diet pr-check --base origin/main --head HEAD --format json --out pr-check.json
+ci-diet pr-check --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" --format github --json-out pr-check.json --require-complete
+```
+
+For GitHub Actions, copy the [PR workflow example](ci-diet-pr-check.yml) to
+`.github/workflows/ci-diet-pr-check.yml` in the repository to check. It uses
+`pull_request`, a token with `contents: read`, and the two SHAs supplied by the
+event. It checks out the head SHA so files match the reported line positions.
+The example installs CI Diet 0.19.0 from npm and makes one comparison.
+It emits annotations, appends a Markdown job summary, and uploads the JSON
+result even when the check reports incomplete evidence. The workflow needs
+the referenced npm release to be available.
+[GitHub Actions workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands)
+
+The example configures checkout with `fetch-depth: 0`. For a shallow local
+checkout, fetch the base and head commits or their refs before running the
+checker. When a ref is missing, the output identifies the side and requested
+ref. `--format github --out` writes the Markdown summary. Add `--json-out` to
+save JSON from the same comparison.
+[Checkout fetch depth](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
+
+Comparison keys stay stable across comments, step movement, and dependency
+content changes. A finding remains unverified when baseline evidence is missing.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The check ran and passed the selected gates. |
+| 1 | The invocation has invalid arguments or could not run. |
+| 3 | A commit is unavailable, or `--require-complete` found evidence gaps. |
+| 4 | `--fail-on-new` found verified new candidates. |
+
+Exit 3 takes precedence over exit 4. The example requires complete evidence
+and emits warnings for new candidates. Add `--fail-on-new` to make those
+candidates fail the check.

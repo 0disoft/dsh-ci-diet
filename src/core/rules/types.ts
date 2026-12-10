@@ -2,7 +2,10 @@ import type { Config, Coverage, Dimension, Finding, Removal, RuleResult, Seconds
 import type { RuleId } from "../model/domain.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import type { WorkflowDefinition } from "../workflow/index.ts";
+import type { ByteRange, MatrixPlan } from "../workflow/model.ts";
 import { findingFingerprint, findingIdFromFingerprint } from "../analysis/fingerprint.ts";
+import type { CacheFiles } from "./npm-cache.ts";
+import type { HistoryTimings } from "../analysis/history-timings.ts";
 
 export interface RuleIdentity {
   readonly bindingId: string;
@@ -23,6 +26,7 @@ export function axisOf(coverage: Coverage, axis: keyof CoverageAxes): Dimension 
 
 export interface RuleContext {
   readonly workspaceRoot?: string;
+  readonly cacheSource?: (workflowPath: string) => { files: CacheFiles; text: string };
   readonly identity: RuleIdentity;
   readonly coverage: Coverage;
   readonly workflows: readonly WorkflowDefinition[];
@@ -30,6 +34,9 @@ export interface RuleContext {
   readonly mode: "static" | "history";
   readonly config: Config;
   readonly history?: HistoryEvidence;
+  readonly timings?: HistoryTimings;
+  /** Review-only evaluation can collect counts at the same gates used by the rule. */
+  readonly quality?: (key: string, count?: number) => void;
 }
 
 /** A removal proposed by a finding, attributed to the job it shortens. */
@@ -49,6 +56,22 @@ export interface DetectionRule {
   evaluate(context: RuleContext): RuleEvaluation;
 }
 
+/** Source anchors carried by live findings without changing stored report contracts. */
+export type RuleFindingTarget =
+  | { readonly ruleId: "CD001" }
+  | { readonly ruleId: "CD004"; readonly jobKey: string; readonly range: ByteRange; readonly matrix: MatrixPlan }
+  | { readonly ruleId: "CD005"; readonly jobKey: string; readonly range: ByteRange }
+  | { readonly ruleId: "CD006"; readonly jobKey: string; readonly stepIndex: number; readonly range: ByteRange;
+      readonly manager: "npm" | "pnpm" | "bun"; readonly lockfile: string }
+  | { readonly ruleId: "CD008"; readonly jobKey: string; readonly stepIndex: number; readonly range: ByteRange;
+      readonly stepId: string | null; readonly settings: readonly (readonly [string, string, string | null])[] };
+
+const RULE_TARGETS = new WeakMap<Finding, RuleFindingTarget>();
+
+export function ruleFindingTarget(finding: Finding): RuleFindingTarget | null {
+  return RULE_TARGETS.get(finding) ?? null;
+}
+
 export interface FindingSpec {
   readonly ruleId: RuleId;
   readonly ruleVersion: string;
@@ -65,6 +88,7 @@ export interface FindingSpec {
   readonly evidenceLevel: Finding["evidenceLevel"];
   readonly patchability: Finding["patchability"];
   readonly evidenceRefs: readonly string[];
+  readonly target?: RuleFindingTarget;
   readonly assumptions: readonly string[];
   readonly blockers: readonly string[];
   readonly standaloneRunnerSeconds: SecondsMetric;
@@ -79,7 +103,7 @@ export function buildFinding(spec: FindingSpec): Finding {
     workflowHash: spec.workflowHash,
     identity: spec.identity,
   });
-  return {
+  const finding: Finding = {
     findingId: findingIdFromFingerprint(fingerprint),
     fingerprint,
     ruleId: spec.ruleId,
@@ -104,6 +128,11 @@ export function buildFinding(spec: FindingSpec): Finding {
     blockers: [...spec.blockers],
     standaloneRunnerSeconds: spec.standaloneRunnerSeconds,
   };
+  if (spec.target !== undefined) {
+    if (spec.target.ruleId !== spec.ruleId) throw new Error("FINDING_TARGET_RULE_MISMATCH");
+    RULE_TARGETS.set(finding, spec.target);
+  }
+  return finding;
 }
 
 export function ruleResult(input: {

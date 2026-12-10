@@ -1,15 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { ByteEdit } from "../contracts/schema.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
-import { directoryOf, npmCacheDependencies, type NpmCacheTarget } from "./npm-cache.ts";
+import { cacheFileExists, directoryOf, npmCacheDependencies, type CacheWorkspace, type NpmCacheTarget } from "./npm-cache.ts";
 
 /** Hosted runners and default Bun cache only. Custom configuration stays review-only. */
-export function bunCacheTargets(workflow: WorkflowDefinition, root?: string, text?: string): NpmCacheTarget[] {
+export function bunCacheTargets(workflow: WorkflowDefinition, root?: CacheWorkspace, text?: string): NpmCacheTarget[] {
   if (workflow.parseError !== null || workflow.unsupported.length) return [];
   try {
-    const raw = parse(text ?? readFileSync(join(root!, workflow.path), "utf8"));
+    const source = text ?? (typeof root === "string" ? readFileSync(join(root, workflow.path), "utf8") : null);
+    if (source === null) return [];
+    const raw = parse(source);
     if (raw.env !== undefined) return [];
     return workflow.jobs.flatMap((job): NpmCacheTarget[] => {
       const config = raw.jobs[job.key];
@@ -28,7 +30,7 @@ export function bunCacheTargets(workflow: WorkflowDefinition, root?: string, tex
       const directory = directoryOf(workflow, job, install);
       if (directory === null) return [];
       const prefix = directory === "." ? "" : directory + "/";
-      if (root !== undefined && ["bunfig.toml", prefix + "bunfig.toml", prefix + "bun.lockb"].some((f) => existsSync(join(root, f)))) return [];
+      if (root !== undefined && ["bunfig.toml", prefix + "bunfig.toml", prefix + "bun.lockb"].some((f) => cacheFileExists(root, f))) return [];
       const target: NpmCacheTarget = { job, step, directory, manager: "bun", lockfile: prefix + "bun.lock" };
       return root !== undefined && npmCacheDependencies(root, target) === null ? [] : [target];
     });

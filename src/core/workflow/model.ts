@@ -55,6 +55,8 @@ export interface WorkflowStep {
   readonly uses: string | null;
   readonly usesRange: ByteRange | null;
   readonly run: string | null;
+  /** Raw scalar condition for interpreting an observed step, without evaluating it. */
+  readonly condition?: string;
   readonly withPresent: boolean;
   readonly withEntries: readonly StepWithEntry[];
   /** Step-level keys the rules never edit (env, if, id, shell, ...), kept so the semantic guard sees them. */
@@ -76,7 +78,10 @@ export interface WorkflowJob {
   readonly timeoutMinutes: number | null;
   readonly timeoutRange: ByteRange | null;
   readonly matrix: MatrixPlan | null;
+  readonly matrixRange?: ByteRange | null;
   readonly needs: readonly string[];
+  /** Legacy definitions omit this field and cannot prove an exact dependency graph. */
+  readonly graphBlocker?: "CONDITIONAL_JOB" | "REUSABLE_JOB" | "UNVERIFIED_NEEDS" | null;
   /** Literal `runs-on:` scalar, null when it is an expression or a list. */
   readonly runsOn: string | null;
   readonly runsOnRange: ByteRange | null;
@@ -116,6 +121,8 @@ export interface WorkflowDefinition {
   readonly defaultWorkingDirectory: string | null;
   readonly concurrency: WorkflowConcurrency | null;
   readonly jobs: readonly WorkflowJob[];
+  /** Local callees verified at all refs that establish this run's root definition. */
+  readonly calledWorkflows?: readonly WorkflowDefinition[];
   readonly unsupported: readonly UnsupportedFeature[];
   readonly parseError: WorkflowParseError | null;
 }

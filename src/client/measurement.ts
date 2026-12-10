@@ -1,23 +1,107 @@
 import * as React from "react";
+interface SuggestedRun { id: number; attempt: number; conclusion: string }
+interface TransitionDisplay {
+  lastBefore: { createdAt: string };
+  firstAfter: { createdAt: string };
+  historyThrough: string;
+}
+
+function validTransition(value: unknown): value is TransitionDisplay {
+  try {
+    const transition = value as TransitionDisplay;
+    return [transition.lastBefore.createdAt, transition.firstAfter.createdAt, transition.historyThrough]
+      .every((time) => typeof time === "string" && Number.isFinite(Date.parse(time)));
+  } catch { return false; }
+}
+
+export interface SampleSuggestion {
+  state: "ready" | "history-required" | "no-comparable-samples";
+  before: SuggestedRun[];
+  after: SuggestedRun[];
+  excluded: { id: string; phase: Phase | null; reason: string }[];
+  excludedCount: number;
+  scope: { branch: string; event: string; pullRequest: number | null } | null;
+  historyThrough: string | null;
+  verified: { proposalId: string; transition: TransitionDisplay } | null;
+}
+
+interface CacheMedians {
+  samples: number;
+  medianSetupSeconds: number | null;
+  medianInstallSeconds: number | null;
+  medianCacheSeconds: number | null;
+  medianTotalSeconds: number | null;
+}
+
+type CachePhase = CacheMedians & { warm: CacheMedians; cold: CacheMedians; unknown: CacheMedians };
+type StateCacheMedians = CacheMedians & {
+  medianRestoreSeconds: number | null; restoreSamples: number;
+  medianSaveSeconds: number | null; saveSamples: number;
+};
+interface CacheStateRow {
+  state: "warm" | "cold" | "unknown"; before: StateCacheMedians; after: StateCacheMedians; reductionSeconds: number | null;
+}
+interface CacheRow {
+  jobIdentity: string; jobName: string; manager: string; directory: string; before: CachePhase; after: CachePhase;
+  states?: CacheStateRow[];
+}
+type Scenario = { status: "unavailable"; reason: string } | {
+  status: "known"; baselineSeconds: number; scenarioSeconds: number; reductionSeconds: number; pathChanged: boolean;
+  beforeSamples: number; afterSamples: number; baselineJobs: string[]; scenarioJobs: string[];
+  baselineJobCount: number; scenarioJobCount: number;
+};
+
 interface SampleSummary {
-  selectedRuns: number; successes: number; meanSuccessfulRunnerSeconds: number | null; successRate: number | null; rerunRate: number | null;
+  selectedRuns: number; timingSamples: number; reliabilitySamples: number; successes: number; medianSuccessfulRunnerSeconds: number | null; meanSuccessfulRunnerSeconds: number | null; successRate: number | null; rerunRate: number | null;
+  observedExecutionSpan?: { samples: number; medianSeconds: number | null };
   runs: { id: number; observation: { jobs: { seconds: number }[] } | null }[];
 }
 interface SavedMeasurement {
   measuredAt: string;
-  effect: { changeId: string; comparable: boolean; observedReductionSeconds: number | null; before: SampleSummary; after: SampleSummary; blockers: string[]; warnings: string[] };
+  effect: { changeId: string; comparable: boolean; comparisonStatus: "verified-transition" | "exploratory" | "blocked";
+    transition: TransitionDisplay | null; observedReductionSeconds: number | null; observedMedianReductionSeconds: number | null;
+    criticalPathScenario?: Scenario;
+    cache: CacheRow[]; cacheCount: number; before: SampleSummary; after: SampleSummary; blockers: string[]; warnings: string[] };
 }
 
 function validMeasurement(value: unknown, id: string): value is SavedMeasurement {
   try {
     const saved = value as SavedMeasurement, e = saved.effect;
     const finite = (n: unknown) => typeof n === "number" && Number.isFinite(n);
+    const cacheSummary = (row: CacheMedians) => Number.isSafeInteger(row.samples)
+      && row.samples >= 0 && [row.medianSetupSeconds, row.medianInstallSeconds, row.medianCacheSeconds, row.medianTotalSeconds]
+        .every((n) => row.samples === 0 ? n === null : finite(n));
+    const component = (n: number, value: number | null, samples: number) => Number.isSafeInteger(n) && n >= 0
+      && n <= samples && (n === 0 ? value === null : finite(value) && value! >= 0);
+    const stateSummary = (row: StateCacheMedians) => cacheSummary(row)
+      && component(row.restoreSamples, row.medianRestoreSeconds, row.samples)
+      && component(row.saveSamples, row.medianSaveSeconds, row.samples);
+    const scenario = e.criticalPathScenario;
+    const graphNames = (names: string[], count: number) => Array.isArray(names) && names.length <= 12
+      && Number.isSafeInteger(count) && count >= names.length && names.every((name) => typeof name === "string");
     return typeof saved.measuredAt === "string" && e.changeId === id && typeof e.comparable === "boolean"
+      && (e.comparable ? ["verified-transition", "exploratory"].includes(e.comparisonStatus) : e.comparisonStatus === "blocked")
+      && (e.transition === null ? e.comparisonStatus !== "verified-transition" : validTransition(e.transition))
       && (e.comparable ? finite(e.observedReductionSeconds) : e.observedReductionSeconds === null)
+      && (e.comparable ? finite(e.observedMedianReductionSeconds) : e.observedMedianReductionSeconds === null)
+      && (scenario === undefined || (scenario.status === "unavailable" && typeof scenario.reason === "string")
+        || (scenario.status === "known" && [scenario.baselineSeconds, scenario.scenarioSeconds, scenario.reductionSeconds].every(finite)
+          && typeof scenario.pathChanged === "boolean" && [scenario.beforeSamples, scenario.afterSamples]
+            .every((n) => Number.isSafeInteger(n) && n > 0 && n <= 10)
+          && graphNames(scenario.baselineJobs, scenario.baselineJobCount) && graphNames(scenario.scenarioJobs, scenario.scenarioJobCount)))
+      && Array.isArray(e.cache) && e.cache.length <= 12 && Number.isSafeInteger(e.cacheCount) && e.cacheCount >= e.cache.length
+      && e.cache.every((row) => [row.jobIdentity, row.jobName, row.manager, row.directory].every((field) => typeof field === "string")
+        && [row.before, row.after].every((s) => [s, s.warm, s.cold, s.unknown].every(cacheSummary))
+        && (row.states === undefined || (Array.isArray(row.states) && row.states.length === 3
+          && row.states.every((state, i) => state.state === ["warm", "cold", "unknown"][i] && stateSummary(state.before)
+            && stateSummary(state.after) && (state.reductionSeconds === null || (state.state !== "unknown" && finite(state.reductionSeconds)))))))
       && [e.blockers, e.warnings].every((xs) => Array.isArray(xs) && xs.every((x) => typeof x === "string"))
       && [e.before, e.after].every((s) => Number.isSafeInteger(s.selectedRuns) && s.selectedRuns >= 1 && s.selectedRuns <= 10
         && Number.isSafeInteger(s.successes) && s.successes >= 0 && s.successes <= s.selectedRuns
-        && [s.meanSuccessfulRunnerSeconds, s.successRate, s.rerunRate].every((n) => n === null || finite(n))
+        && s.reliabilitySamples === s.selectedRuns && Number.isSafeInteger(s.timingSamples)
+        && s.timingSamples >= 0 && s.timingSamples <= s.successes
+        && [s.meanSuccessfulRunnerSeconds, s.medianSuccessfulRunnerSeconds, s.successRate, s.rerunRate].every((n) => n === null || finite(n))
+        && (s.observedExecutionSpan === undefined || component(s.observedExecutionSpan.samples, s.observedExecutionSpan.medianSeconds, s.successes))
         && Array.isArray(s.runs) && s.runs.length <= 10 && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
           && (r.observation === null || (Array.isArray(r.observation.jobs) && r.observation.jobs.length <= 1000
             && r.observation.jobs.every((j) => finite(j.seconds) && j.seconds >= 0)))));
@@ -27,16 +111,82 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 type Phase = "before" | "after";
 
+export function isSampleSuggestion(value: unknown): value is SampleSuggestion {
+  try {
+    const group = value as SampleSuggestion;
+    return ["ready", "history-required", "no-comparable-samples"].includes(group.state)
+      && [group.before, group.after].every((runs) => Array.isArray(runs) && runs.length <= 10 && runs.every((r) =>
+        Number.isSafeInteger(r.id) && r.id > 0 && Number.isSafeInteger(r.attempt) && r.attempt > 0 && typeof r.conclusion === "string"))
+      && (group.state === "ready" ? group.before.length > 0 && group.after.length > 0 && group.scope !== null
+        && group.verified !== null && /^sha256:[0-9a-f]{64}$/.test(group.verified.proposalId)
+        && validTransition(group.verified.transition) : group.verified === null)
+      && (group.scope === null || (typeof group.scope.branch === "string" && typeof group.scope.event === "string"
+        && (group.scope.pullRequest === null || Number.isSafeInteger(group.scope.pullRequest))))
+      && (group.historyThrough === null || typeof group.historyThrough === "string")
+      && Number.isSafeInteger(group.excludedCount) && Array.isArray(group.excluded) && group.excluded.length <= 30
+      && group.excludedCount >= group.excluded.length && group.excluded.every((r) => typeof r.id === "string" && typeof r.reason === "string"
+        && (r.phase === null || r.phase === "before" || r.phase === "after"));
+  } catch { return false; }
+}
+
 export function selectedRunIds(text: string): number[] | null {
   if (!/^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*){0,9}\s*$/.test(text)) return null;
   const ids = text.split(",").map(Number);
   return ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length ? ids : null;
 }
 
+function cacheView(rows: CacheRow[], count: number, t: Translate): unknown {
+  const h = React.createElement;
+  const details = rows.map((row, index) => h("div", { key: index, className: "ci-diet-group-desc" },
+    h("strong", { title: row.jobIdentity }, row.jobName + " · " + row.manager + " · " + row.directory),
+    ...(row.states ?? (["warm", "cold", "unknown"] as const).map((state) => ({
+      state, before: { ...row.before[state], medianRestoreSeconds: null, medianSaveSeconds: null, restoreSamples: 0, saveSamples: 0 },
+      after: { ...row.after[state], medianRestoreSeconds: null, medianSaveSeconds: null, restoreSamples: 0, saveSamples: 0 },
+      reductionSeconds: null,
+    }))).filter((state) => state.before.samples > 0 || state.after.samples > 0).map((state) =>
+      h("div", { key: state.state }, h("strong", null, t("measure.cache." + state.state)),
+        ...(["before", "after"] as const).map((phase) => {
+          const summary = state[phase];
+          const timing = (value: number | null) => value === null ? "—" : value.toFixed(1) + " s";
+          const component = (label: string, value: number | null, samples: number) =>
+            t(label) + " " + timing(value) + (samples > 0 ? " (n=" + samples + ")" : "");
+          return h("p", { key: phase }, t("measure." + phase) + " · " + (summary.samples === 0 ? "—" : [
+            t("measure.total") + " " + timing(summary.medianTotalSeconds) + " (n=" + summary.samples + ")",
+            t("measure.setup") + " " + timing(summary.medianSetupSeconds),
+            t("measure.install") + " " + timing(summary.medianInstallSeconds),
+            t("measure.cacheActions") + " " + timing(summary.medianCacheSeconds),
+            component("measure.restore", summary.medianRestoreSeconds, summary.restoreSamples),
+            component("measure.save", summary.medianSaveSeconds, summary.saveSamples),
+          ].join(" · ")));
+        }),
+        state.reductionSeconds === null ? null : h("p", null, t("measure.medianDelta") + " " + state.reductionSeconds.toFixed(1) + " s")))));
+  return h("details", { key: "cache" }, h("summary", null, t("measure.cache") + " (" + rows.length + "/" + count + ")"), ...details);
+}
+
+function scenarioView(scenario: Scenario, t: Translate): unknown {
+  const h = React.createElement;
+  if (scenario.status === "unavailable") return h("p", { key: "scenario", className: "ci-diet-group-desc" },
+    t("measure.scenario") + " · " + t("measure.reason." + scenario.reason));
+  const names = (jobs: string[], count: number) => jobs.join(", ") + (count > jobs.length ? " (+" + (count - jobs.length) + ")" : "");
+  return h("div", { key: "scenario", className: "ci-diet-group-desc" },
+    h("strong", null, t("measure.scenario") + " · " + scenario.baselineSeconds.toFixed(1) + " s → " + scenario.scenarioSeconds.toFixed(1) + " s"),
+    h("p", null, t("measure.scenarioDelta") + " " + scenario.reductionSeconds.toFixed(1) + " s · "
+      + t(scenario.pathChanged ? "measure.pathChanged" : "measure.pathUnchanged")
+      + " · " + t("measure.timingSamples") + " " + scenario.beforeSamples + "/" + scenario.afterSamples),
+    h("p", null, t("measure.criticalJobs") + " · " + names(scenario.baselineJobs, scenario.baselineJobCount)
+      + (scenario.pathChanged ? " → " + names(scenario.scenarioJobs, scenario.scenarioJobCount) : "")));
+}
+
+function transitionView(transition: TransitionDisplay, t: Translate, key: string): unknown {
+  return React.createElement("p", { key, className: "ci-diet-group-desc" },
+    t("measure.transition") + " · " + transition.lastBefore.createdAt + " → " + transition.firstAfter.createdAt
+      + " · " + t("measure.historyThrough") + " " + transition.historyThrough);
+}
+
 /** Sample order is user-selected, never presented as a causal time series. */
 export function measurementView(props: {
-  id: string; state: string; measurement: unknown; before: string; after: string; busy: boolean; networkEnabled: boolean;
-  t: Translate; edit(phase: Phase, text: string): void; measure(before: number[], after: number[]): void;
+  id: string; state: string; measurement: unknown; suggestion?: SampleSuggestion; before: string; after: string; busy: boolean; networkEnabled: boolean;
+  t: Translate; edit(phase: Phase, text: string): void; suggest(): void; measure(before: number[], after: number[]): void;
 }): unknown {
   const { t } = props, h = React.createElement;
   const before = selectedRunIds(props.before), after = selectedRunIds(props.after);
@@ -45,20 +195,45 @@ export function measurementView(props: {
     t("measure." + phase), h("input", { type: "text", maxLength: 220, value: props[phase], disabled: props.busy,
       "aria-label": t("measure." + phase) + " " + props.id, placeholder: "100,101", className: "ci-diet-input",
       onChange: (event: { target: { value: string } }) => props.edit(phase, event.target.value) })));
+  const suggestion = props.suggestion;
+  const proposed = suggestion === undefined ? null : h("div", { role: "status" },
+    h("p", { className: "ci-diet-group-desc" }, t("measure.suggestion." + suggestion.state)
+      + (suggestion.historyThrough === null ? "" : " · " + suggestion.historyThrough)),
+    suggestion.verified === null ? null : transitionView(suggestion.verified.transition, t, "suggested-transition"),
+    suggestion.scope === null ? null : h("p", { className: "ci-diet-group-desc" }, suggestion.scope.branch + " · "
+      + suggestion.scope.event + (suggestion.scope.pullRequest === null ? "" : " · PR #" + suggestion.scope.pullRequest)),
+    ...(["before", "after"] as const).filter((phase) => suggestion[phase].length > 0).map((phase) =>
+      h("p", { key: phase, className: "ci-diet-group-desc" }, t("measure." + phase) + " · "
+        + suggestion[phase].map(({ id, conclusion, attempt }) => "#" + id + " (" + conclusion + ", " + t("measure.attempt") + " " + attempt + ")").join(", "))),
+    suggestion.excludedCount === 0 ? null : h("details", null,
+      h("summary", null, t("measure.excluded") + " (" + suggestion.excluded.length + "/" + suggestion.excludedCount + ")"),
+      h("ul", null, ...suggestion.excluded.map(({ id, phase, reason }, index) => h("li", { key: index },
+        "#" + id + (phase === null ? "" : " · " + t("measure." + phase)) + " · " + t("measure.reason." + reason))))));
   const details: unknown[] = [];
   if (saved === null) details.push(h("p", { key: "empty", className: "ci-diet-group-desc" }, t("measure.empty")));
   else {
     const effect = saved.effect;
-    details.push(h("p", { key: "at", className: "ci-diet-group-desc" }, saved.measuredAt));
+    details.push(h("p", { key: "at", className: "ci-diet-group-desc" },
+      t("measure.comparison." + effect.comparisonStatus) + " · " + saved.measuredAt));
+    if (effect.transition !== null) details.push(transitionView(effect.transition, t, "measured-transition"));
     if (!effect.comparable) details.push(h("p", { key: "blocked", role: "status" }, t("measure.blocked") + ": " + effect.blockers.join(", ")));
-    else details.push(h("strong", { key: "delta" }, t("measure.delta") + ": " + effect.observedReductionSeconds?.toFixed(1) + " s"));
+    else details.push(h("strong", { key: "delta" }, t("measure.delta") + ": " + effect.observedReductionSeconds?.toFixed(1) + " s · "
+      + t("measure.medianDelta") + " " + effect.observedMedianReductionSeconds?.toFixed(1) + " s"));
     for (const phase of ["before", "after"] as const) {
       const summary = effect[phase];
+      const span = summary.observedExecutionSpan;
+      if (span !== undefined) details.push(h("p", { key: phase + "-span", className: "ci-diet-group-desc" },
+        t("measure." + phase) + " · " + t("measure.executionSpan") + " "
+        + (span.medianSeconds === null ? "—" : span.medianSeconds.toFixed(1) + " s (n=" + span.samples + ")")));
       details.push(h("p", { key: phase, className: "ci-diet-group-desc" },
         t("measure." + phase) + " · " + t("measure.mean") + ": " + (effect.comparable ? summary.meanSuccessfulRunnerSeconds?.toFixed(1) ?? "—" : "—") + " s · "
+        + t("measure.median") + " " + (summary.medianSuccessfulRunnerSeconds?.toFixed(1) ?? "—") + " s · "
+        + t("measure.timingSamples") + " " + summary.timingSamples + " · "
+        + t("measure.reliabilitySamples") + " " + summary.reliabilitySamples + " · "
         + t("measure.success") + ": " + ((summary.successRate ?? 0) * 100).toFixed(0) + "% (" + summary.successes + "/" + summary.selectedRuns + ") · "
         + t("measure.rerun") + ": " + ((summary.rerunRate ?? 0) * 100).toFixed(0) + "% (n=" + summary.selectedRuns + ")"));
     }
+    if (effect.criticalPathScenario !== undefined && effect.comparable) details.push(scenarioView(effect.criticalPathScenario, t));
     const series = (["before", "after"] as const).map((phase) => ({ phase, points: effect[phase].runs.flatMap((run) =>
       run.observation === null ? [] : [{ id: run.id, seconds: run.observation.jobs.reduce((sum, job) => sum + job.seconds, 0) }]) }));
     const max = Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.seconds)));
@@ -71,12 +246,16 @@ export function measurementView(props: {
           h("title", null, t("measure." + phase) + " #" + p.id + ": " + p.seconds + " s")))))));
     details.push(h("p", { key: "samples", className: "ci-diet-group-desc" }, t("measure.samples") + " · "
       + series.map((s) => t("measure." + s.phase) + ": " + s.points.map((p) => "#" + p.id + " " + p.seconds + " s").join(", ")).join(" / ")));
+    if (effect.cache.length > 0) details.push(cacheView(effect.cache, effect.cacheCount, t));
     details.push(h("details", { key: "warnings" }, h("summary", null, t("measure.limits")),
       h("p", { className: "ci-diet-group-desc" }, effect.warnings.join(" · "))));
   }
   return h("section", { className: "ci-diet-review-measurement", "aria-label": t("measure.title") },
     h("h3", { className: "ci-diet-review-subhead" }, t("measure.title")),
-    h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...details, ...fields,
+    h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...details,
+    h("button", { type: "button", className: "ci-diet-discard", disabled: props.busy || props.state !== "APPLIED", onClick: props.suggest },
+      t("measure.suggest")),
+    proposed, ...fields,
     h("p", { className: "ci-diet-group-desc" }, t(props.networkEnabled ? "measure.network" : "measure.off")),
     h("button", { type: "button", className: "ci-diet-save", disabled: props.busy || !props.networkEnabled || props.state !== "APPLIED"
       || before === null || after === null || new Set([...(before ?? []), ...(after ?? [])]).size !== (before?.length ?? 0) + (after?.length ?? 0),

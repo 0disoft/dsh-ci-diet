@@ -1,5 +1,6 @@
 import { digestOf } from "../../shared/cdj1.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
+import { workflowTimingKey } from "../analysis/history-timings.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
 import { describeMatrix, expandMatrix, isAnalyzable } from "../workflow/index.ts";
 import { RULE_VERSION } from "../version.ts";
@@ -37,6 +38,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
   const findings = [];
   for (const workflow of context.workflows) {
     if (!isAnalyzable(workflow)) continue;
+    const timing = context.timings?.byDefinition.get(workflowTimingKey(workflow));
     for (const job of workflow.jobs) {
       const matrix = job.matrix;
       if (!matrix) continue;
@@ -58,6 +60,8 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
 
       const countText = combinationCount === null ? "an unknown number of" : String(combinationCount);
       const shape = describeMatrix(matrix);
+      const criticalRuns = timing?.occurrences.get(job.key) ?? 0;
+      const pathNote = timing === undefined ? "" : " This job was on a longest work path in " + criticalRuns + "/" + timing.runs + " verified first attempts.";
       findings.push(
         buildFinding({
           ruleId: RULE_ID,
@@ -72,7 +76,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
             countText +
             " combinations" +
             (shape === "" ? "" : " (" + shape + ")") +
-            ". Review whether every combination is needed. A large combination count is not an error by itself, and CI Diet does not edit matrices.",
+            ". Review whether every combination is needed. A large combination count is not an error by itself, and CI Diet does not edit matrices." + pathNote,
           message: {
             titleKey: combinationCount === null ? "finding.CD004.title.unknown" : "finding.CD004.title.known",
             textKey:
@@ -85,10 +89,12 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
               job: job.key,
               ...(combinationCount === null ? {} : { count: combinationCount }),
               ...(combinationCount === null || shape === "" ? {} : { shape }),
+              ...(timing === undefined ? {} : { criticalRuns, evaluatedRuns: timing.runs }),
             },
           },
           evidenceLevel: "static",
           patchability: "review-only",
+          target: { ruleId: RULE_ID, jobKey: job.key, range: job.matrixRange ?? job.keyRange, matrix },
           evidenceRefs: ["workflow:" + workflow.path, "workflow:" + workflow.path + "#jobs." + job.key + ".strategy.matrix"],
           assumptions: [
             "Static include and exclude are applied; dynamic matrices are not expanded.",

@@ -108,6 +108,12 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
             },
             evidenceLevel: "static",
             patchability: patchable ? "review-only" : "blocked",
+            target: {
+              ruleId: RULE_ID, jobKey: job.key, stepIndex: step.index, range: step.usesRange ?? step.range ?? job.keyRange,
+              stepId: step.otherEntries.find((entry) => entry.key === "id")?.literal ?? null,
+              settings: step.withEntries.filter(({ key }) => ["name", "path", "retention-days"].includes(key))
+                .map(({ key, kind, literal }) => [key, kind, literal] as const).sort(([left], [right]) => left.localeCompare(right)),
+            },
             evidenceRefs: [
               "workflow:" + workflow.path,
               "workflow:" + workflow.path + "#jobs." + job.key + ".steps[" + step.index + "]",

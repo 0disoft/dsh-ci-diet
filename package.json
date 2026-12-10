@@ -1,6 +1,6 @@
 {
   "name": "dsh-ci-diet",
-  "version": "0.5.2",
+  "version": "0.19.0",
   "description": "Find wasted GitHub Actions runner time and propose small, reviewable local patches.",
   "keywords": [
     "dsh-plugin",
@@ -28,6 +28,8 @@
       "types": "./client/index.d.ts",
       "default": "./client/index.js"
     },
+    "./contracts/output-v1.schema.json": "./contracts/output-v1.schema.json",
+    "./contracts/ci-diet.schema.json": "./contracts/ci-diet.schema.json",
     "./package.json": "./package.json"
   },
   "files": [
@@ -36,6 +38,9 @@
     "cordis.patch.yml",
     "README*.md",
     "docs/assets",
+    "docs/guide/ci-diet-pr-check.yml",
+    "contracts/output-v1.schema.json",
+    "contracts/ci-diet.schema.json",
     "LICENSE"
   ],
   "engines": {
@@ -54,6 +59,7 @@
     "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
     "build:client": "node scripts/build-client.mjs",
     "prepack": "npm run build",
+    "smoke:package": "node scripts/verify-package.mjs",
     "smoke:node": "node dist/cli/index.js --version",
     "check:contracts": "node scripts/sync-contracts.mjs --check",
     "test:docs": "node scripts/check-docs.mjs",

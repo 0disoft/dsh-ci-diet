@@ -6,7 +6,7 @@ import { DEFAULT_CONFIG } from "../data/default-config.ts";
 import { PRICING_SNAPSHOT } from "../data/index.ts";
 import type { RuleId } from "../model/domain.ts";
 import { evaluateRules } from "../rules/index.ts";
-import type { RuleIdentity } from "../rules/index.ts";
+import type { RuleContext, RuleIdentity } from "../rules/index.ts";
 import { computeReportMetrics } from "../savings/report-metrics.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import { parseWorkflow } from "../workflow/index.ts";
@@ -15,13 +15,14 @@ import type { CommandRunner } from "./binding.ts";
 import { createLocalBinding } from "./binding.ts";
 import { discoverWorkflows } from "./discover.ts";
 import type { FileSystem } from "../support/filesystem.ts";
-import type { SkippedWorkflow } from "./discover.ts";
+import type { DiscoveredWorkflow, DiscoveryResult, SkippedWorkflow } from "./discover.ts";
 
 export interface StaticScanOptions {
   readonly workspaceRoot: string;
   readonly generatedAt?: string;
   readonly enabledRules?: readonly RuleId[];
   readonly maxWorkflowBytes?: number;
+  readonly maxTotalBytes?: number;
   readonly fs?: FileSystem;
   readonly commandRunner?: CommandRunner;
 }
@@ -29,6 +30,7 @@ export interface StaticScanOptions {
 export interface StaticScanResult {
   readonly binding: RepositoryBinding;
   readonly report: AnalysisReport;
+  readonly files: readonly DiscoveredWorkflow[];
   readonly workflows: readonly WorkflowDefinition[];
   readonly skipped: readonly SkippedWorkflow[];
   readonly warnings: readonly string[];
@@ -88,11 +90,22 @@ export function runStaticScan(options: StaticScanOptions): StaticScanResult {
     ...(options.maxWorkflowBytes === undefined ? {} : { maxBytes: options.maxWorkflowBytes }),
     ...(options.fs === undefined ? {} : { fs: options.fs }),
   });
+  if (options.maxTotalBytes !== undefined && discovery.workflows.reduce((total, file) => total + file.bytes, 0) > options.maxTotalBytes) {
+    throw new Error("WORKFLOW_SCAN_BUDGET_EXCEEDED");
+  }
   const bindingResult = createLocalBinding(discovery.root, generatedAt, {
     ...(options.fs === undefined ? {} : { fs: options.fs }),
     ...(options.commandRunner === undefined ? {} : { commandRunner: options.commandRunner }),
   });
 
+  return scanDiscoveredWorkflows(discovery, bindingResult, { generatedAt, enabledRules: options.enabledRules });
+}
+
+/** Analyze preloaded sources through the same static rules as the worktree scan. */
+export function scanDiscoveredWorkflows(discovery: DiscoveryResult, bindingResult: ReturnType<typeof createLocalBinding>,
+  options: { generatedAt: string; enabledRules?: readonly RuleId[];
+    prepareCacheSource?: (workflows: readonly WorkflowDefinition[]) => NonNullable<RuleContext["cacheSource"]> }): StaticScanResult {
+  const { generatedAt } = options;
   const workflows: WorkflowDefinition[] = [];
   const failures: SkippedWorkflow[] = [...discovery.skipped];
   for (const file of discovery.workflows) {
@@ -114,10 +127,12 @@ export function runStaticScan(options: StaticScanOptions): StaticScanResult {
     rootIdentityHash: bindingResult.binding.rootIdentityHash,
   };
 
+  const cacheSource = options.prepareCacheSource?.(workflows);
   const ruleEvaluations = evaluateRules(
     {
       identity,
-      workspaceRoot: discovery.root,
+      workspaceRoot: cacheSource === undefined ? discovery.root : undefined,
+      cacheSource,
       coverage,
       workflows,
       generatedAt,
@@ -159,6 +174,7 @@ export function runStaticScan(options: StaticScanOptions): StaticScanResult {
   return {
     binding: bindingResult.binding,
     report,
+    files: discovery.workflows,
     workflows,
     skipped: failures,
     warnings: bindingResult.warnings,

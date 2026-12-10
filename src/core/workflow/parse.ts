@@ -227,6 +227,7 @@ function readSteps(rangeOf: ByteRangeReader, stepsNode: Node | null | undefined)
     }
     const usesNode = stepNode.get("uses", true) as Node | null;
     const usesText = scalarText(usesNode);
+    const condition = scalarText(stepNode.get("if", true) as Node | null);
     const withNode = stepNode.get("with", true) as Node | null;
     const otherEntries: StepWithEntry[] = [];
     for (const pair of stepNode.items) {
@@ -254,6 +255,7 @@ function readSteps(rangeOf: ByteRangeReader, stepsNode: Node | null | undefined)
       uses: usesText !== null && !MATRIX_EXPRESSION.test(usesText) ? usesText : null,
       usesRange: rangeOf(usesNode),
       run: scalarText(stepNode.get("run", true) as Node | null),
+      ...(condition === null ? {} : { condition }),
       withPresent,
       withEntries,
       otherEntries,
@@ -318,6 +320,11 @@ function readJob(rangeOf: ByteRangeReader, key: string, keyNode: Node, jobNode: 
   const runsOnNode = (job ? job.get("runs-on", true) : null) as Node | null;
   const environment = readEnvironment(rangeOf, job ? (job.get("environment", true) as Node | null) : null);
   const reusableNode = (job ? job.get("uses", true) : null) as Node | null;
+  const needsNode = (job ? job.get("needs", true) : null) as Node | null;
+  const needs = readStringList(needsNode);
+  const literalNeeds = job !== null && (!job.has("needs") || (
+    needsNode !== null && (isScalar(needsNode) && needs.length === 1 || isSeq(needsNode) && needs.length === needsNode.items.length)
+    && needs.every((id) => /^[A-Za-z_][A-Za-z0-9_-]*$/.test(id))));
   const timeoutValue = timeoutNode && isScalar(timeoutNode) ? timeoutNode.value : null;
   const runsOnText = runsOnNode && isScalar(runsOnNode) ? scalarText(runsOnNode) : null;
   return {
@@ -328,7 +335,9 @@ function readJob(rangeOf: ByteRangeReader, key: string, keyNode: Node, jobNode: 
     timeoutMinutes: typeof timeoutValue === "number" && Number.isSafeInteger(timeoutValue) ? timeoutValue : null,
     timeoutRange: rangeOf(timeoutNode),
     matrix: readMatrix(matrixNode as Node | null),
-    needs: readStringList(job ? (job.get("needs", true) as Node | null) : null),
+    matrixRange: rangeOf(matrixNode),
+    needs,
+    graphBlocker: job?.has("if") ? "CONDITIONAL_JOB" : !literalNeeds ? "UNVERIFIED_NEEDS" : job?.has("uses") ? "REUSABLE_JOB" : null,
     runsOn: runsOnText,
     runsOnRange: rangeOf(runsOnNode),
     environment: environment.name,

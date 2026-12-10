@@ -12,9 +12,9 @@ import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 /**
  * Rules enabled by default.
  *
- * ADR-13 keeps CD005 off until job keys resolve and CD003 off until its
- * sample is widened. CD004 needs no history and has no write path, so it
- * stays on as a review-only candidate.
+ * CD003 and CD005 await representative manual quality evidence. The optional
+ * rule-quality review can inspect them without changing the default set.
+ * CD004 is a static, review-only candidate.
  */
 export const DEFAULT_ENABLED_RULES: readonly RuleId[] = ["CD001", "CD002", "CD004", "CD006", "CD008"];
 

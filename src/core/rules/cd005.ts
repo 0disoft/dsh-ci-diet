@@ -1,8 +1,9 @@
 import type { Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
-import type { HistoryBundle } from "../history/model.ts";
+import type { HistoryBundle, HistoryJob } from "../history/model.ts";
 import { notApplicableSeconds, unknownSeconds } from "../savings/metrics.ts";
-import { expandMatrix, isAnalyzable, recoverJobKey } from "../workflow/index.ts";
+import { expandMatrix, isAnalyzable } from "../workflow/index.ts";
+import { attributeWorkflowJobs } from "../workflow/attribution.ts";
 import type { MatrixPlan, WorkflowDefinition, WorkflowJob } from "../workflow/model.ts";
 import { RULE_VERSION } from "../version.ts";
 import { buildFinding, ruleResult } from "./types.ts";
@@ -21,9 +22,6 @@ interface Sample {
   readonly runId: string;
   readonly jobId: string;
   readonly seconds: number;
-  readonly labelKey: string;
-  readonly matrixKey: string;
-  readonly attemptLevel: string;
 }
 
 interface Cohort {
@@ -34,7 +32,8 @@ interface Cohort {
   readonly event: string;
   readonly matrixKey: string;
   readonly declaredMatrix: MatrixPlan | null;
-  readonly samples: Sample[];
+  readonly caller: string | null;
+  readonly samples: Map<string, Sample>;
 }
 
 interface JobState {
@@ -49,6 +48,7 @@ interface JobCohorts {
   readonly workflowHash: string;
   readonly jobKey: string;
   readonly declaredMatrix: MatrixPlan | null;
+  readonly called: boolean;
   readonly cohorts: Cohort[];
 }
 
@@ -76,47 +76,45 @@ export interface Cd005Evidence {
   readonly event: string;
 }
 
-function collectCohorts(history: HistoryBundle): Map<string, Cohort> {
+function collectCohorts(history: HistoryBundle, quality?: RuleContext["quality"]): Map<string, Cohort> {
   const cohorts = new Map<string, Cohort>();
-  for (const { run, definition } of analyzableRuns(history)) {
-    const jobsByKey = new Map(definition.jobs.map((job) => [job.key, job]));
+  const runs = analyzableRuns(history);
+  quality?.("WORKFLOW_DEFINITION_UNAVAILABLE", history.runs.length - runs.length);
+  for (const { run, definition } of runs) {
+    const byAttempt = new Map<number, HistoryJob[]>();
+    const observedIds = new Set<string>();
+    const repeatedIds = new Set<string>();
     for (const job of run.jobs) {
-      if (job.conclusion !== "success") continue;
-      const seconds = jobSeconds(job);
-      if (seconds === null || seconds <= 0) continue;
-      const match = recoverJobKey(job.name, definition.jobs);
-      if (match === null) continue;
-      const declaredJob = jobsByKey.get(match.key);
-      // Caller jobs do not support timeout-minutes; child runtimes cannot
-      // justify a timeout on the call itself.
-      if (declaredJob === undefined || declaredJob.reusableWorkflow !== null) continue;
-      // Knowing the job key is insufficient when its matrix leg is unknown.
-      if (declaredJob.matrix !== null && match.matrix === null) continue;
-      const runnerKey = [...job.labels].map((label) => label.toLowerCase()).sort().join(",");
-      const matrixKey = match.matrix === null ? "" : JSON.stringify(match.matrix);
-      const key = run.workflowPath + "|" + definition.sha256 + "|" + match.key + "|" + runnerKey + "|" + run.event + "|" + matrixKey;
-      const sample: Sample = {
-        runId: run.runId,
-        jobId: job.jobId,
-        seconds,
-        labelKey: runnerKey,
-        matrixKey,
-        attemptLevel: match.level,
-      };
-      const existing = cohorts.get(key);
-      if (existing === undefined) {
-        cohorts.set(key, {
-          workflowPath: run.workflowPath,
-          workflowHash: definition.sha256,
-          jobKey: match.key,
-          runnerKey,
-          event: run.event,
-          matrixKey,
-          declaredMatrix: declaredJob.matrix,
-          samples: [sample],
-        });
-      } else {
-        existing.samples.push(sample);
+      if (observedIds.has(job.jobId)) repeatedIds.add(job.jobId);
+      observedIds.add(job.jobId);
+      const rows = byAttempt.get(job.attempt) ?? [];
+      rows.push(job);
+      byAttempt.set(job.attempt, rows);
+    }
+    for (const [attempt, jobs] of byAttempt) {
+      const { attributions } = attributeWorkflowJobs(definition, jobs, run.definitionEvidence?.refs);
+      for (const [index, job] of jobs.entries()) {
+        quality?.("jobRows");
+        if (job.conclusion !== "success") { quality?.("JOB_NOT_SUCCESSFUL"); continue; }
+        if (repeatedIds.has(job.jobId)) { quality?.("DUPLICATE_JOB_ID"); continue; }
+        const seconds = jobSeconds(job);
+        const match = attributions[index]!;
+        if (seconds === null || seconds <= 0) { quality?.("JOB_DURATION_UNAVAILABLE"); continue; }
+        if (!match.ok) { quality?.(match.issue.reason); continue; }
+        const { instance, definitionRefs } = match;
+        const { call, definition: source, matrix, job: declaredJob } = instance;
+        if (call !== null && definitionRefs.length === 0) { quality?.("CALLED_WORKFLOW_REF_UNVERIFIED"); continue; }
+        quality?.("attributedSuccessfulJobRows");
+        const runnerKey = [...job.labels].map((label) => label.toLowerCase()).sort().join(",");
+        const matrixKey = matrix === null ? "" : JSON.stringify(matrix);
+        const key = JSON.stringify([source.path, source.sha256, instance.key, runnerKey, run.event]);
+        const cohort = cohorts.get(key) ?? {
+          workflowPath: source.path, workflowHash: source.sha256, jobKey: declaredJob.key, runnerKey, event: run.event, matrixKey,
+          declaredMatrix: declaredJob.matrix, caller: call === null ? null : "workflow:" + call.workflowPath + "#jobs." + call.jobKey,
+          samples: new Map<string, Sample>(),
+        };
+        cohort.samples.set(JSON.stringify([run.runId, attempt]), { runId: run.runId, jobId: job.jobId, seconds });
+        cohorts.set(key, cohort);
       }
     }
   }
@@ -131,7 +129,8 @@ function uniqueJoined(values: readonly string[], separator: string): string {
 function groupByJob(cohorts: Iterable<Cohort>): Map<string, JobCohorts> {
   const groups = new Map<string, JobCohorts>();
   for (const cohort of cohorts) {
-    const key = cohort.workflowPath + "|" + cohort.workflowHash + "|" + cohort.jobKey;
+    const called = cohort.caller !== null;
+    const key = JSON.stringify([cohort.workflowPath, cohort.workflowHash, cohort.jobKey, called]);
     const existing = groups.get(key);
     if (existing === undefined) {
       groups.set(key, {
@@ -139,6 +138,7 @@ function groupByJob(cohorts: Iterable<Cohort>): Map<string, JobCohorts> {
         workflowHash: cohort.workflowHash,
         jobKey: cohort.jobKey,
         declaredMatrix: cohort.declaredMatrix,
+        called,
         cohorts: [cohort],
       });
     } else {
@@ -157,8 +157,8 @@ function groupByJob(cohorts: Iterable<Cohort>): Map<string, JobCohorts> {
 function aggregateJob(group: JobCohorts): JobAggregate | null {
   const measured: { readonly cohort: Cohort; readonly p95: number; readonly minutes: number }[] = [];
   for (const cohort of group.cohorts) {
-    if (cohort.samples.length < CD005_CANDIDATE_COHORT) continue;
-    const p95 = nearestRankP95(cohort.samples.map((sample) => sample.seconds));
+    if (cohort.samples.size < CD005_CANDIDATE_COHORT) continue;
+    const p95 = nearestRankP95(Array.from(cohort.samples.values(), (sample) => sample.seconds));
     if (p95 === null) continue;
     measured.push({ cohort, p95, minutes: recommendedMinutes(p95) });
   }
@@ -167,14 +167,14 @@ function aggregateJob(group: JobCohorts): JobAggregate | null {
   for (const entry of measured) {
     if (entry.minutes > slowest.minutes || (entry.minutes === slowest.minutes && entry.p95 > slowest.p95)) slowest = entry;
   }
-  const totalSamples = group.cohorts.reduce((total, cohort) => total + cohort.samples.length, 0);
+  const totalSamples = group.cohorts.reduce((total, cohort) => total + cohort.samples.size, 0);
   const matrixKeys = [...new Set(group.cohorts.map((cohort) => cohort.matrixKey))].sort();
   const observedMatrixKeys = new Set(matrixKeys);
   const declaredLegs = group.declaredMatrix === null ? [null] : expandMatrix(group.declaredMatrix);
   // An absent leg has zero successful samples, even when collection was complete.
   const allLegsObserved = declaredLegs !== null && declaredLegs.length > 0
     && declaredLegs.every((values) => observedMatrixKeys.has(values === null ? "" : JSON.stringify(values)));
-  const cohortReady = allLegsObserved && group.cohorts.every((cohort) => cohort.samples.length >= CD005_MIN_COHORT);
+  const cohortReady = allLegsObserved && group.cohorts.every((cohort) => cohort.samples.size >= CD005_MIN_COHORT);
   return {
     qualifying: measured.map((entry) => entry.cohort),
     totalSamples,
@@ -190,7 +190,7 @@ function aggregateJob(group: JobCohorts): JobAggregate | null {
 function sampleRefs(cohorts: readonly Cohort[], limit: number): string[] {
   const refs: string[] = [];
   for (const cohort of cohorts) {
-    for (const sample of cohort.samples) {
+    for (const sample of cohort.samples.values()) {
       if (refs.length >= limit) return refs;
       refs.push("run:" + sample.runId + "#job:" + sample.jobId);
     }
@@ -214,6 +214,7 @@ function recommendationIndex(history: HistoryBundle): Map<string, Cd005Evidence>
   if (cached !== undefined) return cached;
   const index = new Map<string, Cd005Evidence>();
   for (const group of groupByJob(collectCohorts(history).values()).values()) {
+    if (group.called) continue;
     const aggregate = aggregateJob(group);
     // Recheck at plan time too: previously stored findings may predate this gate.
     if (aggregate === null || !aggregate.cohortReady) continue;
@@ -239,6 +240,46 @@ export function cd005Recommendations(
   return evidence === undefined ? [] : [evidence];
 }
 
+const COMPLETE_DEFINITIONS = new WeakMap<HistoryBundle, ReadonlySet<string>>();
+
+function completeDefinitions(history: HistoryBundle): ReadonlySet<string> {
+  const cached = COMPLETE_DEFINITIONS.get(history);
+  if (cached !== undefined) return cached;
+  const complete = new Set<string>();
+  COMPLETE_DEFINITIONS.set(history, complete);
+  if (history.coverage.history.status === "unavailable" || history.coverage.history.reasons.some((reason) =>
+    reason === "RUN_COLLECTION_INCOMPLETE" || reason === "RUN_PAGINATION_CHANGED")) return complete;
+  const missingJobs = new Set<string>();
+  const incompletePaths = new Set<string>();
+  const runsById = new Map(history.runs.map((run) => [run.runId, run]));
+  for (const scope of history.missingScopes) {
+    if (scope.family !== "jobs") continue;
+    const run = scope.runId === null ? undefined : runsById.get(scope.runId);
+    if (run !== undefined) missingJobs.add(run.runId);
+    else if (scope.path !== null) incompletePaths.add(scope.path);
+    else return complete;
+  }
+
+  const incompleteDefinitions = new Set<string>();
+  for (const run of history.runs) {
+    if (run.definition === null || run.definitionResolution !== "resolved") incompletePaths.add(run.workflowPath);
+    else if (run.definitionEvidence === undefined || missingJobs.has(run.runId)) {
+      incompleteDefinitions.add(run.workflowPath + "|" + run.definition.sha256);
+    }
+  }
+  for (const run of history.runs) {
+    if (run.definition === null || incompletePaths.has(run.workflowPath)) continue;
+    const key = run.workflowPath + "|" + run.definition.sha256;
+    if (!incompleteDefinitions.has(key)) complete.add(key);
+  }
+  return complete;
+}
+
+export function hasCompleteTimeoutEvidence(history: HistoryBundle, workflowPath: string, workflowHash: string, jobKey: string): boolean {
+  return completeDefinitions(history).has(workflowPath + "|" + workflowHash)
+    && cd005Recommendations(history, workflowPath, workflowHash, jobKey).length > 0;
+}
+
 function evaluateCd005(context: RuleContext): RuleEvaluation {
   const inputHash = historyInputHash(context, RULE_ID);
   if (context.history === undefined || context.mode !== "history") {
@@ -247,7 +288,16 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
   const composition = composeCoverage(context.coverage, RULE_ID);
   if (composition.level === "skip") return skipped(inputHash, composition.reasons);
 
-  const cohorts = collectCohorts(context.history);
+  const quality = context.quality;
+  const cohorts = collectCohorts(context.history, quality);
+  if (quality !== undefined) {
+    quality("cohorts", cohorts.size);
+    for (const cohort of cohorts.values()) {
+      quality("uniqueSamples", cohort.samples.size);
+      if (cohort.samples.size >= CD005_CANDIDATE_COHORT) quality("cohortsAtLeast5");
+      if (cohort.samples.size >= CD005_MIN_COHORT) quality("cohortsAtLeast20");
+    }
+  }
 
   // The current definition and job are looked up by their cohort key once per
   // evaluation instead of scanning context.workflows for every cohort.
@@ -268,12 +318,12 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
   const findings: Finding[] = [];
   for (const group of groupByJob(cohorts.values()).values()) {
     const aggregate = aggregateJob(group);
-    if (aggregate === null) continue;
+    if (aggregate === null) { quality?.("COHORT_BELOW_5"); continue; }
     const definitionKey = group.workflowPath + "|" + group.workflowHash;
     const definition = definitions.get(definitionKey) ?? null;
-    if (definition === null) continue;
+    if (definition === null) { quality?.("CURRENT_WORKFLOW_DEFINITION_NOT_MATCHED"); continue; }
     const job = definitionJobs.get(definitionKey + "|" + group.jobKey);
-    if (job === undefined) continue;
+    if (job === undefined) { quality?.("CURRENT_JOB_NOT_MATCHED"); continue; }
     const state: JobState = {
       timeoutMinutes: job.timeoutMinutes,
       timeoutPresent: job.timeoutRange !== null,
@@ -286,23 +336,33 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
     // Never raise a literal: keep an equal or smaller value, and propose only a
     // reduction when the existing literal is above the recommendation. A literal
     // below 1 is invalid, so it is left alone rather than raised (rules.md:170-172).
-    if (existingMinutes !== null && (existingMinutes < 1 || existingMinutes <= recommendation)) continue;
+    if (existingMinutes !== null && (existingMinutes < 1 || existingMinutes <= recommendation)) {
+      quality?.("EXISTING_TIMEOUT_EXCLUDED");
+      continue;
+    }
     const reductionMinutes = existingMinutes !== null ? existingMinutes : null;
 
     const cohortReady = aggregate.cohortReady;
     const excess = group.cohorts.some((cohort) =>
-      cohort.samples.some((sample) => sample.seconds > recommendation * 60));
+      Array.from(cohort.samples.values()).some((sample) => sample.seconds > recommendation * 60));
 
     const blockers: string[] = [];
+    if (group.called) blockers.push("CALLED_WORKFLOW_TIMEOUT_REVIEW_ONLY");
     if (!cohortReady) blockers.push("COHORT_BELOW_20");
+    if (cohortReady && !group.called && !hasCompleteTimeoutEvidence(context.history, group.workflowPath, group.workflowHash, group.jobKey)) {
+      blockers.push("TIMEOUT_JOB_EVIDENCE_INCOMPLETE");
+    }
     if (state.timeoutPresent && state.timeoutMinutes === null) blockers.push("EXPRESSION_TIMEOUT_REPORT_ONLY");
     if (state.risky) blockers.push("DEPLOY_OR_MIGRATION_JOB");
     if (excess) blockers.push("RECOMMENDATION_BELOW_SAMPLE");
     if (composition.level !== "full") blockers.push("COVERAGE_" + composition.level.toUpperCase());
     const writeComposition = composeCoverage(context.coverage, RULE_ID, { editedJobEvidenceComplete: cohortReady });
     const eligible = cohortReady && blockers.length === 0 && writeComposition.writeAllowed && !state.timeoutPresent;
+    if (cohortReady) quality?.("candidatesWithEveryCohortAtLeast20");
+    if (quality !== undefined) for (const reason of blockers) quality(reason);
 
     const sampleIds = sampleRefs(group.cohorts, 10);
+    const callers = [...new Set(group.cohorts.flatMap((cohort) => cohort.caller === null ? [] : [cohort.caller]))].sort();
     const title =
       reductionMinutes !== null
         ? "Job " + group.jobKey + " caps at " + reductionMinutes + " minutes; p95 is " + p95.toFixed(1) + " s"
@@ -310,7 +370,8 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
           ? "Job " + group.jobKey + " has an expression timeout; p95 is " + p95.toFixed(1) + " s"
           : "Job " + group.jobKey + " has no timeout; p95 is " + p95.toFixed(1) + " s";
     const proposal =
-      reductionMinutes !== null
+      group.called ? "Review the timeout in the called workflow together with its callers."
+      : reductionMinutes !== null
         ? "The existing timeout-minutes: " + reductionMinutes + " would be reduced to " + recommendation + " minutes."
         : state.timeoutPresent
           ? "The timeout is an expression, so CI Diet reports only and proposes no literal."
@@ -336,7 +397,7 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
           p95.toFixed(1) + " s. " + proposal + " " + cohortFacts,
         // The localized text describes one cohort, so an aggregated job, a
         // reduction, or an expression timeout keeps the canonical English text.
-        ...(state.timeoutPresent || group.cohorts.length > 1
+        ...(group.called || state.timeoutPresent || group.cohorts.length > 1
           ? {}
           : {
               message: {
@@ -355,8 +416,9 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
               },
             }),
         evidenceLevel: cohortReady ? "observed" : "inferred",
-        patchability: eligible ? "eligible" : "review-only",
-        evidenceRefs: ["workflow:" + group.workflowPath + "#jobs." + group.jobKey + ".timeout-minutes", ...sampleIds],
+        patchability: eligible && quality === undefined ? "eligible" : "review-only",
+        target: { ruleId: RULE_ID, jobKey: job.key, range: job.timeoutRange ?? job.keyRange },
+        evidenceRefs: ["workflow:" + group.workflowPath + "#jobs." + group.jobKey + ".timeout-minutes", ...callers, ...sampleIds],
         assumptions: [
           "Only successful samples in the same workflow definition hash, job key, runner labels, matrix, and event share a cohort.",
           "Display names are mapped back to the YAML job key; unresolved jobs never seed a cohort.",
@@ -373,6 +435,7 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
           runnerKey: aggregate.runnerKey,
           event: aggregate.event,
           sampleCount: n,
+          ...(group.called ? { callers } : {}),
           matrix: aggregate.matrixKeys.length === 1 && aggregate.matrixKeys[0] === "" ? null : aggregate.matrixKeys,
         },
       }),

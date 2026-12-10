@@ -7,16 +7,16 @@ test("upgrades explicit legacy opt-outs and adds proven rules without changing a
   const raw = { preflightEnabled: false, networkEnabled: false, localApplyEnabled: false,
     rules: ["CD003", "CD001"], stateDir: "custom", billingEnabled: false, storageReportDays: 21 };
   const next = migratePluginDefaults(raw);
-  assert.deepEqual(next, { stateDir: "custom", storageReportDays: 21, preflightEnabled: true, networkEnabled: true, localApplyEnabled: true,
+  assert.deepEqual(next, { stateDir: "custom", storageReportDays: 21, preflightEnabled: false, networkEnabled: true, localApplyEnabled: true,
     rules: ["CD001", "CD002", "CD004", "CD006", "CD008", "CD003"], defaultsRevision: DEFAULTS_REVISION });
   assert.equal(raw.networkEnabled, false, "does not mutate the input");
 });
 
-test("revision two preserves later opt-outs and migrates only legacy account defaults", () => {
+test("revision three preserves opt-outs and migrates only legacy account defaults", () => {
   const raw = { defaultsRevision: 1, preflightEnabled: false, networkEnabled: false,
     localApplyEnabled: false, rules: ["CD008"], billingEnabled: true, billingIncludedMinutes: 2000 };
   const next = migratePluginDefaults(raw);
-  assert.deepEqual(next, { defaultsRevision: DEFAULTS_REVISION, preflightEnabled: false, networkEnabled: false,
+  assert.deepEqual(next, { defaultsRevision: DEFAULTS_REVISION, preflightEnabled: false, preflightBlocking: false, networkEnabled: false,
     localApplyEnabled: false, rules: ["CD008"], billingIncludedMinutes: 2000, billingAccountMinutesUsed: 0 });
   assert.equal(migratePluginDefaults(next), next);
   const absent = migratePluginDefaults({ defaultsRevision: 1, billingEnabled: false });
@@ -28,6 +28,13 @@ test("revision two preserves later opt-outs and migrates only legacy account def
   const cleared = migratePluginDefaults({ defaultsRevision: 1, billingEnabled: true, billingIncludedMinutes: null });
   assert.equal(cleared.billingIncludedMinutes, null, "explicit unknown is not replaced with zero");
   assert.equal(raw.billingEnabled, true, "original profile is untouched");
+});
+
+test("keeps enabled legacy blocking and explicit overrides, with advisory defaults for new profiles", () => {
+  assert.equal(migratePluginDefaults({ defaultsRevision: 2 }).preflightBlocking, true);
+  assert.equal(migratePluginDefaults({ defaultsRevision: 2, preflightEnabled: false }).preflightBlocking, false);
+  assert.equal(migratePluginDefaults({ defaultsRevision: 2, preflightBlocking: false }).preflightBlocking, false);
+  assert.equal(migratePluginDefaults({}).preflightBlocking ?? false, false);
 });
 
 test("records new installs and respects opt-outs after migration across reloads", () => {

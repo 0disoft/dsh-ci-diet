@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { systemClock } from "../core/support/clock.ts";
 import type { Clock } from "../core/support/clock.ts";
 import { RULE_IDS } from "../core/model/domain.ts";
@@ -9,28 +10,24 @@ import { runStaticScan } from "../core/scan/scan.ts";
 import { createLocalBinding, lookupGithubRemote, rootIdentityHash } from "../core/scan/binding.ts";
 import { discoverWorkflows } from "../core/scan/discover.ts";
 import { parseWorkflow } from "../core/workflow/parse.ts";
-import { syncRepositoryHistory } from "../core/history/sync.ts";
+import { collectWorkspaceHistory } from "../core/history/workspace-sync.ts";
 import { defaultStateDir } from "../core/state/paths.ts";
-import { buildHistoryReport } from "../core/analysis/report.ts";
+import { reportMode } from "../core/analysis/report.ts";
 import { buildDiagnostics, diagnosticsIncomplete } from "../core/analysis/diagnostics.ts";
-import { HISTORY_LOOKBACK_DAYS_MAX, HISTORY_LOOKBACK_DAYS_MIN, PROPOSED_RETENTION_DAYS, TIMEOUT_MINUTES_MAX, TIMEOUT_MINUTES_MIN } from "../core/policy/constants.ts";
-import { buildRequestedPlan } from "../core/patch/request-plan.ts";
+import { HISTORY_LOOKBACK_DAYS_MAX, HISTORY_LOOKBACK_DAYS_MIN, TIMEOUT_MINUTES_MAX, TIMEOUT_MINUTES_MIN } from "../core/policy/constants.ts";
+import { prepareWorkspacePlan, savePreparedPlan } from "../core/patch/workspace-plan.ts";
 import { renderEditDiff } from "../core/patch/diff.ts";
 import { sourceHashOf } from "../core/patch/plan.ts";
-import { claimsFromTokens } from "../core/patch/eligibility.ts";
+import { claimsFromTokens, isPatchRule } from "../core/patch/eligibility.ts";
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
 import { ConfigFileError, loadConfigFile } from "../core/config/load.ts";
 import type { Config } from "../core/contracts/schema.ts";
 import type { Coverage } from "../core/contracts/schema.ts";
-import type { HistoryBundle } from "../core/history/model.ts";
 import { GitHubError } from "../adapters/github/errors.ts";
 import { DeadlineExceededError } from "../core/support/deadline.ts";
 import { ContractViolationError } from "../core/contracts/validate.ts";
 import { ENGINE_VERSION } from "../core/version.ts";
 import { appliedBackupConfirmToken, PatchStore, StoreCorruptionError, StoreQuotaError } from "../core/patch/store.ts";
-import type { PlanMeta } from "../core/patch/store.ts";
-import { findFindingForRequest, targetReasons } from "../core/patch/target.ts";
-import type { PlanRequest } from "../core/patch/target.ts";
 import { approvePlan, approvalConfirmation } from "../core/patch/approval.ts";
 import { applyPlan, resolveWorkflowFile, revertChange } from "../core/patch/apply.ts";
 import { renderHtmlReport } from "../core/report/html.ts";
@@ -39,7 +36,20 @@ import { resolveRequestedLocale } from "../shared/i18n/host.ts";
 import { createTranslator } from "../shared/i18n/index.ts";
 import { compareCommand } from "./compare.ts";
 import { measureCommand } from "./measure.ts";
+import { reviewCommand } from "./review.ts";
+import { billingCommand } from "./billing.ts";
+import { collectionWindow, collectPortfolio, MAX_PORTFOLIO_CHECKOUTS } from "./portfolio.ts";
+import { parseHistoryInstant, validCollectionWindow } from "../core/history/window.ts";
+import { renderPortfolio } from "../core/report/portfolio.ts";
+import { readPortfolioCollection, runPortfolioCollection } from "../core/portfolio/collect.ts";
+import { comparePortfolioPeriods } from "../core/portfolio/comparison.ts";
+import { COLLECTION_ID, collectionId, loadPortfolioProfile, portfolioProfile, previousPortfolioWindow } from "../core/portfolio/profile.ts";
+import { comparePrWorkflows } from "../core/analysis/pr-check.ts";
+import { prCheckAnnotations, prCheckSummary } from "../core/report/pr-check.ts";
 import type { Locale, MessageKey } from "../shared/i18n/index.ts";
+
+import { EXIT_OK, EXIT_USAGE, EXIT_SCHEMA, EXIT_INCOMPLETE, EXIT_INVARIANT, EXIT_NONCE, EXIT_BACKUP, EXIT_STORAGE, EXIT_CANCELLED } from "./exit.ts";
+import { outputContract, outputJson, type OutputContract } from "./output.ts";
 
 /** Output sink used by the CLI; process streams by default, buffers in tests. */
 export interface CliOutput {
@@ -76,15 +86,6 @@ function writeOut(text: string): void { context.stdout.write(text); }
 function writeErr(text: string): void { context.stderr.write(text); }
 function now(): Date { return context.clock.now(); }
 
-const EXIT_OK = 0;
-const EXIT_USAGE = 1;
-const EXIT_SCHEMA = 2;
-const EXIT_INCOMPLETE = 3;
-const EXIT_INVARIANT = 4;
-const EXIT_NONCE = 5;
-const EXIT_BACKUP = 6;
-const EXIT_STORAGE = 7;
-const EXIT_CANCELLED = 130;
 /** Time a cancelled command gets to finish its journal or kill its child before a forced exit. */
 const CANCEL_GRACE_MS = 5_000;
 
@@ -98,6 +99,8 @@ export function cancelAction(deferred: boolean, waiting: boolean): CancelAction 
 
 interface Options {
   readonly command: string;
+  readonly contract: OutputContract | null;
+  readonly reviewQuality: boolean;
   readonly cwd: string;
   readonly json: boolean;
   readonly out: string | null;
@@ -123,7 +126,20 @@ interface Options {
   readonly subject: string;
   readonly claims: readonly string[];
   readonly report: string | null;
-  readonly format: "text" | "json" | "html";
+  readonly format: "text" | "json" | "html" | "github";
+  readonly checkouts: readonly string[];
+  readonly portfolioFrom: string | null;
+  readonly portfolioTo: string | null;
+  readonly portfolioMaxAgeHours: number | null;
+  readonly portfolioProfilePath: string | null;
+  readonly portfolioResumeId: string | null;
+  readonly portfolioCollectionId: string | null;
+  readonly portfolioComparePrevious: boolean;
+  readonly portfolioRequestLimit: number | null;
+  readonly base: string | null;
+  readonly head: string | null;
+  readonly prCheckJsonOut: string | null;
+  readonly failOnNew: boolean;
   readonly appliedBackups: boolean;
   readonly config: Config;
 }
@@ -142,6 +158,8 @@ function parseArgs(argv: readonly string[]): Options {
   let command = "";
   let cwd = context.cwd;
   let json = false;
+  let contract: OutputContract | null = null;
+  let reviewQuality = false;
   let outPath: string | null = null;
   let rules: readonly RuleId[] | null = null;
   let requireComplete = false;
@@ -166,7 +184,15 @@ function parseArgs(argv: readonly string[]): Options {
   let subject = "local-user";
   let claims: readonly string[] = [];
   let report: string | null = null;
-  let format: "text" | "json" | "html" = "text";
+  let format: Options["format"] = "text";
+  const checkouts: string[] = [];
+  let portfolioFrom: string | null = null, portfolioTo: string | null = null, portfolioMaxAgeHours: number | null = null;
+  let portfolioProfilePath: string | null = null, portfolioResumeId: string | null = null, portfolioCollectionId: string | null = null;
+  let portfolioComparePrevious = false;
+  let portfolioRequestLimit: number | null = null;
+  let base: string | null = null, head: string | null = null;
+  let prCheckJsonOutPath: string | null = null;
+  let failOnNew = false;
   let appliedBackups = false;
 
   const takeValue = (index: number, flag: string): string => {
@@ -184,8 +210,51 @@ function parseArgs(argv: readonly string[]): Options {
       version = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--contract") {
+      try { contract = outputContract(takeValue(index, arg)); }
+      catch (error) { throw new UsageError((error as Error).message); }
+      index += 1;
+    } else if (arg === "--quality") {
+      reviewQuality = true;
     } else if (arg === "--network") {
       network = true;
+    } else if (arg === "--fail-on-new") {
+      failOnNew = true;
+    } else if (arg === "--profile") {
+      portfolioProfilePath = takeValue(index, arg);
+      index += 1;
+    } else if (arg === "--resume" || arg === "--collection") {
+      const value = takeValue(index, arg);
+      if (!COLLECTION_ID.test(value)) throw new UsageError("INVALID_VALUE:" + arg);
+      if (arg === "--resume") portfolioResumeId = value;
+      else portfolioCollectionId = value;
+      index += 1;
+    } else if (arg === "--compare-previous") {
+      portfolioComparePrevious = true;
+    } else if (arg === "--request-limit") {
+      const value = Number(takeValue(index, arg));
+      if (!Number.isSafeInteger(value) || value < 1 || value > 100_000) throw new UsageError("INVALID_VALUE:" + arg);
+      portfolioRequestLimit = value;
+      index += 1;
+    } else if (arg === "--checkout") {
+      checkouts.push(takeValue(index, "--checkout"));
+      index += 1;
+    } else if (arg === "--from" || arg === "--to") {
+      const parsed = parseHistoryInstant(takeValue(index, arg));
+      if (parsed === null) throw new UsageError("INVALID_VALUE:" + arg);
+      if (arg === "--from") portfolioFrom = parsed;
+      else portfolioTo = parsed;
+      index += 1;
+    } else if (arg === "--max-age-hours") {
+      const value = Number(takeValue(index, arg));
+      if (!Number.isSafeInteger(value) || value < 1 || value > 720) throw new UsageError("INVALID_VALUE:" + arg);
+      portfolioMaxAgeHours = value;
+      index += 1;
+    } else if (arg === "--base" || arg === "--head") {
+      const value = takeValue(index, arg);
+      if (arg === "--base") base = value;
+      else head = value;
+      index += 1;
     } else if (arg === "--require-complete") {
       requireComplete = true;
     } else if (arg === "--applied-backups") {
@@ -195,6 +264,9 @@ function parseArgs(argv: readonly string[]): Options {
       index += 1;
     } else if (arg === "--out") {
       outPath = takeValue(index, "--out");
+      index += 1;
+    } else if (arg === "--json-out") {
+      prCheckJsonOutPath = takeValue(index, "--json-out");
       index += 1;
     } else if (arg === "--lang") {
       lang = takeValue(index, "--lang");
@@ -279,7 +351,7 @@ function parseArgs(argv: readonly string[]): Options {
     } else if (arg === "--format") {
       const value = takeValue(index, "--format");
       index += 1;
-      if (value !== "text" && value !== "json" && value !== "html") throw new UsageError("INVALID_VALUE:--format");
+      if (value !== "text" && value !== "json" && value !== "html" && value !== "github") throw new UsageError("INVALID_VALUE:--format");
       format = value;
     } else if (arg.startsWith("-")) {
       throw new UsageError("UNKNOWN_FLAG:" + arg);
@@ -290,14 +362,23 @@ function parseArgs(argv: readonly string[]): Options {
     }
   }
 
+  if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || base !== null || head !== null || prCheckJsonOutPath !== null))
+    || (command !== "portfolio" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
+      || portfolioProfilePath !== null || portfolioResumeId !== null || portfolioCollectionId !== null || portfolioComparePrevious
+      || portfolioRequestLimit !== null))) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
+  if (contract !== null && (!["scan", "sync", "report", "portfolio", "pr-check"].includes(command) || format === "html")) {
+    throw new UsageError("INCOMPATIBLE_OUTPUT_CONTRACT");
+  }
   const effectiveCwd = resolve(context.cwd, cwd);
   const out = outPath === null ? null : resolve(effectiveCwd, outPath);
   const stateDir = stateDirPath === null ? null : resolve(effectiveCwd, stateDirPath);
   return {
     command,
+    contract,
+    reviewQuality,
     cwd: effectiveCwd,
     config: configPath === null ? DEFAULT_CONFIG : loadConfigFile(resolve(effectiveCwd, configPath)),
-    json,
+    json: json || contract !== null && format !== "github",
     out,
     rules,
     requireComplete,
@@ -322,6 +403,19 @@ function parseArgs(argv: readonly string[]): Options {
     claims,
     report,
     format,
+    checkouts: checkouts.map((path) => resolve(effectiveCwd, path)),
+    portfolioFrom,
+    portfolioTo,
+    portfolioMaxAgeHours,
+    portfolioProfilePath: portfolioProfilePath === null ? null : resolve(effectiveCwd, portfolioProfilePath),
+    portfolioResumeId,
+    portfolioCollectionId,
+    portfolioComparePrevious,
+    portfolioRequestLimit,
+    base,
+    head,
+    prCheckJsonOut: prCheckJsonOutPath === null ? null : resolve(effectiveCwd, prCheckJsonOutPath),
+    failOnNew,
     appliedBackups,
   };
 }
@@ -366,7 +460,7 @@ function writeAtomically(path: string, content: string): void {
 
 function isIncomplete(coverage: Coverage): boolean {
   for (const axis of ["history", "workflowDefinitions", "changedFiles", "protectionRules", "retentionPolicy"] as const) {
-    if (coverage[axis].status !== "complete") return true;
+    if (coverage[axis].status !== "complete" && !coverage[axis].reasons.includes("NOT_REQUESTED")) return true;
   }
   return false;
 }
@@ -421,7 +515,7 @@ function scan(options: Options, locale: Locale): number {
   lines.push(t("cli.scan.staticNote"));
   if (options.out !== null) lines.push(t("cli.scan.written", { path: resolve(context.cwd, options.out) }));
 
-  reportText(JSON.stringify(report, null, 2) + "\n", options, lines);
+  reportText(outputJson("report", report, options.contract), options, lines);
 
   for (const warning of warnings) writeErr(warning + "\n");
   if (options.requireComplete && isIncomplete(report.coverage)) {
@@ -476,12 +570,16 @@ async function sync(options: Options, locale: Locale): Promise<number> {
   const config: Config = billing === null ? baseConfig : { ...baseConfig, billing };
 
   const showProgress = context.stderr.isTTY === true && !options.json;
+  const stateDir = stateDirOf(options);
+  const checkpoint = new PatchStore(stateDir, config.storage).syncCheckpoint(discovery.root, owner + "/" + repository, config.storage.cacheDays);
   let progressPrinted = false;
-  const syncResult = await syncRepositoryHistory({
+  const { synced: syncResult, binding, history, report } = await collectWorkspaceHistory(discovery.root, workflows, {
     enabledRules: options.rules ?? undefined,
+    reviewQuality: options.reviewQuality,
     owner,
     repo: repository,
     config,
+    checkpoint,
     now: now(),
     ...(context.signal === undefined ? {} : { signal: context.signal }),
     ...(showProgress
@@ -496,30 +594,21 @@ async function sync(options: Options, locale: Locale): Promise<number> {
           },
         }
       : {}),
-  });
+  }, generatedAt);
   if (progressPrinted) writeErr("\r" + " ".repeat(72) + "\r");
-  const history = syncResult.history;
-  const upgraded = createLocalBinding(discovery.root, generatedAt, { repositoryFullName: history.repositoryFullName });
-  const built = buildHistoryReport({
-    binding: upgraded.binding,
-    workflows,
-    history,
-    config,
-    generatedAt,
-    ...(options.rules === null ? {} : { enabledRules: options.rules }),
-  });
-  const report = built.report;
 
-  // A cancelled sync must not leave a partial snapshot behind.
+  // Cancellation may save completed cache entries, but never a report snapshot.
   context.signal?.throwIfAborted();
-  const store = openStore(stateDirOf(options), locale, options.config.storage);
+  const store = openStore(stateDir, locale, options.config.storage);
   // Binding, history, and report are one logical snapshot: when an older sync
   // finishes last, none of the three replaces the newer state.
-  const historyStored = store.saveHistorySnapshot(upgraded.binding, history, report);
+  const historyStored = store.saveHistorySnapshot(binding, history, report);
   if (!historyStored) writeErr(t("cli.sync.snapshotSkipped") + "\n");
 
   const lines: string[] = [];
-  lines.push(t("cli.sync.root", { name: history.repositoryFullName, root: upgraded.binding.workspaceRoot }));
+  lines.push(t("cli.sync.root", { name: history.repositoryFullName, root: binding.workspaceRoot }));
+  const { attempts, definitions, commits } = syncResult.reused;
+  if (attempts + definitions + commits > 0) lines.push(t("cli.sync.reused", { attempts, definitions, commits }));
   lines.push(
     t("cli.sync.window", {
       runs: history.runs.length,
@@ -547,7 +636,7 @@ async function sync(options: Options, locale: Locale): Promise<number> {
   lines.push(t("cli.sync.note"));
   if (options.out !== null) lines.push(t("cli.sync.written", { path: resolve(context.cwd, options.out) }));
 
-  reportText(JSON.stringify(report, null, 2) + "\n", options, lines);
+  reportText(outputJson("report", report, options.contract), options, lines);
 
   if (options.requireComplete && isIncomplete(report.coverage)) {
     writeErr(t("cli.scan.incomplete") + "\n");
@@ -557,118 +646,48 @@ async function sync(options: Options, locale: Locale): Promise<number> {
 }
 
 
-function pickWorkflowPath(options: Options, available: readonly string[]): string {
-  if (options.workflow !== null) {
-    const path = options.workflow.replace(/\\/g, "/");
-    if (!available.includes(path)) throw new UsageError("INVALID_VALUE:--workflow");
-    return path;
-  }
-  if (available.length === 1 && available[0] !== undefined) return available[0];
-  throw new UsageError("MISSING_VALUE:--workflow");
-}
-
 async function planCommand(options: Options, locale: Locale): Promise<number> {
   const t = createTranslator(locale);
-  const stateDir = stateDirOf(options);
-  const store = options.rule === "CD006" ? openStore(stateDir, locale, options.config.storage) : existsSync(stateDir) ? openStore(stateDir, locale, options.config.storage) : null;
-  if (store === null) {
-    writeErr(t("cli.plan.syncRequired") + "\n");
-    return EXIT_USAGE;
-  }
-  const plannedAt = now();
-  const cacheScan = options.rule === "CD006"
-    ? runStaticScan({ workspaceRoot: options.cwd, enabledRules: ["CD006"], maxWorkflowBytes: options.config.storage.workflowMaxBytes, generatedAt: plannedAt.toISOString() })
-    : null;
-  const root = realpathSync(options.cwd);
-  const existing = store.findBindingByRoot(root);
-  const current = existing ?? createLocalBinding(root, plannedAt.toISOString()).binding;
-  const report = cacheScan?.report ?? store.latestReportForBinding(current.bindingId);
-  if (report === null) {
-    writeErr(t("cli.plan.syncRequired") + "\n");
-    return EXIT_USAGE;
-  }
-  const binding = cacheScan?.binding ?? store.readBinding(report.bindingId) ?? current;
-  if (cacheScan !== null) store.saveBinding(binding);
   const rule = options.rule;
-  if (rule !== "CD001" && rule !== "CD005" && rule !== "CD006" && rule !== "CD008") {
+  if (rule === null || !isPatchRule(rule)) {
     writeErr(t("cli.plan.ruleRequired") + "\n");
     return EXIT_USAGE;
   }
-  const discovery = discoverWorkflows(binding.workspaceRoot, { maxBytes: options.config.storage.workflowMaxBytes });
-  const requestedPath = options.workflow === null ? null : options.workflow.replace(/\\/g, "/");
-  const oversized = discovery.skipped.find((entry) => entry.reason === "WORKFLOW_TOO_LARGE"
-    && (requestedPath === null || entry.path === requestedPath));
-  if (oversized !== undefined && (requestedPath !== null || discovery.workflows.length === 0)) {
-    writeErr(t("cli.plan.workflowTooLarge") + "\n");
-    return EXIT_USAGE;
-  }
-  const workflowPath = pickWorkflowPath(options, discovery.workflows.map((file) => file.path));
-  const file = discovery.workflows.find((entry) => entry.path === workflowPath);
-  if (file === undefined) {
+  const stateDir = stateDirOf(options);
+  if (rule !== "CD006" && !existsSync(stateDir)) {
     writeErr(t("cli.plan.syncRequired") + "\n");
     return EXIT_USAGE;
   }
-  const workflow = parseWorkflow(file.path, file.text);
-  if (workflow.parseError !== null || workflow.unsupported.length > 0) {
-    writeErr(t("cli.plan.unsupported") + "\n");
-    return EXIT_USAGE;
-  }
-
-  const historyJson: HistoryBundle | null = store.readLatestHistory(binding.bindingId);
-  if (historyJson === null && rule !== "CD006") {
-    writeErr(t("cli.plan.syncRequired") + "\n");
-    return EXIT_USAGE;
-  }
-
-  const request: PlanRequest = {
+  const store = openStore(stateDir, locale, options.config.storage);
+  const requested = prepareWorkspacePlan(store, {
+    root: realpathSync(options.cwd),
+    config: options.config,
     rule,
+    workflowPath: options.workflow,
     jobKey: options.job,
-    stepIndex: (rule === "CD008" || rule === "CD006") ? options.step : null,
+    stepIndex: options.step,
     minutes: options.minutes,
-    retentionDays: PROPOSED_RETENTION_DAYS,
-  };
-  const candidates = report.findings.filter((entry) => entry.ruleId === rule && entry.workflowPath === workflowPath);
-  const chosenFinding = findFindingForRequest(candidates, request);
-  if (chosenFinding === null) {
-    writeErr(t("cli.plan.notTarget", { rule, target: options.job ?? "workflow" }) + "\n");
-    writeErr("  - FINDING_NOT_FOUND\n");
-    return EXIT_INCOMPLETE;
-  }
-  const targetProblems = targetReasons({
-    finding: chosenFinding,
-    request,
-    history: historyJson,
-    workflowText: file.text,
-    workflow,
-  });
-  if (targetProblems.length > 0) {
-    writeErr(t("cli.plan.notEligible", { rule }) + "\n");
-    for (const problem of targetProblems) writeErr("  - " + problem + "\n");
-    if (targetProblems.includes("WORKFLOW_HASH_MISMATCH")) writeErr(t("cli.plan.staleEvidence") + "\n");
-    return EXIT_INCOMPLETE;
-  }
-
-  const requested = buildRequestedPlan({
-    binding,
-    workflow,
-    text: file.text,
-    rule,
-    allowedRules: options.config.apply.allowedRules,
-    jobKey: options.job,
-    stepIndex: (rule === "CD008" || rule === "CD006") ? options.step : null,
-    minutes: options.minutes,
-    finding: chosenFinding,
-    coverage: report.coverage,
     claims: claimsFromTokens(options.claims),
-    history: historyJson,
     evidenceRef: "cli:plan:" + rule,
     issuedBy: { channel: "human-cli", subjectId: options.subject },
-    now: plannedAt,
-    policyMaxAgeSeconds: options.config.apply.policyMaxAgeSeconds,
-    attestationTtlSeconds: options.config.apply.attestationMaxAgeDays * 24 * 60 * 60,
+    now: now(),
   });
   if (!requested.ok) {
     switch (requested.blocker) {
+      case "REPORT_REQUIRED":
+      case "HISTORY_REQUIRED":
+        writeErr(t("cli.plan.syncRequired") + "\n");
+        return EXIT_USAGE;
+      case "WORKFLOW_REQUIRED":
+        throw new UsageError("MISSING_VALUE:--workflow");
+      case "WORKFLOW_NOT_FOUND":
+        throw new UsageError("INVALID_VALUE:--workflow");
+      case "WORKFLOW_TOO_LARGE":
+        writeErr(t("cli.plan.workflowTooLarge") + "\n");
+        return EXIT_USAGE;
+      case "WORKFLOW_UNSUPPORTED":
+        writeErr(t("cli.plan.unsupported") + "\n");
+        return EXIT_USAGE;
       case "EXISTING_CONCURRENCY":
         writeErr(t("cli.plan.existingConcurrency") + "\n");
         return EXIT_USAGE;
@@ -681,25 +700,27 @@ async function planCommand(options: Options, locale: Locale): Promise<number> {
       case "RULE_NOT_ALLOWED":
         writeErr(t("cli.plan.ruleNotAllowed", { rule }) + "\n");
         return EXIT_USAGE;
+      case "TARGET_REJECTED":
       case "NOT_ELIGIBLE":
-        writeErr(t("cli.plan.notEligible", { rule }) + "\n");
+        writeErr((requested.reasons.includes("FINDING_NOT_FOUND")
+          ? t("cli.plan.notTarget", { rule, target: options.job ?? "workflow" })
+          : t("cli.plan.notEligible", { rule })) + "\n");
         for (const reason of requested.reasons) writeErr("  - " + reason + "\n");
+        if (requested.reasons.includes("WORKFLOW_HASH_MISMATCH")) writeErr(t("cli.plan.staleEvidence") + "\n");
         return EXIT_INCOMPLETE;
       default:
         writeErr((requested.reasons[0] ?? requested.blocker) + "\n");
         return EXIT_INCOMPLETE;
     }
   }
-  store.saveAttestation(requested.attestation);
-  const plan = requested.plan;
-  const meta: PlanMeta = { coverageWriteAllowed: true, reportId: cacheScan === null ? report.reportId : null };
-  store.savePlan(plan, meta);
+  const plan = savePreparedPlan(store, requested);
+  const { binding, workflowPath, text } = requested;
 
   const lines: string[] = [];
-  lines.push(t("cli.plan.created", { plan: plan.planId, workflow: file.path, rule }));
-  lines.push(t("cli.plan.target", { path: join(binding.workspaceRoot, file.path) }));
+  lines.push(t("cli.plan.created", { plan: plan.planId, workflow: workflowPath, rule }));
+  lines.push(t("cli.plan.target", { path: join(binding.workspaceRoot, workflowPath) }));
   lines.push(t("cli.plan.diff"));
-  for (const diffLine of renderEditDiff(file.text, plan.payload.edits)) {
+  for (const diffLine of renderEditDiff(text, plan.payload.edits)) {
     const marker = diffLine.kind === "removed" ? "- " : diffLine.kind === "added" ? "+ " : "  ";
     lines.push(marker + diffLine.text);
   }
@@ -882,10 +903,15 @@ function reportCommand(options: Options, locale: Locale): number {
   }
   const store = openStore(stateDir, locale, options.config.storage);
   const root = realpathSync(options.cwd);
-  const currentBinding = store.findBindingByRoot(root);
-  const report = options.report === null
-    ? (currentBinding === null ? null : store.latestReportForBinding(currentBinding.bindingId))
-    : store.readReport(options.report);
+  let report;
+  if (options.report === null || options.report === "history" || options.report === "static") {
+    const binding = store.reports.findReportBindingByRoot(root);
+    report = binding === null ? null
+      : options.report === "history" ? store.reports.currentHistoryReportForBinding(binding.bindingId)
+        : options.report === "static" ? store.latestStaticReportForBinding(binding.bindingId) : store.latestReportForBinding(binding.bindingId);
+  } else {
+    report = store.readReport(options.report);
+  }
   if (report === null) {
     writeErr(t("cli.report.none") + "\n");
     return EXIT_USAGE;
@@ -902,11 +928,11 @@ function reportCommand(options: Options, locale: Locale): number {
     return EXIT_OK;
   }
   if (format === "json") {
-    const json = JSON.stringify(report, null, 2) + "\n";
+    const json = outputJson("report", report, options.contract);
     if (options.out === null) writeOut(json);
     else {
       writeAtomically(options.out, json);
-      writeOut(t("cli.report.written", { path: resolve(context.cwd, options.out) }) + "\n");
+      if (options.contract === null) writeOut(t("cli.report.written", { path: resolve(context.cwd, options.out) }) + "\n");
     }
     return EXIT_OK;
   }
@@ -921,11 +947,19 @@ function reportCommand(options: Options, locale: Locale): number {
     name: binding?.repositoryFullName ?? report.bindingId,
     at: report.generatedAt,
   }));
+  lines.push(t("report.mode.label") + " · " + t(reportMode(report) === "history" ? "report.mode.history" : "report.mode.static"));
   lines.push(t("cli.report.metrics", {
     observed: observed.status === "known" ? String(observed.value) + "s" : observed.status,
     modeled: modeled.status === "known" ? String(modeled.value) + " min" : modeled.status,
     price: price.status === "known" ? String(price.value) : price.status,
   }));
+  if (reportMode(report) === "history") {
+    for (const key of ["queueSeconds", "executionSpanSeconds", "criticalPathWorkSeconds"] as const) {
+      const metric = report.metrics[key];
+      lines.push(t(`metric.${key}` as const) + " · " + (metric.value === null ? t("metric.unknown") : metric.value + " s")
+        + " · " + metric.basis + (metric.reason === null ? "" : " · " + metric.reason));
+    }
+  }
   if (report.findings.length === 0) lines.push(t("cli.scan.noFindings"));
   else {
     for (const finding of report.findings) lines.push(t("cli.scan.finding", { rule: finding.ruleId, title: localizedFinding(finding, locale).title }));
@@ -1090,9 +1124,91 @@ function pruneCommand(options: Options, locale: Locale): number {
   return EXIT_OK;
 }
 
+async function portfolioCommand(options: Options): Promise<number> {
+  const { portfolioResumeId: resumeId, portfolioCollectionId: readId, portfolioProfilePath: profilePath,
+    portfolioFrom: from, portfolioTo: to, portfolioRequestLimit: requestLimit } = options;
+  const byId = resumeId !== null || readId !== null;
+  const collects = options.network || resumeId !== null;
+  if (options.repo !== null || options.accountMinutesUsed !== null || options.includedMinutes !== null
+    || (collects && options.portfolioMaxAgeHours !== null) || (!collects && (options.days !== null || options.rules !== null))
+    || (profilePath !== null && (options.checkouts.length > 0 || options.days !== null || options.rules !== null))
+    || (byId && (profilePath !== null || options.checkouts.length > 0 || from !== null || to !== null
+      || options.days !== null || options.rules !== null || options.portfolioMaxAgeHours !== null))
+    || (readId !== null && collects) || (resumeId !== null && !options.network)
+    || (requestLimit !== null && !collects)) throw new UsageError("INCOMPATIBLE_PORTFOLIO_OPTIONS");
+  if ((from === null) !== (to === null)) throw new UsageError("PORTFOLIO_WINDOW_REQUIRES_FROM_AND_TO");
+
+  const currentTime = now();
+  const window = from === null || to === null ? undefined : { from, to };
+  if (window !== undefined && (Date.parse(window.from) >= Date.parse(window.to) || options.days !== null
+    || options.portfolioMaxAgeHours !== null)) throw new UsageError("INVALID_PORTFOLIO_WINDOW");
+  const stateDir = stateDirOf(options);
+  const config = options.days === null ? options.config
+    : { ...options.config, history: { ...options.config.history, lookbackDays: options.days } };
+  const state = new PatchStore(stateDir, config.storage);
+  if (!byId && profilePath === null && (options.checkouts.length < 1 || options.checkouts.length > MAX_PORTFOLIO_CHECKOUTS)) {
+    throw new UsageError("PORTFOLIO_REQUIRES_1_TO_" + MAX_PORTFOLIO_CHECKOUTS + "_CHECKOUTS");
+  }
+  const profile = byId ? undefined : profilePath === null
+    ? portfolioProfile({ paths: options.checkouts, config, rules: options.rules ?? undefined }) : loadPortfolioProfile(profilePath, config);
+  const launch = { stateDir, now: currentTime, signal: context.signal, requestLimit: requestLimit ?? undefined,
+    onCollection: (id: string) => writeErr("Portfolio collection " + id + "\n") };
+  const chosenWindow = !byId && collects
+    ? window ?? collectionWindow(currentTime, profile!.config.history.lookbackDays) : window;
+  if (!byId && collects && !validCollectionWindow(chosenWindow!, currentTime)) throw new UsageError("INVALID_HISTORY_COLLECTION_WINDOW");
+  const chosenId = readId ?? (profile !== undefined && profilePath !== null && window !== undefined && !collects
+    ? collectionId(profile, window) : null);
+  if (options.portfolioComparePrevious && chosenId === null && !collects) throw new UsageError("PORTFOLIO_COMPARISON_REQUIRES_COLLECTION");
+  const saved = resumeId !== null ? await runPortfolioCollection({ ...launch, resumeId })
+    : collects ? await runPortfolioCollection({ ...launch, profile: profile!, window: chosenWindow! })
+      : chosenId !== null ? readPortfolioCollection(state, chosenId, currentTime) : null;
+  const portfolio = saved?.report ?? await collectPortfolio({ paths: profile!.paths, stateDir, network: false,
+    now: currentTime, config: profile!.config, window, maxAgeHours: options.portfolioMaxAgeHours ?? undefined, signal: context.signal });
+  const periodComparison = options.portfolioComparePrevious && saved !== null ? (() => {
+    const previousWindow = previousPortfolioWindow(saved.collection.window);
+    const id = collectionId(saved.collection.profile, previousWindow);
+    const previous = state.portfolio.read(id) === null ? null : readPortfolioCollection(state, id, currentTime).report;
+    return comparePortfolioPeriods(portfolio, previous, previousWindow, id);
+  })() : undefined;
+  const report = periodComparison === undefined ? portfolio : { ...portfolio, periodComparison };
+  const rendered = options.json || options.format === "json" ? outputJson("portfolio", report, options.contract)
+    : renderPortfolio(report, options.format === "html" ? "html" : "text");
+  if (options.out === null) writeOut(rendered);
+  else writeAtomically(options.out, rendered);
+  return options.requireComplete && (!report.complete || periodComparison?.previousComplete === false) ? EXIT_INCOMPLETE : EXIT_OK;
+}
+
+function prCheckCommand(options: Options): number {
+  if (options.base === null) throw new UsageError("PR_CHECK_BASE_REQUIRED");
+  if (options.network || options.format === "html" || (options.json && options.format === "github")
+    || (options.format === "github" && options.contract !== null && options.prCheckJsonOut === null)
+    || (options.prCheckJsonOut !== null && (options.format !== "github" || options.prCheckJsonOut === options.out))) {
+    throw new UsageError("INCOMPATIBLE_PR_CHECK_OPTIONS");
+  }
+  const report = comparePrWorkflows({ workspaceRoot: options.cwd, base: options.base, head: options.head ?? "HEAD",
+    generatedAt: now().toISOString(), enabledRules: options.rules ?? undefined,
+    maxWorkflowBytes: options.config.storage.workflowMaxBytes });
+  if (options.format === "github") {
+    if (options.prCheckJsonOut !== null) writeAtomically(options.prCheckJsonOut, outputJson("pr-check", report, options.contract));
+    writeOut(prCheckAnnotations(report));
+    const summary = prCheckSummary(report, true);
+    const summaryPath = context.env.GITHUB_STEP_SUMMARY;
+    if (summaryPath !== undefined && summaryPath !== "") appendFileSync(summaryPath, summary);
+    if (options.out !== null) writeAtomically(options.out, summary);
+  } else {
+    const rendered = options.json || options.format === "json" ? outputJson("pr-check", report, options.contract) : prCheckSummary(report);
+    if (options.out === null) writeOut(rendered);
+    else writeAtomically(options.out, rendered);
+  }
+  if (report.base.commit === null || report.head.commit === null || (options.requireComplete && !report.complete)) return EXIT_INCOMPLETE;
+  return options.failOnNew && report.introduced.length > 0 ? EXIT_INVARIANT : EXIT_OK;
+}
+
 const HELP_KEYS: Record<string, MessageKey> = {
   scan: "cli.usage",
   sync: "cli.sync.help",
+  portfolio: "cli.portfolio.help",
+  "pr-check": "cli.prCheck.help",
   plan: "cli.plan.help",
   approve: "cli.approve.help",
   apply: "cli.apply.help",
@@ -1127,7 +1243,7 @@ function mapError(error: unknown, t: ReturnType<typeof createTranslator>): numbe
     writeErr(t("error.SCHEMA_INVALID") + " " + profileError + "\n");
     return EXIT_SCHEMA;
   }
-  if (error instanceof ContractViolationError || error instanceof StoreCorruptionError) {
+  if (error instanceof ContractViolationError || error instanceof StoreCorruptionError || error instanceof ConfigFileError) {
     writeErr(t("error.SCHEMA_INVALID") + " " + error.message + "\n");
     return EXIT_SCHEMA;
   }
@@ -1149,7 +1265,7 @@ function mapError(error: unknown, t: ReturnType<typeof createTranslator>): numbe
       // gh echoes multi-line diagnostics; keep the explanation on one bounded line.
       writeErr("  " + error.detail.replace(/\s+/g, " ").slice(0, 400) + "\n");
     }
-    return EXIT_USAGE;
+    return error.code === "RATE_LIMITED" ? EXIT_INCOMPLETE : EXIT_USAGE;
   }
   if (error instanceof Error && error.name === "AbortError") {
     writeErr(t("cli.cancelled") + "\n");
@@ -1189,6 +1305,8 @@ export async function executeCli(argv: readonly string[], overrides: Partial<Cli
 
 export async function main(argv: readonly string[]): Promise<number> {
   if (argv[0] === "measure") return measureCommand(argv.slice(1), context);
+  if (argv[0] === "review") return reviewCommand(argv.slice(1), context);
+  if (argv[0] === "billing") return billingCommand(argv.slice(1), context);
   if (argv[0] === "compare") return compareCommand(argv.slice(1), context);
   let options: Options;
   try {
@@ -1221,6 +1339,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   try {
     if (options.command === "scan") return scan(options, locale);
     if (options.command === "sync") return await sync(options, locale);
+    if (options.command === "portfolio") return await portfolioCommand(options);
+    if (options.command === "pr-check") return prCheckCommand(options);
     if (options.command === "plan") return await planCommand(options, locale);
     if (options.command === "approve") return approveCommand(options, locale);
     if (options.command === "apply") return await applyCommand(options, locale);
@@ -1237,12 +1357,22 @@ export async function main(argv: readonly string[]): Promise<number> {
   return EXIT_USAGE;
 }
 
-const invokedDirectly = process.argv[1] !== undefined && /(?:^|[\\/])cli(?:[\\/]index)?\.[cm]?[jt]s$/.test(process.argv[1]);
-if (invokedDirectly) {
+// npm links its executable name to this module. Compare real paths so that
+// the CLI runs through that link while imports remain free of CLI side effects.
+function invokedDirectly(entry: string | undefined): boolean {
+  if (entry === undefined) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly(process.argv[1])) {
   const argv = process.argv.slice(2);
   // Mutating commands finish their journal and network commands kill their gh
   // child before leaving. Everything else stops once the signal is forwarded.
-  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "sync" || arg === "compare" || arg === "measure");
+  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "sync" || arg === "compare" || arg === "measure" || arg === "portfolio");
   const controller = new AbortController();
   let interrupted = false;
   let graceTimer: NodeJS.Timeout | null = null;

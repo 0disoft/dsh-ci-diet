@@ -1,0 +1,1253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ci-diet:output:1",
+  "title": "CI Diet CLI output contract v1",
+  "description": "Versioned CLI envelopes. Register ci-diet.schema.json (urn:ci-diet:schema:2) before validating.",
+  "x-exit-codes": {
+    "success": 0,
+    "usageOrFailure": 1,
+    "invalidSchema": 2,
+    "incomplete": 3,
+    "policyOrRecovery": 4,
+    "invalidApproval": 5,
+    "backupUnavailable": 6,
+    "storageQuota": 7,
+    "cancelled": 130
+  },
+  "type": "object",
+  "properties": {
+    "contractVersion": {"const": 1},
+    "kind": {"enum": ["report", "portfolio", "pr-check", "measurement", "measurement-selection"]},
+    "view": {"enum": ["full", "summary"]},
+    "data": {"type": "object"}
+  },
+  "required": ["contractVersion", "kind", "view", "data"],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {"const": "report"},
+        "view": {"const": "full"},
+        "data": {"$ref": "urn:ci-diet:schema:2#/$defs/AnalysisReport"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "report"},
+        "view": {"const": "summary"},
+        "data": {"$ref": "#/$defs/reportSummary"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "portfolio"},
+        "view": {"const": "full"},
+        "data": {"$ref": "#/$defs/portfolioFull"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "portfolio"},
+        "view": {"const": "summary"},
+        "data": {"$ref": "#/$defs/portfolioSummary"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "pr-check"},
+        "view": {"const": "full"},
+        "data": {"$ref": "#/$defs/prFull"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "pr-check"},
+        "view": {"const": "summary"},
+        "data": {"$ref": "#/$defs/prSummary"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "measurement"},
+        "view": {"const": "full"},
+        "data": {"$ref": "#/$defs/measurementFull"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "measurement"},
+        "view": {"const": "summary"},
+        "data": {"$ref": "#/$defs/measurementSummary"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "measurement-selection"},
+        "view": {"const": "full"},
+        "data": {"$ref": "#/$defs/selectionFull"}
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "measurement-selection"},
+        "view": {"const": "summary"},
+        "data": {"$ref": "#/$defs/selectionSummary"}
+      }
+    }
+  ],
+  "$defs": {
+    "window": {
+      "type": "object",
+      "properties": {
+        "from": {"type": "string", "format": "date-time"},
+        "to": {"type": "string", "format": "date-time"}
+      },
+      "required": ["from", "to"],
+      "additionalProperties": false
+    },
+    "ruleCounts": {
+      "type": "object",
+      "properties": {
+        "CD001": {"type": "integer", "minimum": 0},
+        "CD002": {"type": "integer", "minimum": 0},
+        "CD003": {"type": "integer", "minimum": 0},
+        "CD004": {"type": "integer", "minimum": 0},
+        "CD005": {"type": "integer", "minimum": 0},
+        "CD006": {"type": "integer", "minimum": 0},
+        "CD008": {"type": "integer", "minimum": 0}
+      },
+      "required": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"],
+      "additionalProperties": false
+    },
+    "reportMetric": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "known"},
+            "value": {
+              "anyOf": [
+                {"type": "integer", "minimum": 0},
+                {"type": "string", "pattern": "^[0-9]+\\.([0-9]{3}|[0-9]{6})$"}
+              ]
+            }
+          },
+          "required": ["status", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"status": {"enum": ["unknown", "not_applicable"]}, "value": {"type": "null"}},
+          "required": ["status", "value"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "reportSummary": {
+      "type": "object",
+      "properties": {
+        "engineVersion": {"type": "string"},
+        "generatedAt": {"type": "string", "format": "date-time"},
+        "mode": {"enum": ["static", "history"]},
+        "provenance": {"enum": ["observed", "synthetic"]},
+        "window": {"anyOf": [{"$ref": "#/$defs/window"}, {"type": "null"}]},
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "history": {"enum": ["complete", "partial", "unavailable"]},
+            "workflowDefinitions": {"enum": ["complete", "partial", "unavailable"]},
+            "changedFiles": {"enum": ["complete", "partial", "unavailable"]},
+            "protectionRules": {"enum": ["complete", "partial", "unavailable"]},
+            "retentionPolicy": {"enum": ["complete", "partial", "unavailable"]}
+          },
+          "required": [
+            "history",
+            "workflowDefinitions",
+            "changedFiles",
+            "protectionRules",
+            "retentionPolicy"
+          ],
+          "additionalProperties": false
+        },
+        "findings": {"$ref": "#/$defs/ruleCounts"},
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"$ref": "#/$defs/reportMetric"},
+            "candidateRemovableSeconds": {"$ref": "#/$defs/reportMetric"},
+            "modeledRoundedMinutes": {"$ref": "#/$defs/reportMetric"},
+            "listPriceUsd": {"$ref": "#/$defs/reportMetric"},
+            "estimatedMarginalUsd": {"$ref": "#/$defs/reportMetric"},
+            "actualBilledUsd": {"$ref": "#/$defs/reportMetric"},
+            "queueSeconds": {"$ref": "#/$defs/reportMetric"},
+            "executionSpanSeconds": {"$ref": "#/$defs/reportMetric"},
+            "criticalPathWorkSeconds": {"$ref": "#/$defs/reportMetric"},
+            "estimatedUserWaitReductionSeconds": {"$ref": "#/$defs/reportMetric"}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "listPriceUsd",
+            "estimatedMarginalUsd",
+            "actualBilledUsd",
+            "queueSeconds",
+            "executionSpanSeconds",
+            "criticalPathWorkSeconds",
+            "estimatedUserWaitReductionSeconds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "engineVersion",
+        "generatedAt",
+        "mode",
+        "provenance",
+        "window",
+        "coverage",
+        "findings",
+        "metrics"
+      ],
+      "additionalProperties": false
+    },
+    "prSide": {
+      "type": "object",
+      "properties": {
+        "ref": {"type": "string"},
+        "commit": {"anyOf": [{"type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"}, {"type": "null"}]}
+      },
+      "required": ["ref", "commit"],
+      "additionalProperties": true
+    },
+    "prCandidate": {
+      "type": "object",
+      "properties": {
+        "key": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "findingId": {"type": "string"},
+        "ruleId": {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]},
+        "file": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "title": {"type": "string"}
+      },
+      "required": ["key", "findingId", "ruleId", "file", "line", "title"],
+      "additionalProperties": true
+    },
+    "prGap": {
+      "type": "object",
+      "properties": {
+        "side": {"enum": ["base", "head"]},
+        "workflowPath": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "resource": {"type": "string"},
+        "reason": {"type": "string"},
+        "rule": {
+          "anyOf": [
+            {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]},
+            {"type": "null"}
+          ]
+        },
+        "hint": {"type": "string"}
+      },
+      "required": ["side", "workflowPath", "resource", "reason", "rule"],
+      "additionalProperties": true
+    },
+    "prFull": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {"const": 1},
+        "engineVersion": {"type": "string"},
+        "generatedAt": {"type": "string", "format": "date-time"},
+        "repository": {"type": "string"},
+        "base": {"$ref": "#/$defs/prSide"},
+        "head": {"$ref": "#/$defs/prSide"},
+        "rules": {
+          "type": "array",
+          "items": {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]}
+        },
+        "complete": {"type": "boolean"},
+        "unchangedCount": {"type": "integer", "minimum": 0},
+        "introduced": {"type": "array", "items": {"$ref": "#/$defs/prCandidate"}},
+        "unverified": {"type": "array", "items": {"$ref": "#/$defs/prCandidate"}},
+        "gaps": {"type": "array", "items": {"$ref": "#/$defs/prGap"}}
+      },
+      "required": [
+        "schemaVersion",
+        "engineVersion",
+        "generatedAt",
+        "repository",
+        "base",
+        "head",
+        "rules",
+        "complete",
+        "unchangedCount",
+        "introduced",
+        "unverified",
+        "gaps"
+      ],
+      "additionalProperties": true
+    },
+    "prSummary": {
+      "type": "object",
+      "properties": {
+        "engineVersion": {"type": "string"},
+        "generatedAt": {"type": "string", "format": "date-time"},
+        "complete": {"type": "boolean"},
+        "baseAvailable": {"type": "boolean"},
+        "headAvailable": {"type": "boolean"},
+        "unchangedCount": {"type": "integer", "minimum": 0},
+        "introduced": {"$ref": "#/$defs/ruleCounts"},
+        "unverified": {"$ref": "#/$defs/ruleCounts"},
+        "gapCount": {"type": "integer", "minimum": 0}
+      },
+      "required": [
+        "engineVersion",
+        "generatedAt",
+        "complete",
+        "baseAvailable",
+        "headAvailable",
+        "unchangedCount",
+        "introduced",
+        "unverified",
+        "gapCount"
+      ],
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string"},
+        "apiVersion": {"type": "string"},
+        "runTimeField": {"type": "string"},
+        "workflows": {"type": "string"},
+        "events": {"type": "string"},
+        "attempts": {"type": "string"},
+        "limits": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "maxRuns": {"type": "integer", "minimum": 0},
+                "maxRequests": {"type": "integer", "minimum": 0}
+              },
+              "required": ["maxRuns", "maxRequests"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "scopeEvidence": {"enum": ["legacy", "recorded"]}
+      },
+      "required": ["source", "apiVersion", "runTimeField", "workflows", "events", "attempts"],
+      "additionalProperties": true
+    },
+    "portfolioMetrics": {
+      "type": "object",
+      "properties": {
+        "observedRunnerSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "candidateRemovableSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "queueSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "executionSpanSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "criticalPathWorkSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "estimatedUserWaitReductionSeconds": {"$ref": "urn:ci-diet:schema:2#/$defs/SecondsMetric"},
+        "listPriceUsd": {"$ref": "urn:ci-diet:schema:2#/$defs/UsdMetric"},
+        "estimatedMarginalUsd": {"$ref": "urn:ci-diet:schema:2#/$defs/UsdMetric"},
+        "actualBilledUsd": {"$ref": "urn:ci-diet:schema:2#/$defs/UsdMetric"},
+        "modeledRoundedMinutes": {"$ref": "urn:ci-diet:schema:2#/$defs/CountMetric"}
+      },
+      "required": [
+        "observedRunnerSeconds",
+        "candidateRemovableSeconds",
+        "queueSeconds",
+        "executionSpanSeconds",
+        "criticalPathWorkSeconds",
+        "estimatedUserWaitReductionSeconds",
+        "listPriceUsd",
+        "estimatedMarginalUsd",
+        "actualBilledUsd",
+        "modeledRoundedMinutes"
+      ],
+      "additionalProperties": true
+    },
+    "portfolioRow": {
+      "type": "object",
+      "properties": {
+        "repository": {"type": "string"},
+        "checkout": {"type": "string"},
+        "repositoryId": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "reportId": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "bindingId": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "window": {"anyOf": [{"$ref": "#/$defs/window"}, {"type": "null"}]},
+        "runCount": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "coverage": {"anyOf": [{"$ref": "urn:ci-diet:schema:2#/$defs/Coverage"}, {"type": "null"}]},
+        "requestBudget": {"anyOf": [{"$ref": "urn:ci-diet:schema:2#/$defs/BudgetLedger"}, {"type": "null"}]},
+        "metrics": {"anyOf": [{"$ref": "#/$defs/portfolioMetrics"}, {"type": "null"}]},
+        "ruleVersions": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ruleId": {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]},
+                  "ruleVersion": {"type": "string"}
+                },
+                "required": ["ruleId", "ruleVersion"],
+                "additionalProperties": true
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "analysisScope": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "collectionScope": {"anyOf": [{"$ref": "#/$defs/scope"}, {"type": "null"}]},
+        "pricingSnapshotHash": {"anyOf": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, {"type": "null"}]},
+        "pricingSnapshotId": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "findings": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]},
+              "additionalProperties": {"type": "integer", "minimum": 0}
+            },
+            {"type": "null"}
+          ]
+        },
+        "comparisonBlockers": {"type": "array", "items": {"type": "string"}},
+        "coverageGaps": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "timingSamples": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "queueSeconds": {"type": "integer", "minimum": 0},
+                "executionSpanSeconds": {"type": "integer", "minimum": 0},
+                "criticalPathWorkSeconds": {"type": "integer", "minimum": 0}
+              },
+              "required": ["queueSeconds", "executionSpanSeconds", "criticalPathWorkSeconds"],
+              "additionalProperties": true
+            },
+            {"type": "null"}
+          ]
+        },
+        "collectionState": {"enum": ["pending", "failed", "partial", "complete", "duplicate"]},
+        "reviews": {
+          "type": "object",
+          "properties": {
+            "valid": {"type": "integer", "minimum": 0},
+            "false_positive": {"type": "integer", "minimum": 0},
+            "deferred": {"type": "integer", "minimum": 0},
+            "unreviewed": {"type": "integer", "minimum": 0}
+          },
+          "required": ["valid", "false_positive", "deferred", "unreviewed"],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "repository",
+        "checkout",
+        "repositoryId",
+        "reportId",
+        "bindingId",
+        "window",
+        "runCount",
+        "coverage",
+        "requestBudget",
+        "metrics",
+        "ruleVersions",
+        "analysisScope",
+        "collectionScope",
+        "pricingSnapshotHash",
+        "pricingSnapshotId",
+        "findings",
+        "comparisonBlockers",
+        "coverageGaps",
+        "warnings",
+        "timingSamples"
+      ],
+      "additionalProperties": true
+    },
+    "aggregateNumber": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "included": {"type": "array", "items": {"type": "string"}},
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {"type": "string"},
+              "reasons": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["repository", "reasons"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["value", "included", "excluded"],
+      "additionalProperties": true
+    },
+    "aggregateUsd": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "included": {"type": "array", "items": {"type": "string"}},
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {"type": "string"},
+              "reasons": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["repository", "reasons"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["value", "included", "excluded"],
+      "additionalProperties": true
+    },
+    "timingFull": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "included": {"type": "array", "items": {"type": "string"}},
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repository": {"type": "string"},
+              "reasons": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["repository", "reasons"],
+            "additionalProperties": true
+          }
+        },
+        "observedRuns": {"type": "integer", "minimum": 0},
+        "comparedRuns": {"type": "integer", "minimum": 0}
+      },
+      "required": ["value", "included", "excluded", "observedRuns", "comparedRuns"],
+      "additionalProperties": true
+    },
+    "aggregateNumberSummary": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "includedRepositories": {"type": "integer", "minimum": 0},
+        "excludedRepositories": {"type": "integer", "minimum": 0}
+      },
+      "required": ["value", "includedRepositories", "excludedRepositories"],
+      "additionalProperties": false
+    },
+    "aggregateUsdSummary": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "includedRepositories": {"type": "integer", "minimum": 0},
+        "excludedRepositories": {"type": "integer", "minimum": 0}
+      },
+      "required": ["value", "includedRepositories", "excludedRepositories"],
+      "additionalProperties": false
+    },
+    "timingSummary": {
+      "type": "object",
+      "properties": {
+        "value": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "includedRepositories": {"type": "integer", "minimum": 0},
+        "excludedRepositories": {"type": "integer", "minimum": 0},
+        "observedRuns": {"type": "integer", "minimum": 0},
+        "comparedRuns": {"type": "integer", "minimum": 0}
+      },
+      "required": ["value", "includedRepositories", "excludedRepositories", "observedRuns", "comparedRuns"],
+      "additionalProperties": false
+    },
+    "portfolioWindowSelection": {
+      "type": "object",
+      "properties": {
+        "window": {"anyOf": [{"$ref": "#/$defs/window"}, {"type": "null"}]},
+        "mode": {"enum": ["automatic", "explicit", "collection"]},
+        "maxAgeHours": {"type": "integer", "minimum": 0},
+        "fresh": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
+        "completeRepositories": {"type": "integer", "minimum": 0},
+        "repositories": {"type": "integer", "minimum": 0},
+        "candidateCount": {"type": "integer", "minimum": 0},
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {"$ref": "#/$defs/window"},
+              "fresh": {"type": "boolean"},
+              "completeRepositories": {"type": "integer", "minimum": 0},
+              "repositories": {"type": "integer", "minimum": 0}
+            },
+            "required": ["window", "fresh", "completeRepositories", "repositories"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "window",
+        "mode",
+        "maxAgeHours",
+        "fresh",
+        "completeRepositories",
+        "repositories",
+        "candidateCount",
+        "alternatives"
+      ],
+      "additionalProperties": true
+    },
+    "portfolioCollection": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "repositories": {"type": "integer", "minimum": 0},
+        "completed": {"type": "integer", "minimum": 0},
+        "remaining": {"type": "integer", "minimum": 0},
+        "reusedRepositories": {"type": "integer", "minimum": 0},
+        "repositoryConcurrency": {"type": "integer", "minimum": 0},
+        "requests": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "limit": {"type": "integer", "minimum": 0},
+                "dispatchAttempts": {"type": "integer", "minimum": 0},
+                "remaining": {"type": "integer", "minimum": 0}
+              },
+              "required": ["limit", "dispatchAttempts", "remaining"],
+              "additionalProperties": true
+            },
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "repositories",
+        "completed",
+        "remaining",
+        "reusedRepositories",
+        "repositoryConcurrency",
+        "requests"
+      ],
+      "additionalProperties": true
+    },
+    "portfolioComparison": {
+      "type": "object",
+      "properties": {
+        "collectionScope": {"anyOf": [{"$ref": "#/$defs/scope"}, {"type": "null"}]},
+        "ruleVersions": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ruleId": {"enum": ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"]},
+                  "ruleVersion": {"type": "string"}
+                },
+                "required": ["ruleId", "ruleVersion"],
+                "additionalProperties": true
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "pricingSnapshot": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "contentHash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+              },
+              "required": ["id", "contentHash"],
+              "additionalProperties": true
+            },
+            {"type": "null"}
+          ]
+        },
+        "metricPolicies": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"type": "array", "items": {"type": "string"}},
+            "candidateRemovableSeconds": {"type": "array", "items": {"type": "string"}},
+            "modeledRoundedMinutes": {"type": "array", "items": {"type": "string"}},
+            "timings": {"type": "array", "items": {"type": "string"}},
+            "listPriceUsd": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "timings",
+            "listPriceUsd"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": ["collectionScope", "ruleVersions", "pricingSnapshot", "metricPolicies"],
+      "additionalProperties": true
+    },
+    "deltaNumberFull": {
+      "type": "object",
+      "properties": {
+        "current": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "previous": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "change": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "repositories": {"type": "array", "items": {"type": "string"}},
+        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      },
+      "required": ["current", "previous", "change", "repositories", "reason"],
+      "additionalProperties": true
+    },
+    "deltaNumberSummary": {
+      "type": "object",
+      "properties": {
+        "current": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "previous": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "change": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "comparableRepositories": {"type": "integer", "minimum": 0}
+      },
+      "required": ["current", "previous", "change", "comparableRepositories"],
+      "additionalProperties": false
+    },
+    "deltaUsdFull": {
+      "type": "object",
+      "properties": {
+        "current": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "previous": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "change": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "repositories": {"type": "array", "items": {"type": "string"}},
+        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      },
+      "required": ["current", "previous", "change", "repositories", "reason"],
+      "additionalProperties": true
+    },
+    "deltaUsdSummary": {
+      "type": "object",
+      "properties": {
+        "current": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "previous": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "change": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "comparableRepositories": {"type": "integer", "minimum": 0}
+      },
+      "required": ["current", "previous", "change", "comparableRepositories"],
+      "additionalProperties": false
+    },
+    "periodFull": {
+      "type": "object",
+      "properties": {
+        "previousCollectionId": {"type": "string"},
+        "previousAvailable": {"type": "boolean"},
+        "previousComplete": {"type": "boolean"},
+        "previousWindow": {"$ref": "#/$defs/window"},
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"$ref": "#/$defs/deltaNumberFull"},
+            "candidateRemovableSeconds": {"$ref": "#/$defs/deltaNumberFull"},
+            "modeledRoundedMinutes": {"$ref": "#/$defs/deltaNumberFull"},
+            "queueSeconds": {"$ref": "#/$defs/deltaNumberFull"},
+            "executionSpanSeconds": {"$ref": "#/$defs/deltaNumberFull"},
+            "criticalPathWorkSeconds": {"$ref": "#/$defs/deltaNumberFull"},
+            "listPriceUsd": {"$ref": "#/$defs/deltaUsdFull"}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "queueSeconds",
+            "executionSpanSeconds",
+            "criticalPathWorkSeconds",
+            "listPriceUsd"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "previousCollectionId",
+        "previousAvailable",
+        "previousComplete",
+        "previousWindow",
+        "metrics"
+      ],
+      "additionalProperties": true
+    },
+    "periodSummary": {
+      "type": "object",
+      "properties": {
+        "previousComplete": {"type": "boolean"},
+        "previousWindow": {"$ref": "#/$defs/window"},
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"$ref": "#/$defs/deltaNumberSummary"},
+            "candidateRemovableSeconds": {"$ref": "#/$defs/deltaNumberSummary"},
+            "modeledRoundedMinutes": {"$ref": "#/$defs/deltaNumberSummary"},
+            "queueSeconds": {"$ref": "#/$defs/deltaNumberSummary"},
+            "executionSpanSeconds": {"$ref": "#/$defs/deltaNumberSummary"},
+            "criticalPathWorkSeconds": {"$ref": "#/$defs/deltaNumberSummary"},
+            "listPriceUsd": {"$ref": "#/$defs/deltaUsdSummary"}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "queueSeconds",
+            "executionSpanSeconds",
+            "criticalPathWorkSeconds",
+            "listPriceUsd"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["previousComplete", "previousWindow", "metrics"],
+      "additionalProperties": false
+    },
+    "portfolioFull": {
+      "type": "object",
+      "properties": {
+        "engineVersion": {"type": "string"},
+        "generatedAt": {"type": "string", "format": "date-time"},
+        "window": {"anyOf": [{"$ref": "#/$defs/window"}, {"type": "null"}]},
+        "complete": {"type": "boolean"},
+        "schemaVersion": {"const": 1},
+        "windowSelection": {"$ref": "#/$defs/portfolioWindowSelection"},
+        "comparison": {"$ref": "#/$defs/portfolioComparison"},
+        "analysisScope": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "pricingSnapshotHash": {"anyOf": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, {"type": "null"}]},
+        "repositories": {"type": "array", "items": {"$ref": "#/$defs/portfolioRow"}},
+        "totals": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"$ref": "#/$defs/aggregateNumber"},
+            "candidateRemovableSeconds": {"$ref": "#/$defs/aggregateNumber"},
+            "modeledRoundedMinutes": {"$ref": "#/$defs/aggregateNumber"},
+            "listPriceUsd": {"$ref": "#/$defs/aggregateUsd"}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "listPriceUsd"
+          ],
+          "additionalProperties": true
+        },
+        "timings": {
+          "type": "object",
+          "properties": {
+            "queueSeconds": {"$ref": "#/$defs/timingFull"},
+            "executionSpanSeconds": {"$ref": "#/$defs/timingFull"},
+            "criticalPathWorkSeconds": {"$ref": "#/$defs/timingFull"}
+          },
+          "required": ["queueSeconds", "executionSpanSeconds", "criticalPathWorkSeconds"],
+          "additionalProperties": true
+        },
+        "collection": {"$ref": "#/$defs/portfolioCollection"},
+        "periodComparison": {"$ref": "#/$defs/periodFull"}
+      },
+      "required": [
+        "engineVersion",
+        "generatedAt",
+        "window",
+        "complete",
+        "schemaVersion",
+        "windowSelection",
+        "comparison",
+        "analysisScope",
+        "pricingSnapshotHash",
+        "repositories",
+        "totals",
+        "timings"
+      ],
+      "additionalProperties": true
+    },
+    "portfolioSummary": {
+      "type": "object",
+      "properties": {
+        "engineVersion": {"type": "string"},
+        "generatedAt": {"type": "string", "format": "date-time"},
+        "window": {"anyOf": [{"$ref": "#/$defs/window"}, {"type": "null"}]},
+        "complete": {"type": "boolean"},
+        "repositoryCount": {"type": "integer", "minimum": 0},
+        "totals": {
+          "type": "object",
+          "properties": {
+            "observedRunnerSeconds": {"$ref": "#/$defs/aggregateNumberSummary"},
+            "candidateRemovableSeconds": {"$ref": "#/$defs/aggregateNumberSummary"},
+            "modeledRoundedMinutes": {"$ref": "#/$defs/aggregateNumberSummary"},
+            "listPriceUsd": {"$ref": "#/$defs/aggregateUsdSummary"}
+          },
+          "required": [
+            "observedRunnerSeconds",
+            "candidateRemovableSeconds",
+            "modeledRoundedMinutes",
+            "listPriceUsd"
+          ],
+          "additionalProperties": false
+        },
+        "timings": {
+          "type": "object",
+          "properties": {
+            "queueSeconds": {"$ref": "#/$defs/timingSummary"},
+            "executionSpanSeconds": {"$ref": "#/$defs/timingSummary"},
+            "criticalPathWorkSeconds": {"$ref": "#/$defs/timingSummary"}
+          },
+          "required": ["queueSeconds", "executionSpanSeconds", "criticalPathWorkSeconds"],
+          "additionalProperties": false
+        },
+        "collection": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "completed": {"type": "integer", "minimum": 0},
+                "remaining": {"type": "integer", "minimum": 0},
+                "reusedRepositories": {"type": "integer", "minimum": 0}
+              },
+              "required": ["completed", "remaining", "reusedRepositories"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "periodComparison": {"anyOf": [{"$ref": "#/$defs/periodSummary"}, {"type": "null"}]}
+      },
+      "required": [
+        "engineVersion",
+        "generatedAt",
+        "window",
+        "complete",
+        "repositoryCount",
+        "totals",
+        "timings",
+        "collection",
+        "periodComparison"
+      ],
+      "additionalProperties": false
+    },
+    "phaseSummary": {
+      "type": "object",
+      "properties": {
+        "selectedRuns": {"type": "integer", "minimum": 0},
+        "successes": {"type": "integer", "minimum": 0},
+        "failures": {"type": "integer", "minimum": 0},
+        "otherConclusions": {"type": "integer", "minimum": 0},
+        "rerunAttempts": {"type": "integer", "minimum": 0},
+        "successRate": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "rerunRate": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "meanSuccessfulRunnerSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "medianSuccessfulRunnerSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "executionSpan": {
+          "type": "object",
+          "properties": {
+            "samples": {"type": "integer", "minimum": 0},
+            "medianSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
+          },
+          "required": ["samples", "medianSeconds"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "selectedRuns",
+        "successes",
+        "failures",
+        "otherConclusions",
+        "rerunAttempts",
+        "successRate",
+        "rerunRate",
+        "meanSuccessfulRunnerSeconds",
+        "medianSuccessfulRunnerSeconds",
+        "executionSpan"
+      ],
+      "additionalProperties": false
+    },
+    "effectRun": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "attempt": {"type": "integer", "minimum": 1},
+        "conclusion": {"type": "string"},
+        "workflowHash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "observation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "integer", "minimum": 0},
+                "attempt": {"type": "integer", "minimum": 0},
+                "repository": {"type": "string"},
+                "workflow": {"type": "string"},
+                "branch": {"type": "string"},
+                "event": {"type": "string"},
+                "jobs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {"type": "string"},
+                      "labels": {"type": "array", "items": {"type": "string"}},
+                      "seconds": {"type": "number", "minimum": 0}
+                    },
+                    "required": ["name", "labels", "seconds"],
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "required": ["id", "attempt", "repository", "workflow", "branch", "event", "jobs"],
+              "additionalProperties": true
+            },
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": ["id", "attempt", "conclusion", "workflowHash", "observation"],
+      "additionalProperties": true
+    },
+    "phaseFull": {
+      "type": "object",
+      "properties": {
+        "selectedRuns": {"type": "integer", "minimum": 0},
+        "successes": {"type": "integer", "minimum": 0},
+        "failures": {"type": "integer", "minimum": 0},
+        "otherConclusions": {"type": "integer", "minimum": 0},
+        "rerunAttempts": {"type": "integer", "minimum": 0},
+        "successRate": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "rerunRate": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "meanSuccessfulRunnerSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "medianSuccessfulRunnerSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/effectRun"}},
+        "reliabilitySamples": {"type": "integer", "minimum": 0},
+        "timingSamples": {"type": "integer", "minimum": 0},
+        "timingRunIds": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "observedExecutionSpan": {
+          "type": "object",
+          "properties": {
+            "samples": {"type": "integer", "minimum": 0},
+            "medianSeconds": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]}
+          },
+          "required": ["samples", "medianSeconds"],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "selectedRuns",
+        "successes",
+        "failures",
+        "otherConclusions",
+        "rerunAttempts",
+        "successRate",
+        "rerunRate",
+        "meanSuccessfulRunnerSeconds",
+        "medianSuccessfulRunnerSeconds",
+        "runs",
+        "reliabilitySamples",
+        "timingSamples",
+        "timingRunIds",
+        "observedExecutionSpan"
+      ],
+      "additionalProperties": true
+    },
+    "scenarioSummary": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"const": "unavailable"}},
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "known"},
+            "baselineSeconds": {"type": "number", "minimum": 0},
+            "scenarioSeconds": {"type": "number", "minimum": 0},
+            "reductionSeconds": {"type": "number"},
+            "pathChanged": {"type": "boolean"}
+          },
+          "required": ["status", "baselineSeconds", "scenarioSeconds", "reductionSeconds", "pathChanged"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "scenarioFull": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"const": "unavailable"}, "reason": {"type": "string"}},
+          "required": ["status", "reason"],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "known"},
+            "baselineCriticalPathWorkSeconds": {"type": "number", "minimum": 0},
+            "scenarioCriticalPathWorkSeconds": {"type": "number", "minimum": 0},
+            "reductionSeconds": {"type": "number"},
+            "pathChanged": {"type": "boolean"},
+            "baselineCriticalJobs": {"type": "array", "items": {"type": "object"}},
+            "scenarioCriticalJobs": {"type": "array", "items": {"type": "object"}},
+            "beforeSamples": {"type": "integer", "minimum": 0},
+            "afterSamples": {"type": "integer", "minimum": 0}
+          },
+          "required": [
+            "status",
+            "baselineCriticalPathWorkSeconds",
+            "scenarioCriticalPathWorkSeconds",
+            "reductionSeconds",
+            "pathChanged",
+            "baselineCriticalJobs",
+            "scenarioCriticalJobs",
+            "beforeSamples",
+            "afterSamples"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "measurementSummary": {
+      "type": "object",
+      "properties": {
+        "selection": {"enum": ["manual", "recommended"]},
+        "comparisonStatus": {"enum": ["verified-transition", "exploratory", "blocked"]},
+        "comparable": {"type": "boolean"},
+        "observedReductionSeconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "observedMedianReductionSeconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "actualBilledUsd": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "verifiedCausalSavings": {"type": "boolean"},
+        "before": {"$ref": "#/$defs/phaseSummary"},
+        "after": {"$ref": "#/$defs/phaseSummary"},
+        "blockerCount": {"type": "integer", "minimum": 0},
+        "criticalPathScenario": {"$ref": "#/$defs/scenarioSummary"}
+      },
+      "required": [
+        "selection",
+        "comparisonStatus",
+        "comparable",
+        "observedReductionSeconds",
+        "observedMedianReductionSeconds",
+        "actualBilledUsd",
+        "verifiedCausalSavings",
+        "before",
+        "after",
+        "blockerCount",
+        "criticalPathScenario"
+      ],
+      "additionalProperties": false
+    },
+    "measurementFull": {
+      "type": "object",
+      "properties": {
+        "selection": {"enum": ["manual", "recommended"]},
+        "comparisonStatus": {"enum": ["verified-transition", "exploratory", "blocked"]},
+        "comparable": {"type": "boolean"},
+        "observedReductionSeconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "observedMedianReductionSeconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "actualBilledUsd": {"anyOf": [{"type": "string", "pattern": "^-?[0-9]+\\.[0-9]{6}$"}, {"type": "null"}]},
+        "verifiedCausalSavings": {"type": "boolean"},
+        "schemaVersion": {"const": 5},
+        "changeId": {"type": "string"},
+        "planId": {"type": "string"},
+        "workflowPath": {"type": "string"},
+        "planDigest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "before": {"$ref": "#/$defs/phaseFull"},
+        "after": {"$ref": "#/$defs/phaseFull"},
+        "criticalPathScenario": {"$ref": "#/$defs/scenarioFull"},
+        "verified": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "comparisons": {"type": "array", "items": {"type": "object"}},
+        "cache": {"type": "array", "items": {"type": "object"}}
+      },
+      "required": [
+        "selection",
+        "comparisonStatus",
+        "comparable",
+        "observedReductionSeconds",
+        "observedMedianReductionSeconds",
+        "actualBilledUsd",
+        "verifiedCausalSavings",
+        "schemaVersion",
+        "changeId",
+        "planId",
+        "workflowPath",
+        "planDigest",
+        "before",
+        "after",
+        "criticalPathScenario",
+        "verified",
+        "blockers",
+        "warnings",
+        "comparisons",
+        "cache"
+      ],
+      "additionalProperties": true
+    },
+    "suggestedRun": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer", "minimum": 0},
+        "attempt": {"type": "integer", "minimum": 0},
+        "conclusion": {"type": "string"},
+        "createdAt": {"type": "string", "format": "date-time"},
+        "headSha": {"type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"}
+      },
+      "required": ["id", "attempt", "conclusion", "createdAt", "headSha"],
+      "additionalProperties": true
+    },
+    "selectionFull": {
+      "type": "object",
+      "properties": {
+        "state": {"enum": ["ready", "history-required", "no-comparable-samples"]},
+        "before": {"type": "array", "items": {"$ref": "#/$defs/suggestedRun"}},
+        "after": {"type": "array", "items": {"$ref": "#/$defs/suggestedRun"}},
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string"},
+              "phase": {"anyOf": [{"enum": ["before", "after"]}, {"type": "null"}]},
+              "reason": {"type": "string"}
+            },
+            "required": ["id", "phase", "reason"],
+            "additionalProperties": true
+          }
+        },
+        "excludedCount": {"type": "integer", "minimum": 0},
+        "scope": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "historyThrough": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+        "verified": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+      },
+      "required": [
+        "state",
+        "before",
+        "after",
+        "excluded",
+        "excludedCount",
+        "scope",
+        "historyThrough",
+        "verified"
+      ],
+      "additionalProperties": true
+    },
+    "selectionSummary": {
+      "type": "object",
+      "properties": {
+        "state": {"enum": ["ready", "history-required", "no-comparable-samples"]},
+        "beforeSamples": {"type": "integer", "minimum": 0},
+        "afterSamples": {"type": "integer", "minimum": 0},
+        "excludedCount": {"type": "integer", "minimum": 0}
+      },
+      "required": ["state", "beforeSamples", "afterSamples", "excludedCount"],
+      "additionalProperties": false
+    }
+  }
+}

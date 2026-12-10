@@ -23,7 +23,8 @@ function seconds(start: unknown, end: unknown): number {
 }
 
 /** Callers validate run metadata before/after; base comes from ownerRepoPath. */
-export async function collectAttemptJobs(base: string, runId: number, attempt: number, transport: GhTransport): Promise<JobObservation[]> {
+export async function collectAttemptJobs(base: string, runId: number, attempt: number, transport: GhTransport,
+  options: { includeStepConclusions?: boolean; includeTiming?: boolean } = {}): Promise<JobObservation[]> {
   integer(runId);
   integer(attempt);
   const collected: unknown[] = [];
@@ -62,12 +63,16 @@ export async function collectAttemptJobs(base: string, runId: number, attempt: n
     }
     if (job.conclusion !== "success" || job.status !== "completed") throw new Error("JOB_NOT_SUCCESSFUL");
     if (!Array.isArray(job.labels) || job.labels.length === 0 || !Array.isArray(job.steps)) throw new Error("INVALID_JOB_DATA");
-    const steps = job.steps.map((item) => {
+    const steps = job.steps.map((item): JobObservation["steps"][number] => {
       const step = record(item);
-      if (step.status !== "completed" || !["success", "skipped"].includes(String(step.conclusion))) throw new Error("STEP_NOT_SUCCESSFUL");
-      return { name: string(step.name), seconds: step.conclusion === "skipped" ? 0 : seconds(step.started_at, step.completed_at) };
+      const conclusion = step.conclusion;
+      if (step.status !== "completed" || (conclusion !== "success" && conclusion !== "skipped")) throw new Error("STEP_NOT_SUCCESSFUL");
+      return { name: string(step.name), seconds: conclusion === "skipped" ? 0 : seconds(step.started_at, step.completed_at),
+        ...(options.includeStepConclusions ? { conclusion } : {}) };
     });
-    jobs.push({ name: string(job.name), labels: job.labels.map(string), seconds: seconds(job.started_at, job.completed_at), steps });
+    const startedAt = string(job.started_at), completedAt = string(job.completed_at);
+    jobs.push({ name: string(job.name), labels: job.labels.map(string), seconds: seconds(startedAt, completedAt), steps,
+      ...(options.includeTiming ? { startedAt, completedAt } : {}) });
   }
   return jobs;
 }

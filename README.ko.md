@@ -16,16 +16,37 @@ CI Diet는 알파 단계의 CLI이자 DeepSeek Harness(DSH) 플러그인입니�
 
 ## 설치
 
-CLI는 Node `^22.19.0 || >=24.0.0`이 필요합니다. 현재 npm 릴리스는 `0.5.2`입니다.
+CLI는 Node `^22.19.0 || >=24.0.0`이 필요합니다.
 
 ```bash
-npm install --global dsh-ci-diet@0.5.2
+npm install --global dsh-ci-diet@0.19.0
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.5.2
+dsh plugin --profile web add dsh-ci-diet@0.19.0
 dsh --profile web
 ```
 
-플러그인은 DSH 도구와 **Settings → CI Diet**, **CI Diet 검토** 화면을 등록합니다. 설치만으로 저장소를 스캔하거나 러너 시간을 줄이거나 workflow를 수정하지 않습니다. 전역 CLI를 설치하지 않았다면 `ci-diet` 대신 `npx dsh-ci-diet@0.5.2`를 쓰면 됩니다.
+플러그인은 DSH 도구와 **Settings → CI Diet**, **CI Diet 검토** 화면을 등록합니다. 설치만으로 저장소를 스캔하거나 러너 시간을 줄이거나 workflow를 수정하지 않습니다. 전역 CLI를 설치하지 않았다면 `ci-diet` 대신 `npx dsh-ci-diet@0.19.0`를 쓰면 됩니다.
+
+## v0.19.0 소스에서 실행
+
+`v0.19.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+```
+
+소스에서 빌드한 CLI로 아래 예시를 실행하려면 `ci-diet`를 `node /path/to/dsh-ci-diet/dist/cli/index.js`로 바꿔 실행하세요. 작업 디렉터리는 분석할 저장소로 설정합니다.
+
+| 작업 | 명령과 안내 |
+| --- | --- |
+| PR의 새 워크플로 발견 사항 검사 | `ci-diet pr-check --base origin/main --head HEAD`로 로컬 Git 커밋을 비교합니다. [PR 검사](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
+| 여러 저장소 비교 | `ci-diet portfolio --profile portfolio.json --network`로 중단 후 이어서 실행할 수 있는 수집을 시작합니다. [포트폴리오 프로필](docs/guide/plugin.md#comparing-multiple-repositories) |
+| 발견 사항 검토 | `ci-diet review list`로 저장된 발견 사항을 엽니다. CLI와 DSH에서 판정을 기록하고 임시로 숨기거나 패치 이력과 CD003·CD005 품질을 검토할 수 있습니다. [발견 사항 검토](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
+| GitHub 사용량 대조 | `ci-diet billing reconcile --help`에서 다운로드한 사용량 CSV를 저장된 증거와 오프라인으로 대조하는 데 필요한 입력을 확인합니다. [사용량 대조](docs/guide/plugin.md#reconcile-github-usage-offline) |
+| 변경 효과 측정 | `ci-diet measure --change CHANGE_ID --suggest`로 저장된 이력에서 후보 실행을 찾습니다. `--saved`로 저장한 측정값을 오프라인에서 다시 엽니다. [변경 효과 측정](docs/guide/plugin.md#measuring-an-applied-change) |
+| 집계 JSON 공유 | `ci-diet report --contract summary-v1`로 커버리지와 집계 지표를 내보냅니다. [JSON 출력 계약](docs/guide/plugin.md#json-export-contract-v1) |
 
 ## 첫 스캔과 이력
 
@@ -140,11 +161,11 @@ ci-diet revert --cwd . --change CHANGE_ID
 | 실제 cache overhead 측정 | [2026-10-25 캐시 검토](docs/measurements/2026-10-25-cache-review.md) |
 
 <details>
-<summary>플러그인 기본값, 마이그레이션, 호환성</summary>
+<summary>소스 버전의 플러그인 기본값, 마이그레이션, 호환성</summary>
 
-새 DSH 프로필은 `preflightEnabled`, `networkEnabled`, `localApplyEnabled`와 CD001, CD002, CD004, CD006, CD008을 켭니다. 일회성 마이그레이션은 `defaultsRevision: 2`를 기록하며, 이후 바꾼 스위치와 규칙 선택은 재시작 뒤에도 유지됩니다. CD003과 CD005는 직접 켜기 전까지 꺼져 있습니다. 상태 경로, 보존 기간, 쿼터, 기존 비용 입력은 보존됩니다.
+새 DSH 프로필은 `preflightEnabled`, `networkEnabled`, `localApplyEnabled`와 CD001, CD002, CD004, CD006, CD008을 켭니다. 일회성 마이그레이션은 `defaultsRevision: 3`를 기록하며, 이후 바꾼 스위치와 규칙 선택은 재시작 뒤에도 유지됩니다. CD003과 CD005는 직접 켜기 전까지 꺼져 있습니다. 상태 경로, 보존 기간, 쿼터, 기존 비용 입력은 보존됩니다.
 
-플러그인은 DSH `>=0.2.1-rc.2 <0.3.0-0`과 `>=0.2.2-rc.1 <0.3.0-0`을 대상으로 합니다. DSH `0.3.0`은 지원하지 않습니다. 플러그인 preflight는 지원되는 배포 명령을 실행 전에 확인하지만 네트워크 요청이나 파일 변경을 하지 않고 불투명한 shell은 건너뜁니다. CLI 이력에는 `--network`가 필요하고, 플러그인 네트워크 스위치는 sync 도구를 호출할 때만 `gh` 호출을 허용합니다. 같은 명령에 `@latest`를 써서 업데이트한 뒤 DSH를 다시 시작하세요.
+플러그인은 DSH `>=0.2.1-rc.2 <0.3.0-0`과 `>=0.2.2-rc.1 <0.3.0-0`을 대상으로 합니다. preflight는 지원하는 배포 명령을 로컬에서 검사하고 해석할 수 없는 셸은 건너뜁니다. CLI에서 이력을 수집하거나 실시간 측정을 하려면 `--network`가 필요합니다. 소스 버전의 DSH 네트워크 스위치는 이력 동기화와 검토 화면의 실시간 측정을 제어합니다. 최신 공개판으로 업데이트하려면 설치 명령에 `@latest`를 쓰고 DSH를 다시 시작하세요.
 
 </details>
 

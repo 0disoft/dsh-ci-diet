@@ -1,4 +1,4 @@
-import { measurementView } from "./measurement.ts";
+import { isSampleSuggestion, measurementView, type SampleSuggestion } from "./measurement.ts";
 /** DSH report and approval page for CI Diet.
  *
  * This surface only presents host results and asks for intent. The host owns
@@ -7,7 +7,12 @@ import { measurementView } from "./measurement.ts";
 import * as React from "react";
 import { REVIEW_DICTIONARIES, REVIEW_NS } from "./review-i18n.ts";
 
-type ReviewAction = "load" | "approve" | "apply" | "revert" | "measure";
+type ReviewAction = "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
+type MeasureRequest = { beforeRuns: number[]; afterRuns: number[]; proposalId?: string };
+type PrepareRequest = { reportId: string; ciOnly?: boolean; replaceSafe?: boolean; consumerMinDays?: number };
+const VERDICTS = ["valid", "false_positive", "deferred"] as const;
+type ReviewVerdict = typeof VERDICTS[number];
+type EvaluateRequest = { reportId: string; verdict: ReviewVerdict; reason: string; suppressDays?: number };
 type ReviewResult = { ok: true; value: unknown } | { ok: false; error: { message: string } };
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -49,14 +54,42 @@ interface ReviewCoverage {
   readonly retentionPolicy: CoverageDimension;
 }
 
+interface FindingDecision {
+  readonly id: string;
+  readonly verdict: ReviewVerdict;
+  readonly reason: string;
+  readonly at: string;
+  readonly expiresAt: string | null;
+}
+
+interface FindingLinks {
+  readonly planIds: readonly string[];
+  readonly changes: readonly { changeId: string; state: string; measuredAt: string | null }[];
+}
+
+interface QualityRule {
+  readonly ruleId: string;
+  readonly candidates: number;
+  readonly decided: number;
+  readonly falsePositiveRate: number | null;
+  readonly details: readonly string[];
+}
+
 interface ReviewFinding {
+  readonly id: string;
   readonly ruleId: string;
   readonly title: string;
   readonly renderedText: string;
   readonly workflowPath: string;
+  readonly target: { readonly jobKey: string | null; readonly stepIndex: number | null } | null;
+  readonly canPrepare: boolean;
+  readonly decision: FindingDecision | null;
+  readonly suppression: "active" | "expired" | "source-changed" | null;
+  readonly lifecycle: FindingLinks | null;
 }
 
 interface ReviewReport {
+  readonly mode: "static" | "history" | "quality";
   readonly reportId: string;
   readonly generatedAt: string;
   readonly findings: readonly ReviewFinding[];
@@ -95,6 +128,11 @@ export interface ReviewData {
   readonly localApplyEnabled: boolean;
   readonly networkEnabled: boolean;
   readonly report: ReviewReport | null;
+  readonly staticReport: ReviewReport | null;
+  readonly qualityReport: ReviewReport | null;
+  readonly qualityRules: readonly QualityRule[];
+  readonly reviewHistory: readonly { decision: FindingDecision; workflowPath: string; ruleId: string; lifecycle: FindingLinks | null }[];
+  readonly reviewError: string | null;
   readonly plans: readonly ReviewPlan[];
   readonly changes: readonly ReviewChange[];
 }
@@ -102,6 +140,7 @@ export interface ReviewData {
 interface ActionFeedback {
   readonly state: string;
   readonly reasons: readonly string[];
+  readonly planId?: string;
 }
 
 const EN = REVIEW_DICTIONARIES.en as Record<string, string>;
@@ -180,16 +219,57 @@ function normalizeCoverage(value: unknown): ReviewCoverage {
   };
 }
 
+function normalizeDecision(value: unknown): FindingDecision | null {
+  if (!isRecord(value) || !isRecord(value.evaluation)) return null;
+  const { evaluation } = value;
+  const verdict = VERDICTS.find((item) => item === evaluation.verdict);
+  if (verdict === undefined || typeof evaluation.evaluationId !== "string") return null;
+  return { id: evaluation.evaluationId, verdict, reason: textOf(evaluation.reason), at: textOf(evaluation.at),
+    expiresAt: isRecord(value.suppression) ? textOf(value.suppression.expiresAt) : null };
+}
+
+function normalizeLinks(value: unknown): FindingLinks | null {
+  if (!isRecord(value)) return null;
+  return {
+    planIds: stringsOf(value.planIds),
+    changes: Array.isArray(value.changes) ? value.changes.flatMap((change) =>
+      isRecord(change) && typeof change.changeId === "string" ? [{ changeId: change.changeId, state: textOf(change.state),
+        measuredAt: typeof change.measuredAt === "string" ? change.measuredAt : null }] : []) : [],
+  };
+}
+
+function normalizeQuality(value: unknown): QualityRule[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((rule) => {
+    if (!isRecord(rule) || typeof rule.ruleId !== "string" || typeof rule.candidates !== "number" || typeof rule.decided !== "number") return [];
+    const counts = [rule.samples, rule.reasons].flatMap((bucket) => isRecord(bucket)
+      ? Object.entries(bucket).flatMap(([key, count]) => typeof count === "number" ? [key + " · " + count] : []) : []);
+    return [{ ruleId: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
+      falsePositiveRate: typeof rule.falsePositiveRate === "number" ? rule.falsePositiveRate : null,
+      details: [...counts, ...stringsOf(rule.outcomes)] }];
+  });
+}
+
 function normalizeReport(value: unknown): ReviewReport | null {
   if (!isRecord(value)) return null;
   const findings = Array.isArray(value.findings)
     ? value.findings.flatMap((item): ReviewFinding[] => {
         if (!isRecord(item)) return [];
+        const target = isRecord(item.target) ? {
+          jobKey: typeof item.target.jobKey === "string" ? item.target.jobKey : null,
+          stepIndex: typeof item.target.stepIndex === "number" && Number.isSafeInteger(item.target.stepIndex) ? item.target.stepIndex : null,
+        } : null;
         return [{
+          id: textOf(item.id),
           ruleId: textOf(item.ruleId, "?"),
           title: textOf(item.title, textOf(item.ruleId, "?")),
           renderedText: textOf(item.renderedText),
           workflowPath: textOf(item.workflowPath),
+          target,
+          canPrepare: item.canPrepare === true && target !== null && typeof item.id === "string",
+          decision: normalizeDecision(item.record),
+          suppression: item.suppression === "active" || item.suppression === "expired" || item.suppression === "source-changed" ? item.suppression : null,
+          lifecycle: normalizeLinks(item.lifecycle),
         }];
       })
     : [];
@@ -197,6 +277,7 @@ function normalizeReport(value: unknown): ReviewReport | null {
   const metrics: Record<string, ReviewMetric | null> = {};
   for (const key of METRIC_KEYS) metrics[key] = normalizeMetric(rawMetrics[key]);
   return {
+    mode: value.mode === "history" || value.mode === "quality" ? value.mode : "static",
     reportId: textOf(value.reportId),
     generatedAt: textOf(value.generatedAt),
     findings,
@@ -250,6 +331,16 @@ function normalizeReview(value: unknown): ReviewData | null {
     localApplyEnabled: value.localApplyEnabled === true,
     networkEnabled: value.networkEnabled === true,
     report: normalizeReport(value.report),
+    staticReport: normalizeReport(value.staticReport),
+    qualityReport: normalizeReport(value.qualityReport),
+    qualityRules: normalizeQuality(value.qualityRules),
+    reviewError: typeof value.reviewError === "string" ? value.reviewError : null,
+    reviewHistory: Array.isArray(value.reviewHistory) ? value.reviewHistory.flatMap((item) => {
+      if (!isRecord(item)) return [];
+      const decision = normalizeDecision(item);
+      return decision === null ? [] : [{ decision, workflowPath: textOf(item.workflowPath), ruleId: textOf(item.ruleId),
+        lifecycle: normalizeLinks(item.lifecycle) }];
+    }) : [],
     plans: Array.isArray(value.plans)
       ? value.plans.flatMap((item): ReviewPlan[] => {
           const plan = normalizePlan(item);
@@ -273,7 +364,83 @@ function actionFeedback(value: unknown, t: Translate): ActionFeedback {
     reasons.push(value.reason);
   }
   if (reasons.length === 0 && typeof value.message === "string" && value.message.length > 0) reasons.push(value.message);
-  return { state, reasons };
+  const planId = textOf(value.planId);
+  return { state, reasons, ...(/^[A-Za-z0-9_-]+$/.test(planId) ? { planId } : {}) };
+}
+
+function PrepareFinding({ finding, reportId, busy, t, submit }: {
+  finding: ReviewFinding; reportId: string; busy: boolean; t: Translate; submit: (request: PrepareRequest) => void;
+}): unknown {
+  const [ciOnly, setCiOnly] = React.useState(false);
+  const [replaceSafe, setReplaceSafe] = React.useState(false);
+  const [temporary, setTemporary] = React.useState(false);
+  const [days, setDays] = React.useState("");
+  const consumerMinDays = Number(days);
+  const checkbox = (key: string, checked: boolean, change: (value: boolean) => void) => React.createElement("label", null,
+    React.createElement("input", { type: "checkbox", checked, disabled: busy,
+      onChange: (event: { currentTarget: { checked: boolean } }) => change(event.currentTarget.checked) }), " " + t(key));
+  const ready = finding.ruleId === "CD001" ? ciOnly && replaceSafe
+    : finding.ruleId === "CD008" ? temporary && /^\d+$/.test(days) && Number.isSafeInteger(consumerMinDays) && consumerMinDays > 0 : true;
+  return React.createElement("details", { className: "ci-diet-review-prepare" },
+    React.createElement("summary", null, t("prepare.open")),
+    finding.ruleId === "CD001" ? React.createElement("div", null,
+      React.createElement("div", null, checkbox("prepare.ciOnly", ciOnly, setCiOnly)),
+      React.createElement("div", null, checkbox("prepare.replaceSafe", replaceSafe, setReplaceSafe))) : null,
+    finding.ruleId === "CD008" ? React.createElement("div", null,
+      React.createElement("div", null, checkbox("prepare.temporary", temporary, setTemporary)),
+      React.createElement("label", null, t("prepare.consumerDays") + " ", React.createElement("input", {
+        type: "number", min: 1, step: 1, value: days, disabled: busy,
+        onChange: (event: { currentTarget: { value: string } }) => setDays(event.currentTarget.value),
+      }))) : null,
+    React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || !ready,
+      onClick: () => submit({ reportId, ...(finding.ruleId === "CD001" ? { ciOnly, replaceSafe } : {}),
+        ...(finding.ruleId === "CD008" ? { consumerMinDays } : {}) }) }, t("prepare.save")));
+}
+
+function DecisionForm({ reportId, busy, t, submit }: {
+  reportId: string; busy: boolean; t: Translate; submit: (request: EvaluateRequest) => void;
+}): unknown {
+  const [verdict, setVerdict] = React.useState<ReviewVerdict>("valid");
+  const [reason, setReason] = React.useState("");
+  const [days, setDays] = React.useState("");
+  const lengthValid = days === "" || (/^[1-9][0-9]{0,2}$/.test(days) && Number(days) <= 365);
+  return React.createElement("details", null,
+    React.createElement("summary", { className: "ci-diet-label" }, t("review.open")),
+    React.createElement("div", { className: "ci-diet-review-decision" },
+      React.createElement("label", null, t("review.verdict"),
+        React.createElement("select", { className: "ci-diet-input", value: verdict, disabled: busy,
+          onChange: (event: { target: { value: ReviewVerdict } }) => setVerdict(event.target.value) },
+        VERDICTS.map((value) => React.createElement("option", { key: value, value }, t("review." + value))))),
+      React.createElement("label", null, t("review.reason"),
+        React.createElement("textarea", { className: "ci-diet-input", rows: 2, maxLength: 1000, value: reason, disabled: busy,
+          onChange: (event: { target: { value: string } }) => setReason(event.target.value) })),
+      verdict === "valid" ? null : React.createElement("label", null, t("review.days"),
+        React.createElement("input", { className: "ci-diet-input", type: "number", min: 1, max: 365, value: days, disabled: busy,
+          onChange: (event: { target: { value: string } }) => setDays(event.target.value) })),
+      React.createElement("button", { type: "button", className: "ci-diet-discard",
+        disabled: busy || reason.trim() === "" || (verdict !== "valid" && !lengthValid),
+        onClick: () => submit({ reportId, verdict, reason, ...(verdict === "valid" || days === "" ? {} : { suppressDays: Number(days) }) }),
+      }, t("review.save"))));
+}
+
+function reviewLinks(links: FindingLinks | null, t: Translate): unknown {
+  if (links === null) return null;
+  return React.createElement("ul", { className: "ci-diet-review-reasons" },
+    links.planIds.map((id) => React.createElement("li", { key: id },
+      React.createElement("a", { href: "#ci-diet-plan-" + id }, t("prepare.view") + " · " + id))),
+    links.changes.map(({ changeId, state, measuredAt }) => React.createElement("li", { key: changeId },
+      React.createElement("a", { href: "#ci-diet-change-" + changeId }, t("changes.change") + " · " + changeId + " · " + state),
+      measuredAt === null ? null : [" · ", React.createElement("a", { key: "effect", href: "#ci-diet-effect-" + changeId }, t("measure.title"))])));
+}
+
+function suppressionStatus(finding: ReviewFinding): ReviewFinding["suppression"] {
+  const expiresAt = finding.decision?.expiresAt;
+  return finding.suppression === "active" && expiresAt != null && Date.parse(expiresAt) <= Date.now() ? "expired" : finding.suppression;
+}
+
+function decisionSummary(decision: FindingDecision, t: Translate): string {
+  return t("review." + decision.verdict) + " · " + decision.reason + " · " + decision.at +
+    (decision.expiresAt === null ? "" : " · " + t("review.expires", { at: decision.expiresAt }));
 }
 
 function deniedState(state: string): boolean {
@@ -369,6 +536,10 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   const [confirmations, setConfirmations] = React.useState<Record<string, string>>({});
   const [revertId, setRevertId] = React.useState("");
   const [selections, setSelections] = React.useState<Record<string, { before: string; after: string }>>({});
+  const [suggestions, setSuggestions] = React.useState<Record<string, SampleSuggestion>>({});
+  const [showStatic, setShowStatic] = React.useState(false);
+  const [showQuality, setShowQuality] = React.useState(false);
+  const [showHidden, setShowHidden] = React.useState(false);
   const generationRef = React.useRef(0);
   const [, tick] = React.useState(0);
   React.useEffect(() => {
@@ -376,13 +547,14 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     return () => clearInterval(timer);
   }, []);
 
-  async function load(currentSession: string, generation: number, preserveError = false): Promise<void> {
+  async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
       const response = await ctx.connection.rpc.call("/api", "ci-diet-review", {
         action: "load",
         sessionId: currentSession,
+        ...(quality ? { quality } : {}),
       });
       if (generationRef.current !== generation) return;
       if (!response.ok) {
@@ -423,6 +595,10 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setConfirmations({});
     setRevertId("");
     setSelections({});
+    setSuggestions({});
+    setShowStatic(false);
+    setShowQuality(false);
+    setShowHidden(false);
     if (sessionId === undefined) {
       setPhase("no-session");
       return () => {
@@ -430,13 +606,13 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       };
     }
     setPhase("loading");
-    void load(sessionId, generation);
+    void load(sessionId, generation, false, false);
     return () => {
       if (generationRef.current === generation) generationRef.current += 1;
     };
   }, [sessionId]);
 
-  async function perform(action: ReviewAction, id?: string, confirmation?: string, runs?: { beforeRuns: number[]; afterRuns: number[] }): Promise<void> {
+  async function perform(action: ReviewAction, id?: string, confirmation?: string, details?: MeasureRequest | PrepareRequest | EvaluateRequest): Promise<void> {
     if (busy || sessionId === undefined) return;
     const generation = generationRef.current;
     setBusy(true);
@@ -447,7 +623,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       const payload: Record<string, unknown> = { action, sessionId };
       if (id !== undefined) payload.id = id;
       if (confirmation !== undefined) payload.confirmation = confirmation;
-      if (runs !== undefined) Object.assign(payload, runs);
+      if (details !== undefined) Object.assign(payload, details);
       const response = await ctx.connection.rpc.call("/api", "ci-diet-review", payload);
       if (generationRef.current !== generation) return;
       if (!response.ok) {
@@ -455,6 +631,14 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const message = response.error.message || t("page.loadFailed");
         setError(message);
         setFeedback({ state: "error", reasons: [message] });
+      } else if (action === "suggest" && id !== undefined) {
+        const next = response.value;
+        if (!isSampleSuggestion(next)) throw new Error(t("page.malformed"));
+        setSuggestions((current) => ({ ...current, [id]: next }));
+        if (next.state === "ready") setSelections((current) => ({ ...current, [id]: {
+          before: next.before.map((run) => run.id).join(", "), after: next.after.map((run) => run.id).join(", "),
+        } }));
+        setFeedback(null);
       } else {
         setFeedback(actionFeedback(response.value, t));
       }
@@ -465,7 +649,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       setError(message);
       setFeedback({ state: "error", reasons: [message] });
     }
-    if (generationRef.current === generation) await load(sessionId, generation, preserveError);
+    if (action !== "suggest" && generationRef.current === generation) await load(sessionId, generation, preserveError);
     if (generationRef.current === generation) setBusy(false);
   }
 
@@ -506,6 +690,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             feedback.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
           )
         : null,
+      feedback.planId === undefined ? null : React.createElement("a", { href: "#ci-diet-plan-" + feedback.planId }, t("prepare.view")),
     ));
   }
 
@@ -538,15 +723,32 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       ));
     }
 
-    if (review.report === null) {
+    if (review.reviewError !== null) bodyChildren.push(React.createElement("p", { key: "review-error", role: "alert" }, review.reviewError));
+    if (review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle" },
+      React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing, "aria-pressed": showQuality,
+        onClick: () => {
+          setShowQuality(!showQuality);
+          if (!showQuality) void load(sessionId, generationRef.current, false, true);
+        } }, t("review.quality")),
+      showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
+    if (showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
+      ...review.qualityRules.map((rule) => React.createElement("details", { key: rule.ruleId },
+        React.createElement("summary", null, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
+          rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
+        React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
+          React.createElement("li", { key: index }, detail)))))));
+    const report = showQuality && review.qualityReport !== null ? review.qualityReport
+      : showStatic && review.staticReport !== null ? review.staticReport : review.report;
+    if (report === null) {
       bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody"))));
     } else {
-      const report = review.report;
-      const findings = report.findings.length === 0
+      const visibleFindings = showHidden ? report.findings : report.findings.filter((finding) => suppressionStatus(finding) !== "active");
+      const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
+      const findings = visibleFindings.length === 0
         ? React.createElement("p", { className: "ci-diet-group-desc" }, t("findings.empty"))
-        : report.findings.map((finding, index) => React.createElement(
+        : visibleFindings.map((finding, index) => React.createElement(
             "article",
-            { key: finding.ruleId + ":" + finding.workflowPath + ":" + index, className: "ci-diet-review-finding" },
+            { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
             React.createElement(
               "div",
               { className: "ci-diet-badge" },
@@ -555,6 +757,15 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             ),
             React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
             React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
+            finding.target?.jobKey == null ? null : React.createElement("p", { className: "ci-diet-group-desc" },
+              t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
+            finding.decision === null ? null : React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
+            suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-group-desc" }, t("review.suppression." + suppressionStatus(finding))),
+            reviewLinks(finding.lifecycle, t),
+            review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
+              busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
+            finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy,
+              t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
           ));
       const gaps = COVERAGE_KEYS
         .map((key) => ({ key, dimension: report.coverage[key] }))
@@ -585,10 +796,18 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           "div",
           { className: "ci-diet-group-head" },
           React.createElement("h2", { className: "ci-diet-group-title" }, t("page.title")),
+          review.staticReport === null || report.mode === "quality" ? React.createElement("p", { className: "ci-diet-group-desc" }, t("report.mode." + report.mode))
+            : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
+              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
+                onClick: () => setShowStatic(false) }, t("report.mode.history")),
+              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": showStatic,
+                onClick: () => setShowStatic(true) }, t("report.mode.static"))),
           React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
           React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
         ),
         React.createElement("h3", { className: "ci-diet-review-subhead" }, t("findings.title")),
+        hiddenCount === 0 ? null : React.createElement("button", { type: "button", className: "ci-diet-discard",
+          onClick: () => setShowHidden(!showHidden), "aria-pressed": showHidden }, t("review.showHidden", { count: hiddenCount })),
         findings,
         React.createElement("h3", { className: "ci-diet-review-subhead" }, t("coverage.title")),
         coverage,
@@ -600,6 +819,14 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         ),
       ));
     }
+
+    if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", className: "ci-diet-group" },
+      React.createElement("summary", { className: "ci-diet-group-title" }, t("review.history")),
+      review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
+        { key: decision.id, className: "ci-diet-review-finding" },
+        React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
+        React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
+        reviewLinks(lifecycle, t)))));
 
     const plans = review.plans.length === 0
       ? React.createElement("p", { className: "ci-diet-group-desc" }, t("page.noPlans"))
@@ -632,7 +859,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
                   : null;
           return React.createElement(
             "article",
-            { key: plan.id, className: "ci-diet-review-plan" },
+            { key: plan.id, id: "ci-diet-plan-" + plan.id, className: "ci-diet-review-plan" },
             React.createElement(
               "div",
               { className: "ci-diet-review-plan-head" },
@@ -735,17 +962,26 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       : review.changes.map((change) => {
           const revertAllowed = change.state === "APPLIED" || change.state === "CONFLICT" || change.state === "RECOVERY_REQUIRED";
           const matches = revertId.trim() === change.changeId;
+          const suggestion = suggestions[change.changeId];
           return React.createElement(
             "div",
-            { key: change.changeId, className: "ci-diet-review-change" },
+            { key: change.changeId, id: "ci-diet-change-" + change.changeId, className: "ci-diet-review-change" },
             React.createElement("span", { className: "ci-diet-label ci-diet-review-wrap" }, change.changeId),
             React.createElement("span", { className: "ci-diet-group-desc" }, change.workflowPath + " · " + change.state),
-            measurementView({ id: change.changeId, state: change.state, measurement: change.measurement,
+            React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
               before: selections[change.changeId]?.before ?? "", after: selections[change.changeId]?.after ?? "",
               busy, networkEnabled: review.networkEnabled, t,
               edit: (phase, text) => setSelections((current) => ({ ...current, [change.changeId]: { before: current[change.changeId]?.before ?? "",
                 after: current[change.changeId]?.after ?? "", [phase]: text } })),
-              measure: (beforeRuns, afterRuns) => { void perform("measure", change.changeId, undefined, { beforeRuns, afterRuns }); } }),
+              suggest: () => { void perform("suggest", change.changeId); },
+              measure: (beforeRuns, afterRuns) => {
+                const ids = [...beforeRuns, ...afterRuns];
+                const proposed = suggestion?.state === "ready" && beforeRuns.length === suggestion.before.length
+                  ? [...suggestion.before, ...suggestion.after] : [];
+                const proposalId = ids.length === proposed.length && ids.every((id, index) => id === proposed[index]!.id)
+                  ? suggestion?.verified?.proposalId : undefined;
+                void perform("measure", change.changeId, undefined, { beforeRuns, afterRuns, proposalId });
+              } })),
             React.createElement(
               "button",
               {

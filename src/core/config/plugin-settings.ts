@@ -9,6 +9,7 @@ import type { Config } from "../contracts/schema.ts";
 /** Flat, live-editable settings exposed by the DSH configuration form. */
 export interface PluginSettingsValues {
   readonly preflightEnabled: boolean;
+  readonly preflightBlocking: boolean;
   readonly networkEnabled: boolean;
   readonly localApplyEnabled: boolean;
   readonly stateDir: string;
@@ -41,6 +42,7 @@ export interface EngineSettings {
 export function defaultPluginSettings(): PluginSettingsValues {
   return {
     preflightEnabled: true,
+    preflightBlocking: false,
     // DSH history collection is opt-out; the standalone CLI keeps its explicit
     // --network contract and its offline default.
     networkEnabled: true,

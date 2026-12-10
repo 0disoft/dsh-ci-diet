@@ -1,21 +1,29 @@
 import { savedMeasurementOf, type SavedMeasurement } from "../analysis/saved-measurement.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import type { AnalysisReport, AppliedChange, Attestation, PatchPlan, PlanStatus, RepositoryBinding } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
-import { historyFromRecord, historyRecord } from "../history/storage.ts";
-import type { HistoryRecord } from "../history/storage.ts";
+import { CHECKPOINT_MAX_BYTES, checkpointText, readCheckpoint, type CheckpointItem, type CheckpointStore } from "../history/checkpoint.ts";
 import { assertValidDocument, validationErrors } from "../contracts/validate.ts";
 import type { DocumentKind } from "../contracts/validate.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { acquireStoreLock, withStoreWriteLock } from "./locks.ts";
 import { STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
+import { ReportStore, type HistoryEvidence, type StoredHistoryCandidate } from "../report/store.ts";
+import { PortfolioCollectionStore } from "../portfolio/store.ts";
+import { BillingStore } from "../billing/store.ts";
+import { FindingReviewStore, findingOrigin, type FindingOrigin } from "../review/store.ts";
+import { deepBytes, entryBytes, ID_PATTERN, requireId, StoreCorruptionError } from "../support/store-files.ts";
+
+export { StoreCorruptionError } from "../support/store-files.ts";
+export type { HistoryEvidence, StoredHistoryCandidate } from "../report/store.ts";
 
 export interface PlanMeta {
   readonly coverageWriteAllowed: boolean;
   readonly reportId: string | null;
+  readonly finding?: FindingOrigin;
 }
 
 export interface ApprovalNonce {
@@ -48,36 +56,6 @@ export interface StoredPlan {
 }
 
 /** Index pointer that lets latestReport read one record instead of every report. */
-interface ReportPointer {
-  readonly reportId: string;
-  readonly generatedAt: string;
-  readonly bindingId: string;
-}
-
-/** Committed generation of one binding, history window, and report. */
-interface SnapshotPointer {
-  readonly generationId: string;
-  readonly bindingId: string;
-  readonly requestedTo: string;
-  readonly reportId: string;
-  readonly generatedAt: string;
-}
-
-interface CurrentSnapshot {
-  readonly pointer: SnapshotPointer;
-  readonly binding: RepositoryBinding;
-  readonly history: HistoryBundle;
-  readonly report: AnalysisReport;
-  readonly directory: string;
-}
-
-const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
-
-function requireId(value: string, label: string): string {
-  if (!ID_PATTERN.test(value)) throw new Error("STORE_INVALID_ID: " + label);
-  return value;
-}
-
 function sha256Text(text: string): string {
   return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -160,14 +138,6 @@ export function appliedBackupConfirmToken(candidates: readonly AppliedBackupCand
 const DAY_MS = 86_400_000;
 const USAGE_SNAPSHOT_TTL_MS = 1000;
 
-/** Corrupt local state stays on disk for review and must not be treated as absent. */
-export class StoreCorruptionError extends Error {
-  constructor(path: string, reason: string) {
-    super("STATE_INVALID: " + path + " (" + reason + ")");
-    this.name = "StoreCorruptionError";
-  }
-}
-
 function ageCutoff(now: Date, days: number): number {
   return now.getTime() - days * DAY_MS;
 }
@@ -181,43 +151,12 @@ function backupManifestHash(directory: string): string | null {
   }
 }
 
-function entryBytes(path: string): number {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
-  }
-}
-
-function newestBinding(left: RepositoryBinding | null, right: RepositoryBinding | null): RepositoryBinding | null {
-  if (left === null) return right;
-  if (right === null) return left;
-  return Date.parse(right.createdAt) > Date.parse(left.createdAt) ? right : left;
-}
-
-function newestReport(left: AnalysisReport | null, right: AnalysisReport | null): AnalysisReport | null {
-  if (left === null) return right;
-  if (right === null) return left;
-  return Date.parse(right.generatedAt) > Date.parse(left.generatedAt) ? right : left;
-}
-
-/** Owned bytes only: never follow symbolic links or Windows junctions. */
-function deepBytes(path: string): number {
-  let stat;
-  try {
-    stat = lstatSync(path);
-  } catch {
-    return 0;
-  }
-  if (stat.isSymbolicLink()) return 0;
-  if (!stat.isDirectory()) return stat.size;
-  let total = 0;
-  for (const entry of readdirSync(path)) total += deepBytes(join(path, entry));
-  return total;
-}
-
 export class PatchStore {
   readonly root: string;
+  readonly reports: ReportStore;
+  readonly billing: BillingStore;
+  readonly reviews: FindingReviewStore;
+  readonly portfolio: PortfolioCollectionStore;
   private readonly limits: StorageLimits | null;
   /** Cached store size for this instance; adjusted by its own writes and rescanned when old. */
   private usageSnapshot: { bytes: number; files: number; observedAt: number } | null = null;
@@ -227,6 +166,24 @@ export class PatchStore {
   constructor(root: string, limits: StorageLimits | null = null) {
     this.root = root;
     this.limits = limits;
+    this.reports = new ReportStore({
+      root,
+      readJson: (path, kind) => this.readJson(path, kind),
+      withWriteLock: (run) => this.withWriteLock(run),
+      writeJsonUnlocked: (path, value) => this.writeJsonUnlocked(path, value),
+      writeIndexUnlocked: (path, value) => this.writeJsonUnlocked(path, value, false),
+      ensureDirectory: (path) => this.ensureDirectory(path),
+      invalidateUsage: () => this.invalidateUsage(),
+    });
+    const auxiliary = {
+      root,
+      readJson: <T>(path: string) => this.readJson<T>(path),
+      withWriteLock: <T>(run: () => T) => this.withWriteLock(run),
+      writeJsonUnlocked: (path: string, value: unknown) => this.writeJsonUnlocked(path, value),
+    };
+    this.billing = new BillingStore(auxiliary);
+    this.reviews = new FindingReviewStore(auxiliary);
+    this.portfolio = new PortfolioCollectionStore(auxiliary);
   }
 
   static open(root: string, limits: StorageLimits | null = null): PatchStore {
@@ -291,15 +248,15 @@ export class PatchStore {
     }
   }
 
-  private writeJsonUnlocked(path: string, value: unknown): void {
-    this.writeTextUnlocked(path, JSON.stringify(value, null, 2) + "\n");
+  private writeJsonUnlocked(path: string, value: unknown, evictIndexes = true): void {
+    this.writeTextUnlocked(path, JSON.stringify(value, null, 2) + "\n", evictIndexes);
   }
 
-  private writeTextUnlocked(path: string, text: string): void {
+  private writeTextUnlocked(path: string, text: string, evictIndexes = true): void {
     const newBytes = Buffer.byteLength(text, "utf8");
     const existed = existsSync(path);
     const previousBytes = existed ? entryBytes(path) : 0;
-    this.ensureCapacity(newBytes);
+    this.ensureCapacity(newBytes, evictIndexes);
     this.ensureDirectory(dirname(path));
     const temporary = path + ".tmp-" + process.pid + "-" + Math.random().toString(16).slice(2);
     try {
@@ -351,416 +308,60 @@ export class PatchStore {
   }
 
   saveBinding(binding: RepositoryBinding): void {
-    assertValidDocument("RepositoryBinding", binding);
-    this.writeJson(this.path("bindings", requireId(binding.bindingId, "bindingId") + ".json"), binding);
+    this.reports.saveBinding(binding);
   }
 
   readBinding(bindingId: string): RepositoryBinding | null {
-    const id = requireId(bindingId, "bindingId");
-    const legacy = this.readJson<RepositoryBinding>(this.path("bindings", id + ".json"), "RepositoryBinding");
-    const snapshot = this.readCurrentSnapshot(id);
-    return snapshot === null ? legacy : newestBinding(legacy, snapshot.binding);
+    return this.reports.readBinding(bindingId);
   }
 
   saveReport(report: AnalysisReport): void {
-    assertValidDocument("AnalysisReport", report);
-    this.writeJson(this.path("reports", requireId(report.reportId, "reportId") + ".json"), report);
-    this.saveReportPointers(report);
+    this.reports.saveReport(report);
   }
 
-  /** Find the most recently recorded binding for a root, including after a remote change. */
   findBindingByRoot(workspaceRoot: string): RepositoryBinding | null {
-    const directory = this.path("bindings");
-    const wanted = process.platform === "win32" ? workspaceRoot.toLowerCase() : workspaceRoot;
-    const matchesRoot = (binding: RepositoryBinding) =>
-      (process.platform === "win32" ? binding.workspaceRoot.toLowerCase() : binding.workspaceRoot) === wanted;
-    let latest: RepositoryBinding | null = null;
-    let latestAt = Number.NEGATIVE_INFINITY;
-    for (const file of readdirSync(directory)) {
-      if (!file.endsWith(".json")) continue;
-      const binding = this.readJson<RepositoryBinding>(join(directory, file), "RepositoryBinding");
-      if (binding === null) continue;
-      const at = Date.parse(binding.createdAt);
-      if (matchesRoot(binding) && at > latestAt) {
-        latest = binding;
-        latestAt = at;
-      }
-    }
-    for (const snapshot of this.currentSnapshots(matchesRoot)) {
-      const binding = snapshot.binding;
-      const merged = newestBinding(latest, binding);
-      if (merged !== latest) {
-        latest = merged;
-        latestAt = Date.parse(binding.createdAt);
-      }
-    }
-    return latest;
+    return this.reports.findBindingByRoot(workspaceRoot);
   }
 
   readReport(reportId: string): AnalysisReport | null {
-    const id = requireId(reportId, "reportId");
-    const direct = this.readJson<AnalysisReport>(this.path("reports", id + ".json"), "AnalysisReport");
-    if (direct !== null) return direct;
-    // A generation keeps its report after it stops being current, so a stored
-    // report id stays addressable until prune removes that generation.
-    return this.generationReport(id);
+    return this.reports.readReport(reportId);
   }
 
   latestReport(): AnalysisReport | null {
-    const snapshotLatest = this.latestSnapshotReport(null);
-    const pointer = this.readReportPointer(this.latestReportPointer());
-    const pointerReport = pointer === null ? null : this.readReportPointerReport(pointer, null);
-    if (pointerReport !== null) {
-      // The index is authoritative while it agrees with its record; comparing it
-      // with the current generation avoids rescanning every stored report.
-      return newestReport(snapshotLatest, pointerReport);
-    }
-    const scanned = this.scanLatestReport(null);
-    const latest = newestReport(snapshotLatest, scanned);
-    if (latest === null || latest === snapshotLatest) return latest;
-    this.saveReportPointers(latest, this.latestReportPointer());
-    return latest;
+    return this.reports.latestReport();
   }
 
-  /** Latest report produced for one binding, never another repository's report. */
   latestReportForBinding(bindingId: string, repairIndex = true): AnalysisReport | null {
-    const snapshotReport = this.latestSnapshotReport(bindingId);
-    let pointerReport: AnalysisReport | null = null;
-    // A binding id is a file name here, so only pattern-safe ids get a pointer;
-    // other schema-valid ids still work through the scan below.
-    if (ID_PATTERN.test(bindingId)) {
-      const pointer = this.readReportPointer(this.latestReportPointerFor(bindingId));
-      if (pointer !== null && pointer.bindingId === bindingId) {
-        pointerReport = this.readReportPointerReport(pointer, bindingId);
-      }
-    }
-    if (pointerReport !== null) return newestReport(snapshotReport, pointerReport);
-    const scanned = this.scanLatestReport(bindingId);
-    const latest = newestReport(snapshotReport, scanned);
-    if (latest === null || latest === snapshotReport) return latest;
-    if (repairIndex) this.saveReportPointers(latest, ID_PATTERN.test(bindingId) ? this.latestReportPointerFor(bindingId) : undefined);
-    return latest;
+    return this.reports.latestReportForBinding(bindingId, repairIndex);
   }
 
-  private snapshotPointerPath(bindingId: string): string {
-    return this.path("snapshots", "current", requireId(bindingId, "bindingId") + ".json");
+  latestStaticReportForBinding(bindingId: string): AnalysisReport | null {
+    return this.reports.latestStaticReportForBinding(bindingId);
   }
 
-  private snapshotDirectory(bindingId: string, generationId: string): string {
-    return this.path("snapshots", "generations", requireId(bindingId, "bindingId"), requireId(generationId, "generationId"));
+  readHistoryEvidence(bindingId: string): HistoryEvidence | null {
+    return this.reports.readHistoryEvidence(bindingId);
   }
 
-  /** A corrupt or half-written pointer is a cache miss; the legacy files still answer. */
-  private readSnapshotPointer(bindingId: string): SnapshotPointer | null {
-    let text: string;
-    try {
-      text = readFileSync(this.snapshotPointerPath(bindingId), "utf8");
-    } catch {
-      return null;
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (typeof record.generationId !== "string" || !ID_PATTERN.test(record.generationId)) return null;
-    if (record.bindingId !== bindingId) return null;
-    if (typeof record.requestedTo !== "string" || !Number.isFinite(Date.parse(record.requestedTo))) return null;
-    if (typeof record.reportId !== "string" || !ID_PATTERN.test(record.reportId)) return null;
-    if (typeof record.generatedAt !== "string" || !Number.isFinite(Date.parse(record.generatedAt))) return null;
-    return {
-      generationId: record.generationId,
-      bindingId,
-      requestedTo: record.requestedTo,
-      reportId: record.reportId,
-      generatedAt: record.generatedAt,
-    };
+  historyCandidates(bindingId: string): StoredHistoryCandidate[] {
+    return this.reports.historyCandidates(bindingId);
   }
 
-  /**
-   * Resolve the committed generation. A concurrent save can switch the pointer
-   * and delete the old generation between the pointer read and the file reads,
-   * so a vanished generation is retried once against the new pointer.
-   */
-  private readCurrentSnapshot(bindingId: string, includeBinding?: (binding: RepositoryBinding) => boolean): CurrentSnapshot | null {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const pointer = this.readSnapshotPointer(bindingId);
-      if (pointer === null) return null;
-      const directory = this.snapshotDirectory(bindingId, pointer.generationId);
-      const binding = this.readJson<RepositoryBinding>(join(directory, "binding.json"), "RepositoryBinding");
-      // Reject unrelated roots before loading their potentially large payloads.
-      // Matching snapshots still require the complete generation validation below.
-      if (binding !== null && includeBinding !== undefined && !includeBinding(binding)) return null;
-      const history = this.readHistory(join(directory, "history.json"));
-      const report = this.readJson<AnalysisReport>(join(directory, "report.json"), "AnalysisReport");
-      if (
-        binding !== null && history !== null && report !== null
-        && binding.bindingId === pointer.bindingId
-        && history.requestedTo === pointer.requestedTo
-        && report.reportId === pointer.reportId
-        && report.bindingId === pointer.bindingId
-        && report.generatedAt === pointer.generatedAt
-      ) {
-        return { pointer, binding, history, report, directory };
-      }
-    }
-    return null;
+  readRetainedHistoryEvidence(bindingId: string, candidate: StoredHistoryCandidate): HistoryEvidence | null {
+    return this.reports.readRetainedHistoryEvidence(bindingId, candidate);
   }
 
-  private currentSnapshots(includeBinding: (binding: RepositoryBinding) => boolean): CurrentSnapshot[] {
-    let names: string[];
-    try {
-      names = readdirSync(this.path("snapshots", "current"));
-    } catch {
-      return [];
-    }
-    const snapshots: CurrentSnapshot[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const bindingId = name.slice(0, -".json".length);
-      if (!ID_PATTERN.test(bindingId)) continue;
-      const snapshot = this.readCurrentSnapshot(bindingId, includeBinding);
-      if (snapshot !== null) snapshots.push(snapshot);
-    }
-    return snapshots;
+  saveHistory(bindingId: string, history: HistoryBundle): boolean {
+    return this.reports.saveHistory(bindingId, history);
   }
 
-  /** Snapshot pointers newest first; loading only the newest avoids reading every generation. */
-  private snapshotPointers(bindingId: string | null): SnapshotPointer[] {
-    let names: string[];
-    try {
-      names = readdirSync(this.path("snapshots", "current"));
-    } catch {
-      return [];
-    }
-    const pointers: SnapshotPointer[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -".json".length);
-      if (!ID_PATTERN.test(id) || (bindingId !== null && id !== bindingId)) continue;
-      const pointer = this.readSnapshotPointer(id);
-      if (pointer !== null) pointers.push(pointer);
-    }
-    return pointers.sort((left, right) => Date.parse(right.generatedAt) - Date.parse(left.generatedAt));
+  saveHistorySnapshot(binding: RepositoryBinding, history: HistoryBundle, report: AnalysisReport,
+    options: { retainHistorical?: boolean } = {}): boolean {
+    return this.reports.saveHistorySnapshot(binding, history, report, options);
   }
 
-  private latestSnapshotReport(bindingId: string | null): AnalysisReport | null {
-    for (const pointer of this.snapshotPointers(bindingId)) {
-      const snapshot = this.readCurrentSnapshot(pointer.bindingId);
-      if (snapshot === null) continue;
-      if (bindingId !== null && snapshot.report.bindingId !== bindingId) continue;
-      return snapshot.report;
-    }
-    return null;
-  }
-
-  private generationReport(reportId: string): AnalysisReport | null {
-    // Current reports are already located by snapshot pointers. Read the named
-    // record before walking retained history; unrelated corruption must not
-    // break a valid current lookup. Pointers remain hints, never authoritative.
-    for (const pointer of this.snapshotPointers(null)) {
-      if (pointer.reportId !== reportId) continue;
-      const report = this.readJson<AnalysisReport>(
-        join(this.snapshotDirectory(pointer.bindingId, pointer.generationId), "report.json"), "AnalysisReport",
-      );
-      if (report !== null && report.reportId === reportId
-        && report.bindingId === pointer.bindingId && report.generatedAt === pointer.generatedAt) return report;
-    }
-    // Historical ids and missing/stale pointers retain the full-scan fallback.
-    const root = this.path("snapshots", "generations");
-    let bindings;
-    try {
-      bindings = readdirSync(root, { withFileTypes: true });
-    } catch {
-      return null;
-    }
-    for (const binding of bindings) {
-      if (!binding.isDirectory() || !ID_PATTERN.test(binding.name)) continue;
-      let generations;
-      try {
-        generations = readdirSync(join(root, binding.name), { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const generation of generations) {
-        if (!generation.isDirectory() || !ID_PATTERN.test(generation.name)) continue;
-        const report = this.readJson<AnalysisReport>(join(root, binding.name, generation.name, "report.json"), "AnalysisReport");
-        if (report !== null && report.reportId === reportId) return report;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Keep a durable binding before its generation is removed. Revert needs the
-   * binding's workspace root, and that requirement is independent of how long a
-   * report is retained; a failed preservation keeps the generation instead.
-   */
-  private preserveBinding(bindingId: string, directory: string): boolean {
-    const target = this.path("bindings", bindingId + ".json");
-    try {
-      const binding = this.readJson<RepositoryBinding>(join(directory, "binding.json"), "RepositoryBinding");
-      if (binding === null || binding.bindingId !== bindingId) return false;
-      const existing = this.readJson<RepositoryBinding>(target, "RepositoryBinding");
-      if (existing !== null) {
-        // Existence alone cannot protect recovery: the surviving record must
-        // validate and identify the same workspace. Keep conflicting evidence
-        // for operator review rather than overwriting it or deleting its peer.
-        return (["bindingId", "repositoryId", "workspaceRoot", "rootIdentityHash", "host", "stateScope", "provenance"] as const)
-          .every((key) => existing[key] === binding[key]);
-      }
-      this.writeJsonUnlocked(target, binding);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Apply report retention to committed generations. A generation stores its
-   * report beside the binding and history, so an expired generation is removed
-   * as a unit; when it is current, its pointer goes with it. The binding is
-   * preserved first because revert and recovery do not expire with reports.
-   */
-  private pruneExpiredSnapshots(reportCutoff: number): { removedReports: number; bytesFreed: number } {
-    const root = this.path("snapshots", "generations");
-    let bindings;
-    try {
-      bindings = readdirSync(root, { withFileTypes: true });
-    } catch {
-      return { removedReports: 0, bytesFreed: 0 };
-    }
-    let removedReports = 0;
-    let bytesFreed = 0;
-    for (const binding of bindings) {
-      if (!binding.isDirectory() || !ID_PATTERN.test(binding.name)) continue;
-      const pointer = this.readSnapshotPointer(binding.name);
-      let generations;
-      try {
-        generations = readdirSync(join(root, binding.name), { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const generation of generations) {
-        if (!generation.isDirectory() || !ID_PATTERN.test(generation.name)) continue;
-        const directory = join(root, binding.name, generation.name);
-        const report = this.readJson<AnalysisReport>(join(directory, "report.json"), "AnalysisReport");
-        if (report === null) continue;
-        const at = Date.parse(report.generatedAt);
-        if (!Number.isFinite(at) || at >= reportCutoff) continue;
-        if (!this.preserveBinding(binding.name, directory)) continue;
-        bytesFreed += deepBytes(directory);
-        rmSync(directory, { recursive: true, force: true });
-        removedReports += 1;
-        if (pointer !== null && pointer.generationId === generation.name) {
-          rmSync(this.snapshotPointerPath(binding.name), { force: true });
-        }
-      }
-    }
-    return { removedReports, bytesFreed };
-  }
-
-  /**
-   * A pointer is only a cache hint. It must agree with the record it names on
-   * both the generation and the binding, otherwise a corrupted or overwritten
-   * pointer could answer with a report that is no longer the latest.
-   */
-  private readReportPointerReport(pointer: ReportPointer, bindingId: string | null): AnalysisReport | null {
-    const report = this.readReport(pointer.reportId);
-    if (report === null) return null;
-    if (report.generatedAt !== pointer.generatedAt) return null;
-    if (report.bindingId !== pointer.bindingId) return null;
-    if (bindingId !== null && report.bindingId !== bindingId) return null;
-    return report;
-  }
-
-  private scanLatestReport(bindingId: string | null): AnalysisReport | null {
-    const directory = this.path("reports");
-    const files = readdirSync(directory).filter((name) => name.endsWith(".json"));
-    let latest: AnalysisReport | null = null;
-    let latestAt = Number.NEGATIVE_INFINITY;
-    for (const file of files) {
-      const report = this.readJson<AnalysisReport>(join(directory, file), "AnalysisReport");
-      if (report === null) continue;
-      if (bindingId !== null && report.bindingId !== bindingId) continue;
-      const at = Date.parse(report.generatedAt);
-      if (at > latestAt) {
-        latestAt = at;
-        latest = report;
-      }
-    }
-    return latest;
-  }
-
-  private latestReportPointer(): string {
-    return this.path("index", "latest-report.json");
-  }
-
-  private latestReportPointerFor(bindingId: string): string {
-    return this.path("index", "latest-report-" + requireId(bindingId, "bindingId") + ".json");
-  }
-
-  private reportPointerPaths(report: AnalysisReport): string[] {
-    const paths = [this.latestReportPointer()];
-    if (ID_PATTERN.test(report.bindingId)) paths.push(this.latestReportPointerFor(report.bindingId));
-    return paths;
-  }
-
-  /** A malformed or missing pointer is simply a cache miss; the scan is authoritative. */
-  private readReportPointer(path: string): ReportPointer | null {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      return null;
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (typeof record.reportId !== "string" || !ID_PATTERN.test(record.reportId)) return null;
-    if (typeof record.generatedAt !== "string" || !Number.isFinite(Date.parse(record.generatedAt))) return null;
-    if (typeof record.bindingId !== "string" || record.bindingId.length === 0) return null;
-    return { reportId: record.reportId, generatedAt: record.generatedAt, bindingId: record.bindingId };
-  }
-
-  private writeReportPointersUnlocked(report: AnalysisReport, repairPath?: string): void {
-    const record: ReportPointer = { reportId: report.reportId, generatedAt: report.generatedAt, bindingId: report.bindingId };
-    for (const path of this.reportPointerPaths(report)) {
-      if (path !== repairPath) {
-        const current = this.readReportPointer(path);
-        // Newest wins even when an older report is saved last (out-of-order sync).
-        if (current !== null && Date.parse(current.generatedAt) > Date.parse(record.generatedAt)) continue;
-      }
-      this.writeJsonUnlocked(path, record);
-    }
-  }
-
-  /** Best effort: a pointer write failure must not fail the report it describes. */
-  private saveReportPointers(report: AnalysisReport, repairPath?: string): void {
-    try {
-      this.withWriteLock(() => this.writeReportPointersUnlocked(report, repairPath));
-    } catch {
-      this.discardReportPointers(report);
-    }
-  }
-
-  private discardReportPointers(report: AnalysisReport): void {
-    for (const path of this.reportPointerPaths(report)) {
-      try {
-        rmSync(path, { force: true });
-      } catch {
-        // The index is a cache; a failed cleanup just leaves the scan fallback.
-      }
-    }
-    this.invalidateUsage();
+  readLatestHistory(bindingId: string): HistoryBundle | null {
+    return this.reports.readLatestHistory(bindingId);
   }
 
   saveAttestation(attestation: Attestation): void {
@@ -799,6 +400,14 @@ export class PatchStore {
       throw new StoreCorruptionError(metaPath, "PlanMeta schema mismatch");
     }
     return { plan, meta: meta ?? { coverageWriteAllowed: false, reportId: null } };
+  }
+
+  /** Read a display-only origin even after the applied plan's preview was pruned. */
+  readPlanFinding(planId: string, bindingId: string): FindingOrigin | null {
+    try {
+      const meta = this.readJson<PlanMeta>(this.path("plans", requireId(planId, "planId") + ".meta.json"));
+      return findingOrigin(meta?.finding, bindingId);
+    } catch { return null; }
   }
 
   /**
@@ -912,79 +521,6 @@ export class PatchStore {
     return { manifest, beforeText: readFileSync(beforePath, "utf8"), afterText: readFileSync(afterPath, "utf8") };
   }
 
-  /**
-   * Save a history snapshot only when it is at least as new as the stored one.
-   * Two syncs can overlap; finishing last must not replace a newer window with
-   * an older one and silently shrink what later rules can see. Equal windows
-   * still replace, so a retry can complete a partial collection.
-   */
-  saveHistory(bindingId: string, history: HistoryBundle): boolean {
-    return this.withWriteLock(() => {
-      const current = this.readLatestHistory(bindingId);
-      if (current !== null && Date.parse(current.requestedTo) > Date.parse(history.requestedTo)) return false;
-      this.writeJsonUnlocked(this.path("snapshots", "history", requireId(bindingId, "bindingId") + ".json"), historyRecord(history));
-      return true;
-    });
-  }
-
-  /**
-   * Persist a binding, its history window, and the report as one generation.
-   * The three records are written into a new directory, and only after all of
-   * them are durable does the current-snapshot pointer switch to it. A quota or
-   * I/O failure removes the whole generation and leaves the previous pointer,
-   * so readers never observe a binding or history whose report is missing.
-   * Returns false without writing anything when the stored window is newer.
-   */
-  saveHistorySnapshot(binding: RepositoryBinding, history: HistoryBundle, report: AnalysisReport): boolean {
-    assertValidDocument("RepositoryBinding", binding);
-    assertValidDocument("AnalysisReport", report);
-    return this.withWriteLock(() => {
-      const bindingId = requireId(binding.bindingId, "bindingId");
-      const current = this.readLatestHistory(bindingId);
-      if (current !== null && Date.parse(current.requestedTo) > Date.parse(history.requestedTo)) return false;
-      const generationId = "g_" + randomUUID().replaceAll("-", "");
-      const directory = this.snapshotDirectory(bindingId, generationId);
-      try {
-        this.ensureDirectory(directory);
-        this.writeJsonUnlocked(join(directory, "binding.json"), binding);
-        this.writeJsonUnlocked(join(directory, "history.json"), historyRecord(history));
-        this.writeJsonUnlocked(join(directory, "report.json"), report);
-        const pointer: SnapshotPointer = {
-          generationId,
-          bindingId,
-          requestedTo: history.requestedTo,
-          reportId: report.reportId,
-          generatedAt: report.generatedAt,
-        };
-        this.writeJsonUnlocked(this.snapshotPointerPath(bindingId), pointer);
-      } catch (error) {
-        rmSync(directory, { recursive: true, force: true });
-        this.invalidateUsage();
-        throw error;
-      }
-      return true;
-    });
-  }
-
-  readLatestHistory(bindingId: string): HistoryBundle | null {
-    const id = requireId(bindingId, "bindingId");
-    const snapshot = this.readCurrentSnapshot(id);
-    const legacy = this.readHistory(this.path("snapshots", "history", id + ".json"));
-    if (snapshot === null) return legacy;
-    if (legacy === null) return snapshot.history;
-    return Date.parse(legacy.requestedTo) > Date.parse(snapshot.history.requestedTo) ? legacy : snapshot.history;
-  }
-
-  private readHistory(path: string): HistoryBundle | null {
-    const record = this.readJson<HistoryRecord>(path);
-    if (record === null) return null;
-    try {
-      return historyFromRecord(record);
-    } catch {
-      throw new StoreCorruptionError(path, "HistoryBundle storage mismatch");
-    }
-  }
-
   saveChange(change: AppliedChange): void {
     assertValidDocument("AppliedChange", change);
     this.writeJson(this.path("changes", requireId(change.changeId, "changeId") + ".json"), change);
@@ -1007,6 +543,36 @@ export class PatchStore {
     if (change === null) return null;
     try { return savedMeasurementOf(change, this.readJson<unknown>(this.path("cache", "effect-" + requireId(changeId, "changeId") + ".json"))); }
     catch { return null; } // A missing/corrupt measurement never blocks approval or recovery.
+  }
+
+  /** Separate from committed snapshots. Only the sync collector can consume this cache. */
+  syncCheckpoint(workspaceRoot: string, repository: string, cacheDays: number): CheckpointStore {
+    const scope = digestOf({ workspaceRoot, repository: repository.toLowerCase() }).slice("sha256:".length);
+    const directory = this.path("cache");
+    const path = join(directory, "sync-" + scope + ".json");
+    const cap = this.limits?.cacheMaxBytes ?? 0;
+    const limit = cap > 0 ? Math.min(CHECKPOINT_MAX_BYTES, cap) : CHECKPOINT_MAX_BYTES;
+    const read = (repositoryId: string, now: Date): CheckpointItem[] => {
+      try {
+        if (!lstatSync(directory).isDirectory()) return [];
+        const entry = lstatSync(path);
+        if (!entry.isFile() || entry.size > limit) return [];
+        return readCheckpoint(this.readJson<unknown>(path), repositoryId, ageCutoff(now, cacheDays));
+      } catch { return []; }
+    };
+    return { read, merge: (repositoryId, now, items) => {
+      if (items.length === 0) return;
+      this.withWriteLock(() => {
+        if (existsSync(directory) && !lstatSync(directory).isDirectory()) throw new Error("SYNC_CACHE_UNAVAILABLE");
+        const merged = new Map(read(repositoryId, now).map((item) => [item.key, item]));
+        for (const item of items) {
+          const existing = merged.get(item.key);
+          if (existing === undefined || existing.at <= item.at) merged.set(item.key, item);
+        }
+        const text = checkpointText(repositoryId, [...merged.values()], limit);
+        if (Buffer.byteLength(text, "utf8") <= limit) this.writeTextUnlocked(path, text);
+      });
+    } };
   }
 
   listChanges(): AppliedChange[] {
@@ -1061,29 +627,12 @@ export class PatchStore {
     const reportCutoff = ageCutoff(now, limits.reportDays);
     const planCutoff = ageCutoff(now, limits.planDays);
     const cacheCutoff = ageCutoff(now, limits.cacheDays);
-    let removedReports = 0;
+    const { removedReports, bytesFreed: reportBytesFreed } = this.reports.pruneReports(reportCutoff);
     let removedPlans = 0;
     let removedCacheEntries = 0;
-    let bytesFreed = 0;
+    let bytesFreed = reportBytesFreed;
 
-    for (const name of readdirSync(this.path("reports"))) {
-      if (!name.endsWith(".json")) continue;
-      const full = this.path("reports", name);
-      const report = this.readJson<AnalysisReport>(full, "AnalysisReport");
-      if (report === null) continue;
-      const at = Date.parse(report.generatedAt);
-      if (!Number.isFinite(at) || at >= reportCutoff) continue;
-      bytesFreed += entryBytes(full);
-      rmSync(full, { force: true });
-      removedReports += 1;
-    }
-
-    // Generations are also reports; prune them under the write lock so a
-    // concurrent sync cannot switch the pointer to a generation being removed.
-    const generations = this.withWriteLock(() => this.pruneExpiredSnapshots(reportCutoff));
-    removedReports += generations.removedReports;
-    bytesFreed += generations.bytesFreed;
-
+    let journaledPlans: ReadonlySet<string> | null | undefined;
     for (const stored of this.listPlans()) {
       const createdAt = Date.parse(stored.plan.payload.createdAt);
       if (!Number.isFinite(createdAt) || createdAt >= planCutoff) continue;
@@ -1098,8 +647,20 @@ export class PatchStore {
         continue;
       }
       try {
-        if (this.readPlan(planId) === null) continue;
+        const current = this.readPlan(planId);
+        if (current === null) continue;
+        const hasOrigin = findingOrigin(current.meta.finding, current.plan.payload.bindingId) !== null;
+        if (hasOrigin && journaledPlans === undefined) {
+          try { journaledPlans = new Set(this.listChanges().map((change) => change.planId)); }
+          catch (error) {
+            if (!(error instanceof StoreCorruptionError)) throw error;
+            journaledPlans = null;
+          }
+        }
+        // An approved plan can already have an in-flight apply that has yet to journal.
+        const keepOrigin = hasOrigin && (current.plan.status.state === "approved" || journaledPlans?.has(planId) !== false);
         for (const suffix of [".json", ".meta.json", ".nonce.json"]) {
+          if (keepOrigin && suffix === ".meta.json") continue;
           const full = this.path("plans", requireId(planId, "planId") + suffix);
           bytesFreed += entryBytes(full);
           rmSync(full, { force: true });
@@ -1244,10 +805,14 @@ export class PatchStore {
    * and inside one the entry scan plus this instance's landed writes are exact
    * because every cooperating process serializes on the same lock.
    */
-  ensureCapacity(additionalBytes: number): void {
+  ensureCapacity(additionalBytes: number, evictIndexes = true): void {
     const limit = this.limits?.storeMaxBytes ?? 0;
     if (limit <= 0 || !Number.isFinite(additionalBytes) || additionalBytes <= 0) return;
-    const { bytes } = this.writeLockDepth > 0 ? this.usage() : this.usageFresh();
+    let { bytes } = this.writeLockDepth > 0 ? this.usage() : this.usageFresh();
+    if (bytes + additionalBytes <= limit) return;
+    if (evictIndexes && this.writeLockDepth > 0 && this.reports.discardIndexes() > 0) {
+      ({ bytes } = this.usageFresh());
+    }
     if (bytes + additionalBytes > limit) throw new StoreQuotaError(bytes, limit, additionalBytes);
   }
 
