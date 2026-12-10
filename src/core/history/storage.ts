@@ -17,29 +17,40 @@ export type HistoryRecord = InlineHistoryRecord | IndexedHistoryRecord;
 export function historyRecord(history: HistoryBundle): HistoryRecord {
   const definitions: WorkflowDefinition[] = [];
   const byIdentity = new Map<WorkflowDefinition, number>();
-  const byContent = new Map<string, number>();
+  const bySource = new Map<string, number | Map<string, number>>();
   let resolved = 0;
-  const runs = history.runs.map((run) => {
+  const definitionIndexes = history.runs.map((run) => {
     const definition = run.definition;
-    if (definition === null) return { ...run, definition: null };
+    if (definition === null) return null;
     resolved++;
     let index = byIdentity.get(definition);
     if (index === undefined) {
-      // Different commits can contain the same workflow. Compare the entire
-      // parsed value, not just its SHA, to preserve paths and parser metadata.
-      const key = JSON.stringify(definition);
-      index = byContent.get(key);
-      if (index === undefined) {
-        index = definitions.length;
-        definitions.push(definition);
-        byContent.set(key, index);
+      // A path and source hash narrow the candidates. Only compare the full
+      // parsed value when both match, since parser metadata may still differ.
+      const source = definition.sha256 + "\0" + definition.path;
+      const previous = bySource.get(source);
+      if (previous === undefined) {
+        index = definitions.push(definition) - 1;
+        bySource.set(source, index);
+      } else {
+        const byContent = typeof previous === "number"
+          ? new Map([[JSON.stringify(definitions[previous]), previous]]) : previous;
+        if (typeof previous === "number") bySource.set(source, byContent);
+        const content = JSON.stringify(definition);
+        index = byContent.get(content);
+        if (index === undefined) {
+          index = definitions.push(definition) - 1;
+          byContent.set(content, index);
+        }
       }
       byIdentity.set(definition, index);
     }
-    return { ...run, definition: index };
+    return index;
   });
   const inline = { ...history, pulls: [...history.pulls] };
-  return definitions.length < resolved ? { ...inline, storageVersion: 2, definitions, runs } : inline;
+  if (definitions.length === resolved) return inline;
+  const runs = history.runs.map((run, index) => ({ ...run, definition: definitionIndexes[index] ?? null }));
+  return { ...inline, storageVersion: 2, definitions, runs };
 }
 
 function inlineRecord(record: HistoryRecord): InlineHistoryRecord {

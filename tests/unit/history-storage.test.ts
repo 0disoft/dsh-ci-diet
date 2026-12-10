@@ -65,6 +65,29 @@ test("history definition indexing preserves different paths and parser metadata 
   assert.deepEqual(decode(encode(record)), bundle);
 });
 
+test("history storage leaves distinct workflow sources inline without a JSON comparison pass", (t) => {
+  const original = history();
+  const runs = original.runs.slice(0, 10).map((run, index) => ({
+    ...run, definition: parseWorkflow(PATH, SOURCE + "# revision " + index + "\n"),
+  }));
+  const bundle = { ...original, runs };
+  const definitions = new Set<unknown>(runs.map((run) => run.definition));
+  const stringify = JSON.stringify;
+  let comparisons = 0;
+  const spy = t.mock.method(JSON, "stringify", (...args: Parameters<typeof JSON.stringify>) => {
+    if (definitions.has(args[0])) comparisons++;
+    return stringify(...args);
+  });
+  let stored: HistoryRecord;
+  try {
+    stored = historyRecord(bundle);
+  } finally {
+    spy.mock.restore();
+  }
+  assert.equal(comparisons, 0);
+  assert.deepEqual(stored, { ...bundle, pulls: [...bundle.pulls] });
+});
+
 test("history storage still reads inline definitions and the old lost-Map format", () => {
   const original = history();
   assert.deepEqual(decode(encode({ ...original, pulls: [...original.pulls] })), original);
