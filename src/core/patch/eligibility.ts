@@ -1,4 +1,4 @@
-import type { Attestation, Coverage, Finding } from "../contracts/schema.ts";
+import type { Attestation, Coverage, Finding, PolicySnapshot } from "../contracts/schema.ts";
 import type { CoverageLevel } from "../model/domain.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
@@ -10,6 +10,17 @@ export { POLICY_MAX_AGE_SECONDS } from "../policy/constants.ts";
 /** Rules whose findings can ever produce a patch plan in v0.1. */
 export const PATCH_RULES = ["CD001", "CD005", "CD006", "CD008"] as const;
 export type PatchRule = (typeof PATCH_RULES)[number];
+
+const REQUIRED_POLICY: Readonly<Record<PatchRule, PolicySnapshot["kind"] | null>> = {
+  CD001: "protection",
+  CD005: null,
+  CD006: null,
+  CD008: "retention",
+};
+
+export function policyKindForRule(rule: PatchRule): PolicySnapshot["kind"] | null {
+  return REQUIRED_POLICY[rule];
+}
 
 export function isPatchRule(value: string): value is PatchRule {
   return (PATCH_RULES as readonly string[]).includes(value);
@@ -106,7 +117,6 @@ export function evaluatePatchEligibility(input: PatchEligibilityInput): PatchEli
   if (input.rule === "CD001") {
     if (!input.claims.ciOnly) reasons.push("CLAIM_CI_ONLY_MISSING");
     if (!input.claims.replaceSafe) reasons.push("CLAIM_REPLACE_SAFE_MISSING");
-    if (!policyFresh(input.history?.protection?.fetchedAt ?? null, input.now, input.policyMaxAgeSeconds)) reasons.push("POLICY_STALE");
   } else if (input.rule === "CD008") {
     if (input.claims.artifactPurpose === "unknown") reasons.push("CLAIM_ARTIFACT_PURPOSE_UNKNOWN");
     else if (input.claims.artifactPurpose !== "temporary") reasons.push("CLAIM_ARTIFACT_PURPOSE_NOT_TEMPORARY");
@@ -114,9 +124,13 @@ export function evaluatePatchEligibility(input: PatchEligibilityInput): PatchEli
     if (consumerDays === null || !Number.isSafeInteger(consumerDays) || consumerDays < CONSUMER_MIN_DAYS_MIN || consumerDays > CONSUMER_MIN_DAYS_MAX) {
       reasons.push("CLAIM_CONSUMER_DAYS_INVALID");
     }
-    if (!policyFresh(input.history?.retention?.fetchedAt ?? null, input.now, input.policyMaxAgeSeconds)) reasons.push("POLICY_STALE");
     if (retentionMaxDays(input.history) === null) reasons.push("RETENTION_MAX_UNKNOWN");
     else if ((retentionMaxDays(input.history) ?? 0) < PROPOSED_RETENTION_DAYS) reasons.push("RETENTION_MAX_BELOW_PROPOSAL");
+  }
+
+  const policy = policyKindForRule(input.rule);
+  if (policy !== null && !policyFresh(input.history?.[policy]?.fetchedAt ?? null, input.now, input.policyMaxAgeSeconds)) {
+    reasons.push("POLICY_STALE");
   }
 
   if (!composition.writeAllowed) {

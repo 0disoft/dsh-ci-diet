@@ -1,6 +1,6 @@
 import { digestOf, sha256Hex } from "../../shared/cdj1.ts";
 import type { Attestation, PatchPlan, PolicySnapshot } from "../contracts/schema.ts";
-import { attestationSatisfiesRule, isPatchRule } from "./eligibility.ts";
+import { attestationSatisfiesRule, isPatchRule, policyKindForRule } from "./eligibility.ts";
 import { isExpired, isStale } from "../support/clock.ts";
 import type { PatchRule } from "./eligibility.ts";
 import { POLICY_MAX_AGE_MS } from "../policy/constants.ts";
@@ -49,8 +49,9 @@ type PolicyKind = PolicySnapshot["kind"];
 export function requiredPolicyKinds(ruleIds: readonly string[]): PolicyKind[] {
   const kinds = new Set<PolicyKind>();
   for (const ruleId of ruleIds) {
-    if (ruleId === "CD001") kinds.add("protection");
-    if (ruleId === "CD008") kinds.add("retention");
+    if (!isPatchRule(ruleId)) continue;
+    const kind = policyKindForRule(ruleId);
+    if (kind !== null) kinds.add(kind);
   }
   return [...kinds].sort();
 }
