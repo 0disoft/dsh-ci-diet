@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { Context } from "@deepseek-ai/cordis";
 import { ReviewService, registerReview, REVIEW_CHANNEL, REVIEW_ENDPOINT } from "../../src/dsh/host/review.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../../src/core/config/plugin-settings.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
@@ -223,21 +224,60 @@ test("review respects zero as a disabled workflow size limit", async (t) => {
   assert.equal(result.plans[0]!.sourceValid, true);
 });
 
-test("browser route rejects owner API peers and never registers a model tool", async (t) => {
+test("browser review admits only the owner browser peer before resolving a session", async (t) => {
   const f = fixture(t);
-  let handler: (request: Request) => Promise<Response>;
-  const connection = { browserPeer: { id: "browser" },
-    admit(request: Request) { return { peer: { id: request.headers.get("test-peer") ?? "browser", principal: { kind: "owner" } } }; },
-    fetch: { register(route: {path: string; fetch: typeof handler}) {
-      assert.equal(route.path, REVIEW_CHANNEL + "/" + REVIEW_ENDPOINT); handler = route.fetch; return async () => {};
-    } } };
-  const scope = { get(key: string) { return key === "connection" ? connection : key === "sessions" ? { get: () => ({ header: { cwd: f.root } }) } : undefined; }, effect(fn: () => unknown) { fn(); } };
-  registerReview({ inject(_deps: unknown, fn: (ctx: unknown) => void) { fn(scope); } } as never,
-    () => ({ engine: f.engine, localApplyEnabled: true }));
-  const request = (peer: string) => new Request("http://localhost/api/ci-diet-review", {method:"POST",headers:{"content-type":"application/json","test-peer":peer},body:JSON.stringify({type:"client-request",rpcId:"test",method:REVIEW_ENDPOINT,payload:{action:"load",sessionId:"session"}})});
-  const denied = await handler!(request("api-owner")); assert.equal(denied.status,403);
-  const allowed = await handler!(request("browser"));
-  assert.equal((await allowed.json() as {result:{ok:boolean}}).result.ok,true);
+  type Route = { path: string; methods: string[]; requestBody: string; fetch(request: Request): Promise<Response> };
+  type Admission = { rejection: number } | { peer: { id: string; principal: { kind: string } } };
+  let admission: Admission = { rejection: 401 };
+  let announceRoute: (route: Route) => void = (route) => { throw new Error("Unexpected route " + route.path); };
+  const mounted = new Promise<Route>((resolve) => { announceRoute = resolve; });
+  const connection = {
+    browserPeer: { id: "browser" },
+    admit: () => admission,
+    fetch: { register(route: Route) { announceRoute(route); return async () => {}; } },
+  };
+  const sessionReads: string[] = [];
+  const modelTools: unknown[] = [];
+  const ctx = new Context();
+  const dispose = [
+    ctx.provide("connection", connection),
+    ctx.provide("sessions", { get(id: string) { sessionReads.push(id); return { header: { cwd: f.root } }; } }),
+    ctx.provide("webServer", {}),
+    ctx.provide("tools", { register(tool: unknown) { modelTools.push(tool); } }),
+  ];
+  t.after(async () => { for (const release of dispose.reverse()) await release(); });
+  registerReview(ctx, () => ({ engine: f.engine, localApplyEnabled: true }));
+  const route = await mounted;
+  assert.equal(route.path, REVIEW_CHANNEL + "/" + REVIEW_ENDPOINT);
+  assert.deepEqual(route.methods, ["POST"]);
+  assert.equal(route.requestBody, "buffered");
+  const request = () => new Request("http://localhost" + route.path, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "client-request", rpcId: "test", method: REVIEW_ENDPOINT, payload: { action: "load", sessionId: "session" } }),
+  });
+  const deniedAdmissions: Admission[] = [
+    { rejection: 401 },
+    { peer: { id: "api-owner", principal: { kind: "owner" } } },
+    { peer: { id: "browser", principal: { kind: "guest" } } },
+  ];
+  for (const deniedAdmission of deniedAdmissions) {
+    admission = deniedAdmission;
+    const denied = await route.fetch(request());
+    assert.equal(denied.status, 403);
+    assert.equal(await denied.text(), "BROWSER_OWNER_REQUIRED");
+    assert.deepEqual(sessionReads, []);
+  }
+
+  admission = { peer: { id: "browser", principal: { kind: "owner" } } };
+  const allowed = await route.fetch(request());
+  assert.equal(allowed.status, 200);
+  const reply: unknown = await allowed.json();
+  assert.ok(reply !== null && typeof reply === "object" && "result" in reply);
+  const result = reply.result;
+  assert.ok(result !== null && typeof result === "object" && "ok" in result);
+  assert.equal(result.ok, true);
+  assert.deepEqual(sessionReads, ["session"]);
+  assert.deepEqual(modelTools, []);
 });
 
 test("review sends only chart data while preserving full measurement evidence in the cache", async (t) => {
