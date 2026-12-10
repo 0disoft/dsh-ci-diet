@@ -85,6 +85,23 @@ describe("patch edits", () => {
     assert.equal(reparsed.jobs.length, definition.jobs.length);
   });
 
+  for (const newline of ["\n", "\r\n"] as const) {
+    it("places the concurrency block before the explicit document end (" + JSON.stringify(newline) + ")", () => {
+      const body = ["name: 검증", "on: pull_request", "jobs:", "  build:", "    runs-on: ubuntu-latest",
+        "    steps:", "      - run: echo ...", ""].join(newline);
+      const footer = ["# retained footer", "... # end", "# trailing comment"].join(newline);
+      const text = body + footer;
+      const definition = parseWorkflow(".github/workflows/ci.yml", text);
+      const repository = "git:fixture";
+      const group = concurrencyGroup(repository, definition.path);
+      const { edit } = planConcurrencyEdit(text, definition, repository);
+      assert.ok(edit);
+      const { resultText } = previewEdits(definition, text, [edit], { group });
+      assert.equal(resultText, body + ["concurrency:", "  group: " + group,
+        "  cancel-in-progress: true", ""].join(newline) + footer);
+    });
+  }
+
   it("inserts a timeout after the last line of a job without touching the next job", () => {
     const definition = workflow();
     const job = definition.jobs.find((candidate) => candidate.key === "test");

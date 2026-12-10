@@ -90,13 +90,16 @@ export function planConcurrencyEdit(
   const buffer = bufferOf(text);
   const group = concurrencyGroup(repositoryId, workflow.path);
   const newline = newlineStyle(text);
-  const prefix = buffer.length === 0 || buffer[buffer.length - 1] === 0x0a ? "" : newline;
+  const document = parseDocument(text, { prettyErrors: false });
+  const contentEnd = document.directives?.docEnd ? document.range?.[1] : undefined;
+  const offset = contentEnd === undefined ? buffer.length : Buffer.byteLength(text.slice(0, contentEnd), "utf8");
+  const prefix = offset === 0 || buffer[offset - 1] === 0x0a ? "" : newline;
   const replacement = prefix + "concurrency:" + newline + "  group: " + group + newline + "  cancel-in-progress: true" + newline;
   return {
     edit: {
       kind: "insertMapping",
-      startByte: buffer.length,
-      endByte: buffer.length,
+      startByte: offset,
+      endByte: offset,
       replacementUtf8: replacement,
       semanticPath: "concurrency",
       ruleId: "CD001",
