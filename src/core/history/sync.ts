@@ -481,11 +481,13 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal): Promis
       }
     }
     const filesByRef = new Map<string, readonly string[] | null>();
+    const comparisonFailures = new Map<string, string>();
     await mapWithConcurrency([...unique], concurrency, async ([key, refs]) => {
       try { filesByRef.set(key, await effectiveClient.changedFilesAt(refs.base, refs.head)); }
       catch (error) {
         signal.throwIfAborted();
         if (error instanceof GitHubError && error.code === "AUTH_REQUIRED") throw error;
+        comparisonFailures.set(key, failureReason(error, "COMPARE_UNAVAILABLE"));
         filesByRef.set(key, null);
       }
     });
@@ -498,8 +500,10 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal): Promis
       });
       historyRuns[i] = { ...historyRuns[i]!, pullDiffs };
       if (run.event === "pull_request" && (pullDiffs.length === 0 || pullDiffs.some((diff) => diff.files === null))) {
+        const failure = pullDiffs.map(({ baseSha, headSha }) => comparisonFailures.get(baseSha + "..." + headSha))
+          .find((reason) => reason !== undefined);
         missingScopes.push(missingScope({ family: "policyAndFiles", resource: "compare.files", runId: String(run.id),
-          reason: "RUN_DIFF_UNVERIFIED", resumable: true }));
+          reason: failure === undefined ? "RUN_DIFF_UNVERIFIED" : "RUN_DIFF_UNVERIFIED: " + failure, resumable: true }));
       }
     }
   }

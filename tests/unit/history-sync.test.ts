@@ -216,6 +216,40 @@ test("marks changed files partial when pull request files are denied", async () 
   assert.equal(result.history.coverage.workflowDefinitions.status, "complete");
 });
 
+for (const error of [
+  new GitHubError("PERMISSION_DENIED", "comparison is inaccessible", 403),
+  new GitHubError("BUDGET_EXHAUSTED", "comparison budget is exhausted"),
+  new GitHubError("NETWORK_ERROR", "comparison service timed out", 0),
+]) {
+  test("preserves the cause of an unavailable PR comparison: " + error.code, async () => {
+    const head = "a".repeat(40), base = "b".repeat(40);
+    const transport = fakeTransport();
+    const original = transport.get.bind(transport);
+    let comparisons = 0;
+    transport.get = async (request, family) => {
+      if (request.path.endsWith("/actions/runs")) {
+        return response({ total_count: 1, workflow_runs: [{ id: 100, name: "CI", path: ".github/workflows/ci.yml",
+          head_sha: head, head_branch: "feature", event: "pull_request", created_at: "2026-10-19T10:00:00Z",
+          status: "completed", conclusion: "success", run_attempt: 1,
+          pull_requests: [{ number: 5, base: { sha: base, ref: "main", repo: { id: 1 } },
+            head: { sha: head, ref: "feature", repo: { id: 1 } } }] }] });
+      }
+      if (request.path.includes("/compare/")) {
+        comparisons++;
+        throw error;
+      }
+      if (request.path.endsWith("/pulls/5/files")) return response([]);
+      return original(request, family);
+    };
+    const { history } = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD003"] });
+    assert.equal(comparisons, 1);
+    assert.equal(history.runs[0]?.pullDiffs?.[0]?.files, null);
+    const scope = history.missingScopes.find((missing) => missing.resource === "compare.files" && missing.runId === "100");
+    assert.equal(scope?.reason, "RUN_DIFF_UNVERIFIED: " + error.code + ": " + error.message);
+    assert.equal(scope?.resumable, true);
+  });
+}
+
 test("collects changed files when the pull request is readable", async () => {
   const transport = fakeTransport();
   const original = transport.get.bind(transport);
