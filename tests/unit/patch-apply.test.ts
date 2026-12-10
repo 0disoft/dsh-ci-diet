@@ -1453,6 +1453,43 @@ test("expired unused approvals can be renewed, while active or used approvals ca
 });
 
 
+test("an interrupted renewal can be approved again without activating its unpublished nonce", async (t) => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const input = { store: f.store, planId: f.plan.planId, confirmation: approvalConfirmation(f.plan),
+    subjectId: "tester", channel: "human-cli" as const, approvalTtlSeconds: 1, now: f.now };
+  const first = approvePlan(input);
+  const next = { ...input, now: new Date(f.now.getTime() + 1000) };
+  const save = f.store.saveNonce.bind(f.store);
+  t.mock.method(f.store, "updatePlanStatus", () => { throw new Error("plan status write failed"); });
+  t.mock.method(f.store, "saveNonce", (planId: string, nonce: typeof first.nonce) => {
+    if (nonce.nonceId === first.nonce.nonceId) throw new Error("nonce rollback failed");
+    save(planId, nonce);
+  });
+  try {
+    assert.throws(() => approvePlan(next));
+  } finally {
+    t.mock.restoreAll();
+  }
+
+  const unpublished = f.store.readNonce(f.plan.planId);
+  assert.ok(unpublished);
+  assert.notEqual(unpublished.nonceId, first.nonce.nonceId);
+  assert.deepEqual(f.store.readPlan(f.plan.planId)?.plan.status, first.plan.status);
+  const refused = await applyPlan(next);
+  assert.deepEqual(refused.reasons, ["NONCE_INVALID"]);
+  assert.equal(readFileSync(f.file, "utf8"), f.text);
+  assert.throws(() => approvePlan(input), /NONCE_INVALID/);
+  assert.throws(() => approvePlan({ ...next, confirmation: "incorrect" }), /NONCE_INVALID/);
+
+  const retry = { ...next, now: new Date(next.now.getTime() + 1000) };
+  const renewed = approvePlan(retry);
+  assert.equal(renewed.plan.status.revision, first.plan.status.revision + 1);
+  assert.equal(renewed.plan.status.approvalNonceId, renewed.nonce.nonceId);
+  assert.notEqual(renewed.nonce.nonceId, unpublished.nonceId);
+  assert.equal((await applyPlan(retry)).state, "applied");
+});
+
 test("apply validates approved stored concurrency values before backups or writes", async (t) => {
   for (const replacement of ["concurrency:\n  group: shared\n  cancel-in-progress: true", "concurrency:\n  group: shared\n  cancel-in-progress: false"]) {
     const f = setup();

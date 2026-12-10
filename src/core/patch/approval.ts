@@ -30,6 +30,19 @@ export function approvalConfirmation(plan: PatchPlan): string {
   return plan.planDigest.slice(-12);
 }
 
+function nonceIdFor(plan: PatchPlan, at: string): string {
+  return "n_" + digestOf({ planId: plan.planId, digest: plan.planDigest, at }).slice("sha256:".length, "sha256:".length + 24);
+}
+
+function interruptedRenewal(plan: PatchPlan, unpublished: ApprovalNonce, ttlMs: number, now: Date): boolean {
+  const approvedAt = plan.status.approvedAt;
+  if (approvedAt === null || plan.status.approvalNonceId !== nonceIdFor(plan, approvedAt)) return false;
+  const expiresAt = Date.parse(approvedAt) + ttlMs;
+  const writtenAt = Date.parse(unpublished.createdAt);
+  return writtenAt >= expiresAt && writtenAt <= now.getTime()
+    && unpublished.nonceId === nonceIdFor(plan, unpublished.createdAt);
+}
+
 export function approvePlan(input: ApproveInput): ApproveResult {
   // Read once to validate the id through the store before it names a lock path.
   const initial = input.store.readPlan(input.planId);
@@ -54,17 +67,22 @@ function approveLocked(input: ApproveInput): ApproveResult {
     throw new Error("PLAN_ALREADY_USED: " + input.planId);
   }
   if (plan.status.state === "approved") {
-    if (previous === null || previous.nonceId !== plan.status.approvalNonceId || previous.planDigest !== plan.planDigest) {
+    const ttlMs = (input.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS) * 1000;
+    if (previous === null || previous.planDigest !== plan.planDigest) {
       throw new Error("NONCE_INVALID: approval record missing or mismatched");
     }
-    const until = Date.parse(previous.createdAt) + (input.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS) * 1000;
-    if (!Number.isFinite(until) || input.now.getTime() < until) throw new Error("PLAN_ALREADY_APPROVED: " + input.planId);
+    if (previous.nonceId === plan.status.approvalNonceId) {
+      const until = Date.parse(previous.createdAt) + ttlMs;
+      if (!Number.isFinite(until) || input.now.getTime() < until) throw new Error("PLAN_ALREADY_APPROVED: " + input.planId);
+    } else if (!interruptedRenewal(plan, previous, ttlMs, input.now)) {
+      throw new Error("NONCE_INVALID: approval record missing or mismatched");
+    }
   }
   if (input.now.getTime() >= Date.parse(plan.payload.expiresAt)) throw new Error("PLAN_EXPIRED: " + plan.payload.expiresAt);
   if (input.confirmation.trim() !== approvalConfirmation(plan)) throw new Error("NONCE_INVALID: confirmation does not match the plan digest");
   const at = input.now.toISOString().replace(/\.\d{3}Z$/, "Z");
   const nonce: ApprovalNonce = {
-    nonceId: "n_" + digestOf({ planId: plan.planId, digest: plan.planDigest, at }).slice("sha256:".length, "sha256:".length + 24),
+    nonceId: nonceIdFor(plan, at),
     planDigest: plan.planDigest,
     createdAt: at,
     subjectId: input.subjectId,
