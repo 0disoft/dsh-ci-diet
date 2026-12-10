@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { systemClock } from "../core/support/clock.ts";
 import type { Clock } from "../core/support/clock.ts";
@@ -352,14 +352,15 @@ function resolveUiLocale(lang: string | null): Locale {
 
 function writeAtomically(path: string, content: string): void {
   const absolute = resolve(context.cwd, path);
-  mkdirSync(dirname(absolute), { recursive: true });
-  const temporary = absolute + ".tmp-" + process.pid;
+  const directory = dirname(absolute);
+  mkdirSync(directory, { recursive: true });
+  const temporaryDirectory = mkdtempSync(join(directory, ".ci-diet-output-"));
+  const temporary = join(temporaryDirectory, "output");
   try {
-    writeFileSync(temporary, content, "utf8");
+    writeFileSync(temporary, content, { encoding: "utf8", flag: "wx" });
     renameSync(temporary, absolute);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
