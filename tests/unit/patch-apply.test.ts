@@ -860,18 +860,6 @@ for (const operation of ["apply", "revert"] as const) {
   }
 }
 
-function blockReplacement(root: string, file: string): () => void {
-  if (process.platform === "win32") {
-    // A read-only target makes the rename fail with EPERM after the retries.
-    chmodSync(file, 0o444);
-    return () => chmodSync(file, 0o666);
-  }
-  // A non-writable directory makes the temporary write fail before the rename.
-  const dir = join(root, ".github", "workflows");
-  chmodSync(dir, 0o555);
-  return () => chmodSync(dir, 0o755);
-}
-
 for (const operation of ["apply", "revert"] as const) {
   test(operation + " preserves edits made after its final journal write", async (t) => {
     const f = setup();
@@ -941,11 +929,6 @@ for (const operation of ["apply", "revert"] as const) {
 }
 
 test("a failed replacement leaves the change not applied and keeps the approval retryable", async (t) => {
-  if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() === 0) {
-    // Root bypasses directory write bits, so this filesystem seam cannot fail the rename.
-    t.skip("root ignores the non-writable directory used to inject the failure");
-    return;
-  }
   const fixture = setup();
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   approvePlan({
@@ -957,15 +940,26 @@ test("a failed replacement leaves the change not applied and keeps the approval 
     now: fixture.now,
   });
   const nonce = fixture.store.readNonce(fixture.plan.planId);
-  const restore = blockReplacement(fixture.root, fixture.file);
+  const rename = fs.renameSync;
+  let attempts = 0;
+  const blocked = t.mock.method(fs, "renameSync", (...params: Parameters<typeof renameSync>) => {
+    if (params[1] === fixture.file) {
+      attempts++;
+      throw Object.assign(new Error("injected target rename denial"), { code: "EPERM" });
+    }
+    return rename(...params);
+  });
+  syncBuiltinESMExports();
   try {
     await assert.rejects(
       applyPlan({ store: fixture.store, planId: fixture.plan.planId, now: fixture.now, subjectId: "tester" }),
-      /WRITE_CONFLICT/,
+      /WRITE_CONFLICT.*injected target rename denial/,
     );
   } finally {
-    restore();
+    blocked.mock.restore();
+    syncBuiltinESMExports();
   }
+  assert.equal(attempts, 3);
   assert.equal(fixture.store.listChanges().at(-1)?.state, "NOT_APPLIED");
   assert.deepEqual(fixture.store.readNonce(fixture.plan.planId), nonce);
   assert.equal(readFileSync(fixture.file, "utf8"), fixture.text);
