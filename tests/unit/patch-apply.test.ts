@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -19,6 +20,7 @@ import type { HistoryBundle } from "../../src/core/history/model.ts";
 import { buildCoverage } from "../../src/core/analysis/coverage.ts";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
+import { systemIds } from "../../src/core/support/clock.ts";
 
 const WORKFLOW = [
   "name: CI",
@@ -1423,4 +1425,41 @@ test("apply validates approved stored concurrency values before backups or write
     assert.equal(readFileSync(f.file, "utf8"), f.text);
     assert.equal(f.store.listChanges().length, 0);
   }
+});
+
+test("revert rereads the journal after another writer completes the revert", async (t) => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  approvePlan({ store: f.store, planId: f.plan.planId, confirmation: approvalConfirmation(f.plan),
+    subjectId: "tester", channel: "human-cli", now: f.now });
+  const applied = await applyPlan({ store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" });
+  assert.equal(applied.state, "applied");
+  assert.ok(applied.change !== null);
+  const { changeId } = applied.change;
+  const firstRevert = new Date(f.now.getTime() + 1000);
+  const otherEdit = f.text + "# later edit\n";
+  let interleaved = false;
+  const result = await revertChange({
+    store: f.store, changeId, now: new Date(f.now.getTime() + 2000),
+    ids: { ...systemIds, suffix(length) {
+      if (!interleaved) {
+        interleaved = true;
+        const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+          import { revertChange } from ${JSON.stringify(new URL("../../src/core/patch/apply.ts", import.meta.url).href)};
+          import { PatchStore } from ${JSON.stringify(new URL("../../src/core/patch/store.ts", import.meta.url).href)};
+          const [root, changeId, at] = process.argv.slice(1);
+          const result = await revertChange({ store: new PatchStore(root), changeId, now: new Date(at) });
+          if (result.state !== "REVERTED") throw new Error(JSON.stringify(result));
+        `, f.store.root, changeId, firstRevert.toISOString()], { encoding: "utf8", timeout: 15_000 });
+        assert.equal(child.status, 0, child.stderr);
+        writeFileSync(f.file, otherEdit);
+      }
+      return systemIds.suffix(length);
+    } },
+  });
+  assert.equal(interleaved, true);
+  assert.deepEqual(result, { state: "REVERTED", reason: "CHANGE_NOT_APPLIED" });
+  assert.equal(f.store.readChange(changeId)?.state, "REVERTED");
+  assert.equal(f.store.readChange(changeId)?.updatedAt, firstRevert.toISOString().replace(".000Z", "Z"));
+  assert.equal(readFileSync(f.file, "utf8"), otherEdit);
 });

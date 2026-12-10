@@ -664,6 +664,12 @@ export async function applyPlan(options: ApplyOptions): Promise<ApplyResult> {
   }, { clock: options.clock, ids: options.ids });
 }
 
+function canRevert(change: AppliedChange): boolean {
+  // CONFLICT remains retryable after the user restores the expected bytes.
+  return change.state === "APPLIED" || change.state === "RECOVERY_REQUIRED" || change.state === "REVERTING"
+    || change.state === "PREPARED" || change.state === "APPLYING" || change.state === "CONFLICT";
+}
+
 export async function revertChange(options: {
   readonly store: PatchStore;
   readonly changeId: string;
@@ -676,22 +682,21 @@ export async function revertChange(options: {
   readonly signal?: AbortSignal;
 }): Promise<{ readonly state: string; readonly reason: string | null; readonly warnings?: readonly string[] }> {
   throwIfAborted(options.signal);
-  const change = options.store.readChange(options.changeId);
-  if (change === null) throw new Error("CHANGE_NOT_FOUND: " + options.changeId);
-  // CONFLICT is kept retryable: the user may restore the original bytes by hand,
-  // and the hash check below then converges to REVERTED instead of dead-ending.
-  const revertable = change.state === "APPLIED" || change.state === "RECOVERY_REQUIRED"
-    || change.state === "REVERTING" || change.state === "PREPARED" || change.state === "APPLYING"
-    || change.state === "CONFLICT";
-  if (!revertable) return { state: change.state, reason: "CHANGE_NOT_APPLIED" };
-  // PREPARED/APPLYING may be in doubt after a crash: the replacement may or may
-  // not have landed, so classify by the target bytes before touching anything.
-  const inDoubt = change.state === "PREPARED" || change.state === "APPLYING";
-  const binding = options.store.readBinding(change.bindingId);
-  if (binding === null) throw new Error("BINDING_NOT_FOUND: " + change.bindingId);
+  const initial = options.store.readChange(options.changeId);
+  if (initial === null) throw new Error("CHANGE_NOT_FOUND: " + options.changeId);
+  if (!canRevert(initial)) return { state: initial.state, reason: "CHANGE_NOT_APPLIED" };
 
   return withWriterLease(options.store, async () => {
     throwIfAborted(options.signal);
+    // Another writer may have finished the revert between the first read and
+    // lease acquisition. Classify the bytes against the live journal state.
+    const change = options.store.readChange(options.changeId);
+    if (change === null) throw new Error("CHANGE_NOT_FOUND: " + options.changeId);
+    if (!canRevert(change)) return { state: change.state, reason: "CHANGE_NOT_APPLIED" };
+    // PREPARED/APPLYING may describe a replacement that has not landed yet.
+    const inDoubt = change.state === "PREPARED" || change.state === "APPLYING";
+    const binding = options.store.readBinding(change.bindingId);
+    if (binding === null) throw new Error("BINDING_NOT_FOUND: " + change.bindingId);
     assertWorkspaceIdentity(binding);
     const target = resolveInside(binding.workspaceRoot, change.workflowPath);
     assertRegularFile(target);
