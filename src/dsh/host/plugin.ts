@@ -400,7 +400,7 @@ export function apply(ctx: Context, config: Config) {
     async execute(args, exec) {
       exec.signal.throwIfAborted();
       const settings = engineSettingsOf(readPluginSettings(config));
-      const root = realpathSync(toolRoot(ctx, exec, args.cwd, true));
+      const root = realpathSync.native(toolRoot(ctx, exec, args.cwd, true));
       const store = PatchStore.open(stateDirOf(config), settings.config.storage);
       const binding = store.reports.findReportBindingByRoot(root);
       const report = binding === null ? null : args.source === "static" ? store.latestStaticReportForBinding(binding.bindingId)
@@ -515,7 +515,7 @@ export function apply(ctx: Context, config: Config) {
       const settings = engineSettingsOf(readPluginSettings(config));
       const stateDir = stateDirOf(config);
       const store = PatchStore.open(stateDir, settings.config.storage);
-      const root = realpathSync(toolRoot(ctx, exec, args.cwd));
+      const root = realpathSync.native(toolRoot(ctx, exec, args.cwd));
       const rule = args.rule as PatchRule;
       const requested = prepareWorkspacePlan(store, {
         root,

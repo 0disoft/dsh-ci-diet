@@ -40,7 +40,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       if (value === undefined || value === "" || value.startsWith("--")) throw new Error("REVIEW_OPTION_VALUE_REQUIRED:" + flag);
       options.set(flag, value);
     }
-    const root = realpathSync(resolve(context.cwd, options.get("--cwd") ?? "."));
+    const root = realpathSync.native(resolve(context.cwd, options.get("--cwd") ?? "."));
     const stateDir = options.has("--state-dir") ? resolve(root, options.get("--state-dir")!) : defaultStateDir(context.env);
     const config = options.has("--config") ? loadConfigFile(resolve(root, options.get("--config")!)) : DEFAULT_CONFIG;
     const store = new PatchStore(stateDir, config.storage);

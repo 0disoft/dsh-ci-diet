@@ -12,5 +12,5 @@ export function readGit(cwd: string, args: readonly string[], maxBuffer = 2 * 10
 }
 
 export function gitWorktreeRoot(path: string): string {
-  return realpathSync(readGit(path, ["rev-parse", "--show-toplevel"]).toString("utf8").replace(/\r?\n$/, ""));
+  return realpathSync.native(readGit(path, ["rev-parse", "--show-toplevel"]).toString("utf8").replace(/\r?\n$/, ""));
 }

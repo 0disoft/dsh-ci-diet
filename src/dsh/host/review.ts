@@ -167,7 +167,7 @@ export class ReviewService {
     const request = requestOf(value);
     // Resolve on the Host. Neither cwd nor a caller-provided binding can escape
     // the selected live Session's effective working directory.
-    const root = realpathSync(this.rootForSession(request.sessionId));
+    const root = realpathSync.native(this.rootForSession(request.sessionId));
     const settings = this.settings();
     const stateDir = settings.engine.stateDir || defaultStateDir();
     // No mkdir, chmod or index repair during read-only rendering.

@@ -61,7 +61,7 @@ export async function measureCommand(argv: readonly string[], context: CliContex
     const change = store.readChange(changeId);
     if (change === null) throw new Error("CHANGE_NOT_FOUND");
     const binding = store.readBinding(change.bindingId);
-    if (binding === null || realpathSync(binding.workspaceRoot) !== realpathSync(cwd)) throw new Error("BINDING_MISMATCH");
+    if (binding === null || realpathSync.native(binding.workspaceRoot) !== realpathSync.native(cwd)) throw new Error("BINDING_MISMATCH");
     const write = (output: string) => {
       if (out === null) context.stdout.write(output);
       else writeFileSync(resolve(cwd, out), output, { flag: "wx" });

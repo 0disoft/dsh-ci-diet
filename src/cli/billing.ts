@@ -51,7 +51,7 @@ function findHistory(reader: PatchStore, root: string, reportId: string | undefi
       : reader.historyCandidates(report.bindingId).find((entry) => entry.reportId === reportId);
     const evidence = report === null || candidate === undefined ? null : reader.readRetainedHistoryEvidence(report.bindingId, candidate);
     if (evidence === null) throw new Error("BILLING_HISTORY_REPORT_NOT_FOUND");
-    if (realpathSync(evidence.binding.workspaceRoot) !== root) throw new Error("BILLING_REPORT_WORKSPACE_MISMATCH");
+    if (realpathSync.native(evidence.binding.workspaceRoot) !== root) throw new Error("BILLING_REPORT_WORKSPACE_MISMATCH");
     const repository = evidence.binding.repositoryFullName.toLowerCase();
     if (selectedRepository !== null && selectedRepository !== repository) throw new Error("BILLING_MODEL_SCOPE_MISMATCH");
     return { repository, evidence };
@@ -78,7 +78,7 @@ export function billingCommand(argv: readonly string[], context: CliContext): nu
       if (value === undefined || value.startsWith("--") || value === "") throw new Error("BILLING_OPTION_VALUE_REQUIRED:" + flag);
       options.set(flag, value);
     }
-    const root = realpathSync(resolve(context.cwd, options.get("--cwd") ?? "."));
+    const root = realpathSync.native(resolve(context.cwd, options.get("--cwd") ?? "."));
     const stateDir = options.has("--state-dir") ? resolve(root, options.get("--state-dir")!) : defaultStateDir(context.env);
     const reader = new PatchStore(stateDir, DEFAULT_CONFIG.storage);
     let result;

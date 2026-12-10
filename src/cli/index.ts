@@ -660,7 +660,7 @@ async function planCommand(options: Options, locale: Locale): Promise<number> {
   }
   const store = openStore(stateDir, locale, options.config.storage);
   const requested = prepareWorkspacePlan(store, {
-    root: realpathSync(options.cwd),
+    root: realpathSync.native(options.cwd),
     config: options.config,
     rule,
     workflowPath: options.workflow,
@@ -902,7 +902,7 @@ function reportCommand(options: Options, locale: Locale): number {
     return EXIT_USAGE;
   }
   const store = openStore(stateDir, locale, options.config.storage);
-  const root = realpathSync(options.cwd);
+  const root = realpathSync.native(options.cwd);
   let report;
   if (options.report === null || options.report === "history" || options.report === "static") {
     const binding = store.reports.findReportBindingByRoot(root);
@@ -986,7 +986,7 @@ function diagnoseCommand(options: Options, locale: Locale): number {
     return EXIT_USAGE;
   }
   const store = openStore(stateDir, locale, options.config.storage);
-  const root = realpathSync(options.cwd);
+  const root = realpathSync.native(options.cwd);
   const binding = store.findBindingByRoot(root) ?? createLocalBinding(root, now().toISOString()).binding;
   const history = store.readLatestHistory(binding.bindingId);
   if (history === null) {
