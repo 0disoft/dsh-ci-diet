@@ -1048,7 +1048,57 @@ for (const failure of ["target stat", "APPLYING journal", "both journal writes"]
   });
 }
 
-test("a crash between the replacement and the APPLIED journal converges on the next apply", async (t) => {
+test("a failed APPLIED journal write recovers the same change without replacing the target again", async (t) => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const args = { store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" };
+  const { nonce } = approvePlan({ ...args, confirmation: approvalConfirmation(f.plan), channel: "human-cli" });
+  const saveChange = f.store.saveChange.bind(f.store);
+  const failure = new Error("APPLIED journal unavailable");
+  const write = t.mock.method(f.store, "saveChange", (change: AppliedChange) => {
+    if (change.state === "APPLIED") throw failure;
+    saveChange(change);
+  });
+  try {
+    await assert.rejects(applyPlan(args), (error: unknown) => error === failure);
+  } finally {
+    write.mock.restore();
+  }
+
+  const reopened = new PatchStore(f.store.root);
+  const changeId = reopened.changeIdFor(f.plan.planId, f.now);
+  const patched = applyEdits(f.text, f.plan.payload.edits).text;
+  const backup = reopened.readBackup(changeId);
+  assert.equal(readFileSync(f.file, "utf8"), patched);
+  assert.equal(reopened.readChange(changeId)?.state, "APPLYING");
+  assert.deepEqual(reopened.readNonce(f.plan.planId), nonce);
+  assert.equal(backup?.beforeText, f.text);
+  assert.equal(backup?.afterText, patched);
+
+  const rename = fs.renameSync;
+  let targetRenames = 0;
+  const spy = t.mock.method(fs, "renameSync", (...params: Parameters<typeof renameSync>) => {
+    if (params[1] === f.file) targetRenames++;
+    return rename(...params);
+  });
+  syncBuiltinESMExports();
+  try {
+    const recovered = await applyPlan({ ...args, store: reopened });
+    assert.equal(recovered.state, "applied");
+    assert.equal(recovered.change?.changeId, changeId);
+    assert.equal(recovered.resultText, patched);
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(targetRenames, 0);
+  assert.equal(readFileSync(f.file, "utf8"), patched);
+  assert.deepEqual(reopened.listChanges().map(({ changeId, state }) => ({ changeId, state })), [{ changeId, state: "APPLIED" }]);
+  assert.equal(reopened.readNonce(f.plan.planId), null);
+  assert.deepEqual(reopened.readBackup(changeId), backup);
+});
+
+test("a PREPARED journal can recover or revert a result already on disk", async (t) => {
   const fixture = setup();
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   approvePlan({
