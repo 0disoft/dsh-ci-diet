@@ -150,6 +150,25 @@ describe("patch edits", () => {
     assert.equal(reparsed.jobs[0]?.steps.length, 2);
   });
 
+  for (const withMapping of [true, false]) {
+    it("preserves CRLF while adding retention days " + (withMapping ? "inside with" : "with a new mapping"), () => {
+      const lines = ["on: push", "jobs:", "  upload:", "    runs-on: ubuntu-latest", "    steps:",
+        "      - uses: actions/upload-artifact@v4"];
+      if (withMapping) lines.push("        with:", "          path: out/");
+      const added = [...(withMapping ? [] : ["        with:"]), "          retention-days: 7"];
+      const following = ["      - run: echo done", ""];
+      const text = [...lines, ...following].join("\r\n");
+      const definition = parseWorkflow(".github/workflows/ci.yml", text);
+      const job = definition.jobs[0];
+      const step = job?.steps[0];
+      assert.ok(job && step);
+      const { edit } = planRetentionEdit(text, job, step, 7);
+      assert.ok(edit);
+      const { resultText } = previewEdits(definition, text, [edit], { days: 7 });
+      assert.equal(resultText, [...lines, ...added, ...following].join("\r\n"));
+    });
+  }
+
   it("adds a parent with mapping when uses is not the first step key", () => {
     const text = [
       "on: push",

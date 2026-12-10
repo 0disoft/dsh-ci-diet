@@ -45,6 +45,12 @@ function lineEndOf(buffer: Buffer, offset: number): number {
   return index;
 }
 
+/** Insert before the complete line separator, including the CR in CRLF. */
+function beforeLineBreak(buffer: Buffer, offset: number): number {
+  const end = lineEndOf(buffer, offset);
+  return buffer[end] === 0x0a && buffer[end - 1] === 0x0d ? end - 1 : end;
+}
+
 function indentAt(buffer: Buffer, offset: number): string {
   const start = lineStartOf(buffer, offset);
   let index = start;
@@ -202,7 +208,7 @@ export function planRetentionEdit(text: string, job: WorkflowJob, step: Workflow
       return { edit: null, error: { code: "EDIT_AMBIGUOUS", detail: "last with entry has no single-line value range" } };
     }
     const indent = indentAt(buffer, last.keyRange.startByte);
-    const end = lineEndOf(buffer, last.valueRange.endByte);
+    const end = beforeLineBreak(buffer, last.valueRange.endByte);
     return {
       edit: {
         kind: "insertScalar",
@@ -219,7 +225,7 @@ export function planRetentionEdit(text: string, job: WorkflowJob, step: Workflow
     return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "upload step has no uses line" } };
   }
   const indent = stepKeyIndent(buffer, step);
-  const end = lineEndOf(buffer, step.usesRange.endByte);
+  const end = beforeLineBreak(buffer, step.usesRange.endByte);
   const replacement =
     newline + indent + "with:" + newline + indent + "  retention-days: " + String(days);
   return {
