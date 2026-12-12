@@ -762,3 +762,30 @@ test("quality review counts reachable CD003 and CD005 samples without enabling e
   assert.equal(view.qualityRules?.[1]?.verdicts.false_positive, 1);
   assert.equal(store.listPlans().length, 0);
 });
+
+test("CD002 measures successful repeats separately from savings and splits distinct evidence", () => {
+  for (const [name, category] of [["ci", "general"], ["CodeQL", "security"], ["refresh", "refresh"], ["nightly", "time"]] as const) {
+    const workflow = definition(PR_ONLY.replace("name: pr", "name: " + name).replace("pull_request:", "schedule:"));
+    const runs = [3, 1, 2].map((n): HistoryRun => {
+      const createdAt = "2026-10-1" + (5 + n) + "T00:00:00.000Z";
+      const id = String(n);
+      return { ...run(id, { definition: workflow, createdAt, event: "schedule", jobs: [job(id, id, createdAt, n * 1000)] }),
+        definitionEvidence: { kind: "commit", refs: ["a".repeat(40)] } };
+    });
+    const evaluate = (rows: HistoryRun[]) => rule(evaluateRules(context(bundle(rows))), "CD002");
+    const result = evaluate([...runs, runs[0]!]);
+    assert.equal(result.findings.length, 1);
+    const finding = result.findings[0]!;
+    assert.deepEqual(finding.evidenceRefs, ["run:1", "run:2", "run:3"]);
+    assert.equal(finding.message?.params?.category, category);
+    assert.equal(finding.message?.params?.seconds, 5);
+    assert.equal(finding.patchability, "review-only");
+    assert.equal(finding.standaloneRunnerSeconds.value, null);
+    assert.deepEqual(result.removals, []);
+    for (const change of [{ attempt: 2 }, { event: "push" }, { headBranch: "other" }, { jobs: [] },
+      { definition: definition(PR_ONLY) }, { conclusion: "failure" }, { createdAt: "2026-11-18T00:00:00Z" },
+      { headSha: "b".repeat(40) }, { definitionResolution: "unresolved" as const }]) {
+      assert.equal(evaluate([{ ...runs[0]!, ...change }, ...runs.slice(1)]).findings.length, 0);
+    }
+  }
+});

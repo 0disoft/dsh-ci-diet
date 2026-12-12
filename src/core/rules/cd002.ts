@@ -1,3 +1,4 @@
+import { repeatedRuns } from "./repeated-runs.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
 import { isAnalyzable } from "../workflow/index.ts";
@@ -51,6 +52,12 @@ function evaluateCd002(context: RuleContext): RuleEvaluation {
     );
   }
 
+  const reasons = [...composition.reasons];
+  if (findings.length) reasons.push("DUPLICATE_TRIGGER_CANDIDATE");
+  const repeats = composition.level === "full" ? repeatedRuns(context.history) : [];
+  if (repeats.length) reasons.push("REPEATED_RUN_CANDIDATE");
+  findings.push(...repeats);
+  if (!findings.length) reasons.push("NO_DUPLICATE_TRIGGER");
   return {
     results: [
       ruleResult({
@@ -58,7 +65,7 @@ function evaluateCd002(context: RuleContext): RuleEvaluation {
         ruleVersion: RULE_VERSION,
         inputHash,
         outcome: findings.length > 0 ? "candidate" : "no_finding",
-        reasons: [...composition.reasons, ...(findings.length > 0 ? ["DUPLICATE_TRIGGER_CANDIDATE"] : ["NO_DUPLICATE_TRIGGER"])],
+        reasons,
         findings,
       }),
     ],

@@ -12,6 +12,7 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
   const occurrences = new Map<string, Set<string>>();
   const group = (row: Finding) => row.ruleId + ":" + row.workflowPath;
   for (const row of report.findings) {
+    if (row.ruleId === "CD002") continue;
     const run = affectedRun(row);
     if (!run) continue;
     const runs = occurrences.get(group(row)) ?? new Set();
@@ -22,7 +23,8 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     const { ruleId, evidenceLevel, patchability, blockers, standaloneRunnerSeconds: metric } = finding;
     const level = composeCoverage(report.coverage, ruleId).level;
     const seconds = metric.status === "known" && metric.value !== null ? Number(metric.value) : null;
-    const runs = occurrences.get(group(finding))?.size ?? null;
+    const runs = ruleId === "CD002" ? (finding.evidenceRefs.filter(ref => ref.startsWith("run:")).length || null)
+      : occurrences.get(group(finding))?.size ?? null;
     const blocked = blockers.length > 0 || patchability === "blocked" || level === "skip";
     const patch = RULE_METADATA[ruleId].patch !== false && patchability === "eligible";
     const risk = blocked ? "blocked" : RULE_METADATA[ruleId].risk;
