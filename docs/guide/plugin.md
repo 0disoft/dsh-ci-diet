@@ -18,7 +18,7 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.23.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.23.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.24.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.24.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
@@ -551,7 +551,7 @@ overall runner-time difference cannot be attributed to the cache alone.
 
 ## Comparing multiple repositories
 
-Run `portfolio` with one to fifty local Git checkouts and a shared state
+Run `portfolio` with one to 200 local Git checkouts and a shared state
 directory. With `--network`, each GitHub origin uses one frozen window.
 Repositories run concurrently within a shared request limit and their own
 request limits. A failed repository leaves its reason and the command
@@ -588,6 +588,12 @@ ci-diet portfolio --resume COLLECTION_ID --state-dir .ci-diet --network --requir
 ci-diet portfolio --collection COLLECTION_ID --state-dir .ci-diet --compare-previous --format json
 ```
 
+Profiles accept up to 200 local checkouts and at most eight concurrent
+repositories. Collection groups duplicate origins and schedules cheaper
+repositories first using previous dispatch counts from a resumed collection
+or the adjacent window. Each group receives a share of the remaining budget.
+Unused requests return to the pool for later groups.
+
 The command prints the collection ID before contacting GitHub. Resume uses
 the same profile and window. It skips complete repositories and reuses
 checkpointed terminal job attempts, immutable definitions, and complete
@@ -597,7 +603,7 @@ that could not be closed conclusively are collected again when needed.
 `--request-limit` can override the total limit for a single invocation, such
 as a resume after the original limit was reached. Authentication and rate
 limit failures remain visible per repository. Request counts refer to
-`gh api` dispatches. GitHub CLI's internal wire retries are unobserved.
+transport dispatches. GitHub CLI's internal wire retries are unobserved.
 
 `--collection` reopens the exact saved generations offline. `--profile` with
 explicit `--from` and `--to` can select the same result by window.
@@ -686,3 +692,27 @@ content changes. A finding remains unverified when baseline evidence is missing.
 Exit 3 takes precedence over exit 4. The example requires complete evidence
 and emits warnings for new candidates. Add `--fail-on-new` to make those
 candidates fail the check.
+
+## Rolling history and GitHub transport
+
+Regular sync refreshes the repository and workflow inventory every time.
+After a complete listing of more than 100 runs, the next sync for the same
+repository, branch and limits refreshes the last hour before the checkpoint
+plus all newer runs. The interval extends back to the oldest unfinished run
+still in scope. Changes outside that interval, including reruns and deletions,
+may take until the first sync after 24 hours to appear. Set
+`CI_DIET_FULL_SYNC=1` to refresh the whole list immediately. This still
+reuses completed job attempts and immutable definitions. Fixed portfolio
+windows use their own resume checkpoints.
+
+By default requests use `gh api`. Set `CI_DIET_GITHUB_TRANSPORT=https` in
+the invoking process to use pooled GitHub.com GET requests for history and
+portfolio sync. This requires an existing read-only `GH_TOKEN` or
+`GITHUB_TOKEN` environment variable. It does not read the gh credential
+store or follow redirects. Other commands using gh are unchanged.
+
+For diagnostics set `CI_DIET_GITHUB_METRICS=1`. Single-repository sync
+reports the number of reused run records and per-request measurements
+on CLI stderr or in the DSH sync result. Times are milliseconds spent in
+dispatch and retry backoff. Bytes count decoded response bodies across
+attempts. No request paths, headers or response content are included.

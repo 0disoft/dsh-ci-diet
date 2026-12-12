@@ -3,7 +3,15 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.23.0 (Unreleased)
+## 0.24.0 (Unreleased)
+
+- Refresh multi-page rolling run lists with an overlap and daily reconciliation.
+  Use CI_DIET_FULL_SYNC=1 to refresh the whole run list immediately.
+- Add opt-in pooled GitHub HTTPS reads and per-request timing, byte and retry diagnostics.
+- Distribute portfolio budgets across up to 200 local checkouts using prior
+  dispatch counts and the remaining request allowance.
+
+### Included from 0.23.0
 
 - Resolve nested local workflow calls at verified refs and preserve call paths in job attribution and critical work.
 - Expand literal JSON matrices and bracket lookups. Show observed-only dynamic labels separately in diagnostics.

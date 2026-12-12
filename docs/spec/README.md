@@ -26,7 +26,7 @@ read-only deployment preflight in the DSH stateless bash tool.
 - The CLI PR check compares static candidates from two local Git commit trees.
   The existing approval and evidence fingerprint also stays tied to the
   workflow hash for ordinary findings.
-- History comes from the read-only GitHub REST API through the `gh` CLI.
+- History comes from the read-only GitHub REST API through the `gh` CLI by default or opt-in pooled HTTPS for sync.
   No OAuth application, no write token, no server component.
 - Seven deterministic rules: CD001, CD002, CD003, CD004, CD005, CD006, CD008.
 - Four rules may produce a patchable edit: CD001 (concurrency), CD005
