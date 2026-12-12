@@ -363,3 +363,43 @@ test("a PR exception suppresses only its exact file and rule through the last UT
   assert.deepEqual(expired.tracking.exempted, []);
   assert.deepEqual(expired.introduced.map(row => [row.file, row.ruleId, row.severity]), [[WORKFLOW, "CD006", "error"]]);
 });
+
+test("partial fixes preserve the approved peak and distinguish recurrent from excess uploads", async t => {
+  const repo = fixture(t);
+  function uploads(count: number) {
+    const step = "      - uses: actions/upload-artifact@v4\n        with:\n          path: logs/\n          retention-days: 30\n";
+    repo.write(WORKFLOW, "on: push\njobs:\n  publish:\n    runs-on: ubuntu-latest\n    steps:\n" + step.repeat(count));
+    return repo.commit("record " + count + " uploads");
+  }
+  const start = uploads(2);
+  const first = await check(repo.root, start, start, "--export-baseline", BASELINE);
+  assert.equal(first.code, 0, first.stderr);
+  const initial = repo.compare(start, start).baseline;
+  assert.ok(initial);
+  assert.equal(initial.entries.length, 1);
+  const entry = initial.entries[0]!;
+  assert.equal(entry.ruleId, "CD008");
+  assert.equal(entry.count, 2);
+  assert.equal(entry.peak, 2);
+  const approved = repo.commit("approve two matching uploads");
+
+  const reduced = uploads(1);
+  const partial = repo.compare(approved, reduced);
+  assert.deepEqual(partial.introduced, []);
+  assert.equal(partial.unchangedCount, 1);
+  assert.deepEqual(partial.tracking.resolved, [{ ...entry, count: 1 }]);
+  assert.deepEqual(partial.baseline?.entries, [{ ...entry, count: 1 }]);
+  assert.equal((await check(repo.root, approved, reduced, "--fail-on-new")).code, 0);
+  repo.write(BASELINE, JSON.stringify(partial.baseline));
+  const refreshed = repo.commit("approve one remaining upload");
+
+  const increased = uploads(3);
+  const report = repo.compare(refreshed, increased);
+  assert.equal(report.complete, true);
+  assert.deepEqual(report.tracking.maintained.map(row => row.key), [entry.key]);
+  assert.deepEqual(report.tracking.resolved, []);
+  assert.equal(report.tracking.recurrentCount, 1);
+  assert.deepEqual(report.introduced.map(row => [row.key, row.state]), [[entry.key, "recurrent"], [entry.key, "new"]]);
+  assert.deepEqual(report.baseline?.entries, [{ ...entry, count: 3, peak: 3 }]);
+  assert.equal((await check(repo.root, refreshed, increased, "--fail-on-new")).code, 4);
+});
