@@ -89,6 +89,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
+      - run: npm install --global pnpm@12.29.0
       - name: Verify installed plugin in DSH
         env:
           HOST_VERSION: ${{ matrix.dsh }}

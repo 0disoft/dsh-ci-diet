@@ -35,10 +35,17 @@ function npm(args, cwd, code) {
   return run("npm", args, cwd, code);
 }
 
+function packArchive() {
+  const result = JSON.parse(npm(["pack", "--ignore-scripts", "--json", "--pack-destination", scratch], repository));
+  // npm 10 and 11 return an array. npm 12 keys the result by package name.
+  const entry = Array.isArray(result) ? result[0] : result["dsh-ci-diet"];
+  assert.equal(entry?.name, "dsh-ci-diet");
+  assert.equal(entry.version, version);
+  return join(scratch, entry.filename);
+}
+
 try {
-  const archive = values.tarball ? resolve(values.tarball) : join(scratch, JSON.parse(npm(
-    ["pack", "--ignore-scripts", "--json", "--pack-destination", scratch], repository,
-  ))[0].filename);
+  const archive = values.tarball ? resolve(values.tarball) : packArchive();
   mkdirSync(installation);
   writeFileSync(join(installation, "package.json"), JSON.stringify({
     name: "ci-diet-installed-fixture", private: true, scripts: { fixture: "ci-diet" },
