@@ -27,22 +27,23 @@ dsh --profile web
 
 插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@0.19.0`。
 
-## 从源码试用 v0.21.0
+## 从源码试用 v0.22.0
 
-在项目根目录中使用 Bun 构建`v0.21.0` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
+在项目根目录中使用 Bun 构建`v0.22.0` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz
 ```
 
 若要使用源码构建的 CLI 运行下方示例，请将 `ci-diet` 替换为 `node /path/to/dsh-ci-diet/dist/cli/index.js`，并在要分析的仓库中运行。
 
 | 任务 | 命令与指南 |
 | --- | --- |
+| 检查配置 | 运行 `ci-diet doctor` 离线检查。用 `ci-diet doctor --network` 验证 GitHub 身份，用 `ci-diet review list` 查看按优先级排列的候选项。 |
 | 检查 PR 中新增的工作流问题 | `ci-diet pr-check --base origin/main --head HEAD` 比较本地 Git 提交。[PR 检查](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
 | 比较多个仓库 | `ci-diet portfolio --profile portfolio.json --network` 启动可继续执行的采集任务。[多仓库配置](docs/guide/plugin.md#comparing-multiple-repositories) |
 | 审查发现 | `ci-diet review list` 显示已保存的发现。可通过 CLI 或 DSH 记录判断、临时隐藏发现并审查 CD003 和 CD005 的质量。[发现审查](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |

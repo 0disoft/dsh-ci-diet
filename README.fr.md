@@ -27,22 +27,23 @@ dsh --profile web
 
 Le plugin enregistre les outils DSH ainsi que les écrans **Settings → CI Diet** et **Revue CI Diet**. L’installation seule n’analyse pas un dépôt, ne fait pas gagner de minutes runner et ne modifie pas un workflow. Sans installation globale de la CLI, utilisez `npx dsh-ci-diet@0.19.0` à la place de `ci-diet`.
 
-## Essayer la v0.21.0 depuis les sources
+## Essayer la v0.22.0 depuis les sources
 
-Compilez la version `v0.21.0` avec Bun depuis la racine du projet. Consultez le [journal des modifications](CHANGELOG.md).
+Compilez la version `v0.22.0` avec Bun depuis la racine du projet. Consultez le [journal des modifications](CHANGELOG.md).
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz
 ```
 
 Pour exécuter les exemples suivants avec la version compilée, remplacez `ci-diet` par `node /chemin/vers/dsh-ci-diet/dist/cli/index.js` et lancez les commandes depuis le dépôt à analyser.
 
 | Tâche | Commande et guide |
 | --- | --- |
+| Vérifier la configuration | Lancez `ci-diet doctor` hors ligne. Vérifiez l’authentification GitHub avec `ci-diet doctor --network` et consultez les priorités avec `ci-diet review list`. |
 | Repérer les nouveaux constats dans une PR | `ci-diet pr-check --base origin/main --head HEAD` compare les commits locaux. [Contrôle des PR](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
 | Comparer plusieurs dépôts | `ci-diet portfolio --profile portfolio.json --network` démarre une collecte que vous pouvez reprendre. [Profils de portefeuille](docs/guide/plugin.md#comparing-multiple-repositories) |
 | Examiner les constats | `ci-diet review list` affiche les constats enregistrés. La CLI et DSH permettent de consigner des décisions, de masquer temporairement des constats et d’examiner la qualité de CD003 et CD005. [Revue](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |

@@ -18,11 +18,22 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.21.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.22.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
 ## First use
+
+With the v0.22 source build, run `ci-diet doctor` before the first scan.
+It checks the state path (or the nearest existing parent), reports for the
+current workspace, local GitHub CLI and DSH versions, and CLI network opt-in.
+It does not create the state directory. The network flag applies only to the
+current command and is independent of the DSH settings toggle.
+`ci-diet doctor --network` also runs `gh auth status --hostname github.com`.
+The report omits authentication output. If verification fails, check the
+connection and run `gh auth login` if needed. Use a DSH version in the printed
+range for the plugin. DSH is optional for CLI scans. Use `--json` for automation
+or `--require-complete` to exit with code 3 on any unchecked or failed check.
 
 Run CLI commands from the target repository. `--cwd .` selects that checkout; `--cwd` can take another path. The static command is offline. For the CLI, history collection is a separate network opt-in: `DEFAULT_CONFIG.networkEnabled` stays false and `--network` is still required.
 
@@ -114,6 +125,11 @@ retry the migration later.
 current DSH session. Run `ci_diet_scan` or `ci_diet_sync`, then refresh. When
 both reports exist, use **Actions history** and **Static scan** to switch
 between them. The page shows the report source and generation time.
+
+**Overview** summarizes coverage, metrics and the leading recommendation.
+**Candidates** groups findings by priority and includes review history.
+**Approvals** contains plans and **Results** contains changes and measurements.
+Use search and the available rule, workflow and state filters on loaded rows.
 
 The page starts with the ten most recent plans and changes for the workspace.
 Choose **Load more** to see older entries. Open **View prepared plan** to check
@@ -344,6 +360,19 @@ The detailed specs and decisions remain English: [specification index](../spec/R
 
 
 ## Reviewing findings and rule quality
+
+In v0.22, **Candidates** and `ci-diet review list --json` use the same ordering
+within each report. The priority score starts with the individual scenario’s
+runner seconds. Each additional distinct affected run for the same rule and
+workflow adds 10% up to 40%. A replacement run is excluded from the count.
+Missing recurrence evidence gives no bonus. Multiply by coverage (full 1,
+subset 0.75, degraded 0.5), evidence (observed 1, inferred 0.75, static 0.5),
+risk (0.75 for CD001, CD003 or CD008, otherwise 1) and patch eligibility
+(1 for an eligible supported patch, otherwise 0.8). The finding ID breaks ties.
+Blocked, skipped, zero and unquantified effects appear under **Needs review**
+without a score. Scores only order review work. Individual scenarios can
+overlap, so use the report metrics for aggregate estimates. All plans still
+require independent validation and explicit approval.
 
 Use the CI Diet review screen in DSH or the offline CLI to record a finding
 as valid, a false positive, or deferred. Include a reason with each decision.

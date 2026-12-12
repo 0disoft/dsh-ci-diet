@@ -27,22 +27,23 @@ dsh --profile web
 
 Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.19.0` इस्तेमाल करें।
 
-## स्रोत से v0.21.0 चलाएँ
+## स्रोत से v0.22.0 चलाएँ
 
-`v0.21.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
+`v0.22.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz
 ```
 
 नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।
 
 | काम | कमांड और गाइड |
 | --- | --- |
+| सेटअप जाँचें | ऑफ़लाइन जाँच के लिए `ci-diet doctor`, GitHub प्रमाणीकरण के लिए `ci-diet doctor --network` और प्राथमिकता सूची के लिए `ci-diet review list` चलाएँ। |
 | PR में नई workflow findings जाँचें | `ci-diet pr-check --base origin/main --head HEAD` स्थानीय Git commits की तुलना करता है। [PR जाँच](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
 | कई repositories की तुलना करें | `ci-diet portfolio --profile portfolio.json --network` ऐसा collection शुरू करता है जिसे बाद में जारी रख सकते हैं। [Portfolio profiles](docs/guide/plugin.md#comparing-multiple-repositories) |
 | Findings की समीक्षा करें | `ci-diet review list` सहेजी गई findings दिखाता है। CLI और DSH में निर्णय दर्ज करें, findings अस्थायी रूप से छिपाएँ और CD003 तथा CD005 की गुणवत्ता जाँचें। [समीक्षा](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |

@@ -27,22 +27,23 @@ dsh --profile web
 
 플러그인은 DSH 도구와 **Settings → CI Diet**, **CI Diet 검토** 화면을 등록합니다. 설치만으로 저장소를 스캔하거나 러너 시간을 줄이거나 workflow를 수정하지 않습니다. 전역 CLI를 설치하지 않았다면 `ci-diet` 대신 `npx dsh-ci-diet@0.19.0`를 쓰면 됩니다.
 
-## v0.21.0 소스에서 실행
+## v0.22.0 소스에서 실행
 
-`v0.21.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
+`v0.22.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz
 ```
 
 소스에서 빌드한 CLI로 아래 예시를 실행하려면 `ci-diet`를 `node /path/to/dsh-ci-diet/dist/cli/index.js`로 바꿔 실행하세요. 작업 디렉터리는 분석할 저장소로 설정합니다.
 
 | 작업 | 명령과 안내 |
 | --- | --- |
+| 설치 환경 확인 | `ci-diet doctor`로 오프라인 진단을 실행합니다. GitHub 인증은 `ci-diet doctor --network`로 확인하고, 추천 순서는 `ci-diet review list`로 확인합니다. |
 | PR의 새 워크플로 발견 사항 검사 | `ci-diet pr-check --base origin/main --head HEAD`로 로컬 Git 커밋을 비교합니다. [PR 검사](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
 | 여러 저장소 비교 | `ci-diet portfolio --profile portfolio.json --network`로 중단 후 이어서 실행할 수 있는 수집을 시작합니다. [포트폴리오 프로필](docs/guide/plugin.md#comparing-multiple-repositories) |
 | 발견 사항 검토 | `ci-diet review list`로 저장된 발견 사항을 엽니다. CLI와 DSH에서 판정을 기록하고 임시로 숨기거나 패치 이력과 CD003·CD005 품질을 검토할 수 있습니다. [발견 사항 검토](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |

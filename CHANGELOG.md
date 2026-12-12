@@ -3,7 +3,16 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.21.0 (Unreleased)
+## 0.22.0 (Unreleased)
+
+- Rank candidates in CLI and DSH review using per-finding runner time,
+  recurrence, evidence, risk and patchability. Separate unquantified and blocked items.
+- Split DSH review into Overview, Candidates, Approvals and Results with
+  search, filters and links to plan and change details.
+- Add `ci-diet doctor` for read-only setup checks with optional GitHub
+  authentication verification via `--network`.
+
+### Included from 0.21.0
 
 - Index patch plans and changes by workspace. Rebuild missing catalogs from
   the journals in memory during read-only review.
