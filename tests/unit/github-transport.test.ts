@@ -559,3 +559,67 @@ describe("gh transport", () => {
     }
   });
 });
+
+it("native HTTPS keeps the GET allowlist, retries, ETags and measurements without exposing credentials", async t => {
+  const previous = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = "fixture-only";
+  t.after(() => {
+    if (previous === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = previous;
+  });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    calls++;
+    assert.equal(url.href, "https://api.github.com/repos/owner/repo");
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.ok(init.signal);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("authorization"), "Bearer fixture-only");
+    if (calls === 1) return new Response("busy", { status: 503 });
+    if (calls === 2) return new Response('{"id":42}', { headers: { etag: '"v1"' } });
+    assert.equal(headers.get("if-none-match"), '"v1"');
+    return new Response(null, { status: 304 });
+  });
+  const ledger = budget();
+  const transport = new GhTransport({ budget: ledger, http: true, sleep: async () => {
+    await new Promise(resolve => setImmediate(resolve));
+  } });
+  const client = new GitHubClient(transport, "owner", "repo");
+  assert.equal((await client.repository()).id, 42);
+  assert.equal((await client.repository()).id, 42);
+  await assert.rejects(transport.get({ path: "/user" }, "discovery"), /allowlist/);
+  assert.equal(calls, 3);
+  assert.equal(ledger.used, 3);
+  assert.equal(transport.measurements.length, 2);
+  const first = transport.measurements[0]!;
+  assert.equal(first.retries, 1);
+  assert.equal(first.responseBytes, 13);
+  assert.ok(first.executionMs > 0 && first.waitMs > 0);
+  assert.equal(transport.measurements[1]!.responseBytes, 0);
+  assert.ok(!JSON.stringify(transport.measurements).includes("fixture-only"));
+});
+
+it("native HTTPS propagates cancellation during response reads and settles its budget", async t => {
+  const previous = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = "fixture-only";
+  t.after(() => {
+    if (previous === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = previous;
+  });
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    const signal = init.signal!;
+    return new Response(new ReadableStream({
+      start(stream) {
+        signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+        setImmediate(() => controller.abort(new Error("cancel sync")));
+      },
+    }));
+  });
+  const ledger = budget();
+  const transport = new GhTransport({ budget: ledger, http: true, signal: controller.signal });
+  await assert.rejects(transport.get({ path: "/repos/owner/repo" }, "discovery"), /cancel sync/);
+  assert.equal(ledger.used, 1);
+  assert.equal(ledger.snapshot().inFlight, 0);
+});

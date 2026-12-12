@@ -28,7 +28,16 @@ export interface GhResponse {
   readonly notified304: boolean;
 }
 
+export interface RequestMeasurement {
+  family: Family;
+  executionMs: number;
+  waitMs: number;
+  responseBytes: number;
+  retries: number;
+}
+
 export interface TransportOptions {
+  readonly http?: boolean;
   readonly budget: RequestBudget;
   readonly runner?: GhRunner;
   readonly timeoutMs?: number;
@@ -240,8 +249,41 @@ function retryDelay(failure: GitHubError, attempt: number): number {
   return Math.min(500 * 2 ** attempt, MAX_BACKOFF_MS);
 }
 
-/** Read-only GitHub.com transport: allowlisted GETs through the user`s gh credentials. */
+// Use the runtime connection pool. Origin and method are fixed, redirects are
+// rejected and the response limit applies after decompression.
+async function httpGet(path: string, etag: string | null, timeoutMs: number, signal?: AbortSignal) {
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (!token) throw new GitHubError("AUTH_REQUIRED", "HTTPS sync requires GH_TOKEN or GITHUB_TOKEN");
+  const url = new URL("https://api.github.com" + path);
+  if (url.origin !== "https://api.github.com" || url.pathname + url.search !== path) {
+    throw new GitHubError("INVALID_ENDPOINT", "invalid GitHub path");
+  }
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const response = await fetch(url, {
+    method: "GET", redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION,
+      "User-Agent": "dsh-ci-diet", Authorization: "Bearer " + token,
+      ...(etag === null ? {} : { "If-None-Match": etag }) },
+  });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (response.body) {
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > 32 * 1024 * 1024) throw new GitHubError("NETWORK_ERROR", "GitHub response too large", response.status);
+      chunks.push(chunk);
+    }
+  }
+  return { status: response.status, headers: Object.fromEntries(response.headers), text: Buffer.concat(chunks).toString("utf8") };
+}
+
+/** Read-only GitHub.com transport with shared admission, retries and caching. */
 export class GhTransport {
+  private readonly http: boolean;
+  private readonly samples: RequestMeasurement[] = [];
+
+  get measurements(): readonly Readonly<RequestMeasurement>[] { return this.samples; }
+
   private readonly budget: RequestBudget;
   private readonly runner: GhRunner;
   private readonly timeoutMs: number;
@@ -254,6 +296,7 @@ export class GhTransport {
   private etagBytes = 0;
 
   constructor(options: TransportOptions) {
+    this.http = options.http === true;
     this.budget = options.budget;
     this.runner = options.runner ?? ghCliRunner;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -284,12 +327,23 @@ export class GhTransport {
     throwIfAborted(this.signal);
     const rendered = renderPath(request);
     const cached = this.cache ? this.etags.get(rendered) : undefined;
+    const sample = { family, executionMs: 0, waitMs: 0, responseBytes: 0, retries: 0 };
+    return this.execute(rendered, cached, sample);
+  }
+
+  private async execute(rendered: string, cached: CachedResponse | undefined,
+    sample: RequestMeasurement): Promise<GhResponse> {
+    const { family } = sample;
     let lastError: GitHubError | null = null;
     for (let attempt = 0; attempt <= this.retries; attempt += 1) {
       throwIfAborted(this.signal);
       this.budget.consume(family);
+      if (attempt === 0) this.samples.push(sample);
+      sample.retries = attempt;
+      const start = performance.now();
+      let waited = 0;
       try {
-        const { response, bytes } = await this.dispatch(rendered, cached?.etag ?? null);
+        const { response, bytes } = await this.dispatch(rendered, cached?.etag ?? null, sample);
         if (response.notified304 && cached !== undefined) {
           this.remember(rendered, cached.response, cached.bytes);
           return { ...cached.response, status: 304 };
@@ -308,16 +362,22 @@ export class GhTransport {
         // No wait can help when this request already spent the last token.
         // Dispatch still checks again after sleeping: other requests may spend it.
         this.budget.assertAvailable(family);
-        await this.sleep(wait, this.signal);
+        const before = performance.now();
+        try { await this.sleep(wait, this.signal); }
+        finally {
+          waited = performance.now() - before;
+          sample.waitMs += waited;
+        }
         throwIfAborted(this.signal);
       } finally {
+        sample.executionMs += performance.now() - start - waited;
         this.budget.settle();
       }
     }
     throw lastError ?? new GitHubError("NETWORK_ERROR", "request failed without a reason");
   }
 
-  private async dispatch(path: string, etag: string | null): Promise<DispatchResult> {
+  private async cliGet(path: string, etag: string | null) {
     throwIfAborted(this.signal);
     const args = ["api", "--hostname", "github.com", "--method", "GET", "--include", "-H", ACCEPT, "-H", VERSION];
     if (etag !== null) args.push("-H", "If-None-Match: " + etag);
@@ -331,7 +391,14 @@ export class GhTransport {
     }
     if (result.exitCode === 127) throw new GitHubError("GH_NOT_INSTALLED", "gh CLI is not installed or not on PATH", null, result.stderr.trim());
     if (result.timedOut === true) throw new GitHubError("NETWORK_ERROR", "gh timed out after " + String(this.timeoutMs) + "ms", 0);
-    const parsed = parseResponse(result.stdout);
+    return { ...parseResponse(result.stdout), stderr: result.stderr };
+  }
+
+  private async dispatch(path: string, etag: string | null, sample: { responseBytes: number }): Promise<DispatchResult> {
+    const parsed = this.http ? { ...await httpGet(path, etag, this.timeoutMs, this.signal), stderr: "" }
+      : await this.cliGet(path, etag);
+    const bytes = Buffer.byteLength(parsed.text, "utf8");
+    sample.responseBytes += bytes;
     if (parsed.status === 304) {
       return { response: { status: 304, headers: parsed.headers, body: null, etag, notified304: true }, bytes: 0 };
     }
@@ -346,9 +413,9 @@ export class GhTransport {
       }
       return {
         response: { status: parsed.status, headers: parsed.headers, body, etag: parsed.headers["etag"] ?? null, notified304: false },
-        bytes: Buffer.byteLength(parsed.text, "utf8"),
+        bytes,
       };
     }
-    throw classify(parsed.status, parsed.headers, result.stderr.trim() !== "" ? result.stderr : parsed.text);
+    throw classify(parsed.status, parsed.headers, parsed.stderr.trim() !== "" ? parsed.stderr : parsed.text);
   }
 }
