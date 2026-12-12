@@ -1,3 +1,4 @@
+import { auditChanges } from "../../src/core/analysis/regression.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -232,4 +233,23 @@ test("Bun excludes dynamic directories, overridden env, existing caches and untr
   const root = bunFixture(t);
   execFileSync("git", ["rm", "--cached", "--", "bun.lock"], { cwd: root, windowsHide: true, timeout: 5000, stdio: "pipe" });
   assert.equal(runStaticScan({ workspaceRoot: root }).report.findings.filter((f) => f.ruleId === "CD006").length, 0);
+});
+
+test("digest flags a disabled Bun cache or its setup after application", async t => {
+  const root = bunFixture(t);
+  const { store, now, plan } = planned(root);
+  approvePlan({ store, now, planId: plan.planId, subjectId: "tester", channel: "human-cli", confirmation: approvalConfirmation(plan) });
+  const result = await applyPlan({ store, now, planId: plan.planId, subjectId: "tester" });
+  assert.equal(result.state, "applied");
+  const file = join(root, PATH);
+  const text = readFileSync(file, "utf8");
+  const check = () => auditChanges(store, plan.payload.bindingId, root, 524288)[0]!;
+  writeFileSync(file, "# unchanged steps\n" + text);
+  assert.equal(check().state, "maintained");
+  for (const action of ["actions/cache@v4", "oven-sh/setup-bun@v2"]) {
+    writeFileSync(file, text.replace("uses: " + action, "uses: " + action + "\n        if: false"));
+    const audit = check();
+    assert.equal(audit.state, "modified");
+    assert.equal(audit.review, true);
+  }
 });

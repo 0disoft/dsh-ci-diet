@@ -46,6 +46,8 @@ function editState(expected: unknown, actual: unknown, edit: ByteEdit): State {
         if (!caches.length) return "removed";
         if (caches.length !== 1) return "unknown";
         return current.indexOf(caches[0]) === current.indexOf(right) + 1
+          && isDeepStrictEqual(at(left, "if"), at(right, "if"))
+          && isDeepStrictEqual(at(cache, "if"), at(caches[0], "if"))
           && isDeepStrictEqual(at(cache, "with"), at(caches[0], "with"))
           && at(cache, "uses") === at(caches[0], "uses") ? "maintained" : "modified";
       }
