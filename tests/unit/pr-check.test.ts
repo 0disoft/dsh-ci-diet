@@ -325,3 +325,41 @@ test("GitHub summaries render workflow path punctuation literally while JSON pre
   assert.ok(!markdown.includes(file));
   assert.equal(JSON.parse(readFileSync(json, "utf8")).introduced[0].file, file);
 });
+
+test("a PR exception suppresses only its exact file and rule through the last UTC second", async t => {
+  const repo = fixture(t);
+  const other = ".github/workflows/ci-other.yml";
+  const exception = { file: WORKFLOW, ruleId: "CD006", expires: "2026-12-10", reason: "migration" };
+  repo.write(POLICY, JSON.stringify({ version: 1, rules: { CD004: "error", CD006: "error" }, exceptions: [exception] }));
+  const base = repo.commit("scope cache exception");
+  const small = UNCACHED.replace("[18, 19, 20, 21, 22, 24]", "[20]");
+  repo.write(WORKFLOW, small);
+  const exempt = repo.commit("exempt cache only");
+  repo.write(other, small);
+  const otherFile = repo.commit("also missing cache outside exception");
+  repo.git("rm", other);
+  repo.write(WORKFLOW, UNCACHED);
+  const otherRule = repo.commit("also large matrix in exempt file");
+
+  async function gate(head: string, code: number, at = "2026-12-10T23:59:59.999Z") {
+    let stdout = "", stderr = "";
+    const actual = await executeCli(["pr-check", "--base", base, "--head", head, "--json", "--fail-on-new"], {
+      cwd: repo.root, clock: { now: () => new Date(at) },
+      stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } },
+    });
+    assert.equal(actual, code, stderr);
+    const report: ReturnType<typeof comparePrWorkflows> = JSON.parse(stdout);
+    assert.equal(report.complete, true);
+    return report;
+  }
+  for (const [head, code, blocked] of [
+    [exempt, 0, []], [otherFile, 4, [[other, "CD006", "error"]]], [otherRule, 4, [[WORKFLOW, "CD004", "error"]]],
+  ] as const) {
+    const report = await gate(head, code);
+    assert.deepEqual(report.tracking.exempted.map(row => [row.file, row.ruleId, row.exception]), [[WORKFLOW, "CD006", exception]]);
+    assert.deepEqual(report.introduced.map(row => [row.file, row.ruleId, row.severity]), blocked);
+  }
+  const expired = await gate(exempt, 4, "2026-12-11T00:00:00.000Z");
+  assert.deepEqual(expired.tracking.exempted, []);
+  assert.deepEqual(expired.introduced.map(row => [row.file, row.ruleId, row.severity]), [[WORKFLOW, "CD006", "error"]]);
+});
