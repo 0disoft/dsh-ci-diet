@@ -1,4 +1,4 @@
-import { realpathSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, unlinkSync, realpathSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { systemClock } from "../core/support/clock.ts";
 import type { Clock } from "../core/support/clock.ts";
@@ -111,7 +111,27 @@ export function workspacePaths(context: CliContext, options: ReadonlyMap<string,
 /** Commands with create-only output must never replace an existing report. */
 export function writeNewOutput(context: CliContext, root: string, out: string | null | undefined, output: string, mode = 0o666): void {
   if (out === null || out === undefined) context.stdout.write(output);
-  else writeFileSync(resolve(root, out), output, { flag: "wx", mode });
+  else {
+    const path = resolve(root, out);
+    const fd = openSync(path, "wx", mode);
+    let created;
+    try {
+      try {
+        created = fstatSync(fd, { bigint: true });
+        writeFileSync(fd, output);
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      try {
+        const current = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (created && current && created.dev === current.dev && created.ino === current.ino) unlinkSync(path);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "Failed to write and remove partial output " + path + ": " + String(error));
+      }
+      throw error;
+    }
+  }
 }
 
 export function writeCommandError(context: CliContext, error: unknown): void {

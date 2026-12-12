@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { processContext, writeNewOutput } from "../../src/cli/context.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -218,4 +221,27 @@ test("a nested CLI invocation cannot redirect the outer scan's output", async ()
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("create-only exports remove partial bytes on ENOSPC and permit a clean retry", t => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "report.json");
+  const save = () => writeNewOutput(processContext(), root, file, '{"complete":true}', 0o600);
+  const write = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
+    write(args[0], "partial", args[2]);
+    throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(save, { code: "ENOSPC" });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(existsSync(file), false);
+  save();
+  assert.throws(save, { code: "EEXIST" });
+  assert.equal(fs.readFileSync(file, "utf8"), '{"complete":true}');
 });
