@@ -307,3 +307,21 @@ test("reviewed baseline tracks retained, fixed, recurrent and version-invalidate
   assert.equal((await check(repo.root, approved, bad, "--export-baseline", "incomplete.json")).code, 3);
   assert.throws(() => readFileSync(join(repo.root, "incomplete.json")), /ENOENT/);
 });
+
+test("GitHub summaries render workflow path punctuation literally while JSON preserves the path", async t => {
+  const repo = fixture(t);
+  const base = repo.commit("dependencies");
+  const file = ".github/workflows/[build]_ci.yml";
+  repo.write(file, CACHED);
+  const head = repo.commit("matrix workflow");
+  const summary = join(repo.root, "summary.md");
+  const json = join(repo.root, "report.json");
+  const code = await executeCli(["pr-check", "--base", base, "--head", head, "--format", "github", "--json-out", json], {
+    cwd: repo.root, stdout: { write() {} }, env: { GITHUB_STEP_SUMMARY: summary },
+  });
+  assert.equal(code, 0);
+  const markdown = readFileSync(summary, "utf8");
+  assert.ok(markdown.includes(".github/workflows/&#91;build&#93;&#95;ci.yml:"));
+  assert.ok(!markdown.includes(file));
+  assert.equal(JSON.parse(readFileSync(json, "utf8")).introduced[0].file, file);
+});

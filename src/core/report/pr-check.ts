@@ -34,7 +34,9 @@ export function prCheckAnnotations(report: PrCheckReport): string {
 }
 
 export function prCheckSummary(report: PrCheckReport, markdown = false): string {
-  const cell = (value: string) => markdown ? escapeHtml(clean(value)).replaceAll("|", "&#124;") : clean(value);
+  const cell = (value: string) => markdown
+    ? escapeHtml(clean(value)).replaceAll(/[\\`*_[\]~|]/g, char => "&#" + char.charCodeAt(0) + ";")
+    : clean(value);
   const title = "CI Diet PR check";
   const base = cell(report.base.commit ?? report.base.ref), head = cell(report.head.commit ?? report.head.ref);
   const lines = [markdown ? "### " + title : title, "", base + " → " + head, "", counts(report)];
