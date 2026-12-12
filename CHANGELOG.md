@@ -3,7 +3,16 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.19.1 (Unreleased)
+## 0.20.0 (Unreleased)
+
+- Isolate CLI streams, paths, clocks and cancellation per invocation. Separate
+  option parsing, command dispatch, output and error handling.
+- Derive rule defaults, evidence collection, PR checks and patch capabilities
+  from shared metadata without changing the output contract.
+- Verify the installed archive on four DSH hosts in CI, including settings,
+  the plugin icon, review, approval, local apply and byte-identical revert.
+
+### Included from 0.19.1
 
 - Support DSH 0.3.0-alpha.1 and its per-login browser peers for the review screen.
 - Show the CI Diet icon in the installed plugin list and plugin details.
