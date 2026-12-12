@@ -197,3 +197,25 @@ test("default scan storage honors the injected state environment", async () => {
     assert.ok(existsSync(join(local, "CI-Diet", "profiles", "default", "reports")));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a nested CLI invocation cannot redirect the outer scan's output", async () => {
+  const root = makeRoot();
+  const stdout = capture();
+  const nested = capture();
+  let version: Promise<number> | undefined;
+  try {
+    const code = await executeCli(["scan", "--json", "--state-dir", join(root, "state")], {
+      cwd: root, stdout, stderr: capture(),
+      clock: { now() {
+        version = executeCli(["--version"], { stdout: nested, stderr: capture() });
+        return new Date("2026-12-10T00:00:00.000Z");
+      } },
+    });
+    assert.equal(code, 0);
+    assert.equal(await version, 0);
+    assert.equal(nested.text(), "ci-diet " + ENGINE_VERSION + "\n");
+    assert.equal(JSON.parse(stdout.text()).generatedAt, "2026-12-10T00:00:00.000Z");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

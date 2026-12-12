@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { collectRunObservation } from "../adapters/github/run-observation.ts";
 import { compareRuns } from "../core/analysis/run-comparison.ts";
@@ -6,12 +5,11 @@ import { renderRunComparison } from "../core/report/run-comparison.ts";
 import { withDeadline } from "../core/support/deadline.ts";
 import { lookupGithubRemote } from "../core/scan/binding.ts";
 import { resolveRequestedLocale } from "../shared/i18n/host.ts";
-import type { CliContext } from "./index.ts";
+import { type CliContext, writeCommandError, writeNewOutput } from "./context.ts";
 import type { GhRunner } from "../adapters/github/transport.ts";
 
 const HELP = "Usage: ci-diet compare --before-run <id> --after-run <id> --network [--repo <owner/name>] [--cwd <path>] [--format json|html] [--out <file>] [--lang <locale>]\n";
 
-/** Separate parser keeps the new command out of the legacy, large CLI module. */
 export async function compareCommand(argv: readonly string[], context: CliContext, runner?: GhRunner): Promise<number> {
   let before = "", after = "", network = false, repo: string | undefined, cwd = context.cwd;
   let format = "json", out: string | undefined, lang: string | null = null;
@@ -51,12 +49,11 @@ export async function compareCommand(argv: readonly string[], context: CliContex
       const right = await collectRunObservation(repo, Number(after), options);
       const report = compareRuns(left, right);
       const output = format === "html" ? renderRunComparison(report, resolveRequestedLocale(lang, context.env)) : JSON.stringify(report, null, 2) + "\n";
-      if (out === undefined) context.stdout.write(output);
-      else writeFileSync(resolve(cwd, out), output, { flag: "wx" });
+      writeNewOutput(context, cwd, out, output);
       return report.comparable ? 0 : 3;
     } finally { deadline.dispose(); }
   } catch (error) {
-    context.stderr.write("error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+    writeCommandError(context, error);
     return context.signal?.aborted === true ? 130 : 1;
   }
 }

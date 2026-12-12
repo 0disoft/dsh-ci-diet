@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { ConfigFileError, loadConfigFile } from "../core/config/load.ts";
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
@@ -6,9 +5,9 @@ import { PatchStore, StoreCorruptionError, StoreQuotaError } from "../core/patch
 import { currentFindingReports, findingLifecycle, findingReview, latestEvaluations, recordFindingReview, workflowSourceReader } from "../core/review/findings.ts";
 import { reviewRuleQuality } from "../core/review/quality.ts";
 import { REVIEW_VERDICTS } from "../core/review/store.ts";
-import { defaultStateDir } from "../core/state/paths.ts";
+import { actionOptions } from "./options.ts";
 import { ID_PATTERN } from "../core/support/store-files.ts";
-import type { CliContext } from "./index.ts";
+import { type CliContext, writeCommandError, workspacePaths } from "./context.ts";
 
 const HELP = [
   "Usage: ci-diet review <list|history|quality|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
@@ -28,20 +27,11 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) { context.stdout.write(HELP); return 0; }
     const action = argv[0];
     if (action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
-    const options = new Map<string, string>();
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
       : action === "list" ? [...common, "--show-hidden"] : common;
-    for (let index = 1; index < argv.length; index++) {
-      const flag = argv[index]!;
-      if (!allowed.includes(flag) || options.has(flag)) throw new Error("INVALID_REVIEW_OPTION:" + flag);
-      if (flag === "--json" || flag === "--show-hidden") { options.set(flag, "true"); continue; }
-      const value = argv[++index];
-      if (value === undefined || value === "" || value.startsWith("--")) throw new Error("REVIEW_OPTION_VALUE_REQUIRED:" + flag);
-      options.set(flag, value);
-    }
-    const root = realpathSync.native(resolve(context.cwd, options.get("--cwd") ?? "."));
-    const stateDir = options.has("--state-dir") ? resolve(root, options.get("--state-dir")!) : defaultStateDir(context.env);
+    const options = actionOptions(argv, allowed, "review");
+    const { root, stateDir } = workspacePaths(context, options);
     const config = options.has("--config") ? loadConfigFile(resolve(root, options.get("--config")!)) : DEFAULT_CONFIG;
     const store = new PatchStore(stateDir, config.storage);
     const binding = store.reports.findReportBindingByRoot(root);
@@ -114,7 +104,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     ])]);
     return 0;
   } catch (error) {
-    context.stderr.write("error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+    writeCommandError(context, error);
     return error instanceof StoreQuotaError ? 7 : error instanceof StoreCorruptionError || error instanceof ConfigFileError ? 2 : 1;
   }
 }

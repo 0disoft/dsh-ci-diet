@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { billingAccountOf, GITHUB_USAGE_MAX_BYTES, readGithubUsage, repositorySlug } from "../core/billing/github-usage.ts";
 import { reconcileGithubUsage } from "../core/billing/reconcile.ts";
@@ -6,8 +6,8 @@ import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
 import { PatchStore } from "../core/patch/store.ts";
 import type { HistoryEvidence } from "../core/report/store.ts";
 import { lookupGithubRemote } from "../core/scan/binding.ts";
-import { defaultStateDir } from "../core/state/paths.ts";
-import type { CliContext } from "./index.ts";
+import { actionOptions } from "./options.ts";
+import { type CliContext, writeCommandError, writeNewOutput, workspacePaths } from "./context.ts";
 
 const HELP = [
   "Usage: ci-diet billing reconcile --usage <csv> --account <organization|user|enterprise>:<slug>",
@@ -71,15 +71,8 @@ export function billingCommand(argv: readonly string[], context: CliContext): nu
     const action = argv[0];
     if (action !== "reconcile" && action !== "report") throw new Error("BILLING_ACTION_REQUIRED");
     const allowed = action === "reconcile" ? RECONCILE : [...COMMON, "--id"];
-    const options = new Map<string, string>();
-    for (let i = 1; i < argv.length; i += 2) {
-      const flag = argv[i]!, value = argv[i + 1];
-      if (!allowed.includes(flag) || options.has(flag)) throw new Error("BILLING_INVALID_OPTION:" + flag);
-      if (value === undefined || value.startsWith("--") || value === "") throw new Error("BILLING_OPTION_VALUE_REQUIRED:" + flag);
-      options.set(flag, value);
-    }
-    const root = realpathSync.native(resolve(context.cwd, options.get("--cwd") ?? "."));
-    const stateDir = options.has("--state-dir") ? resolve(root, options.get("--state-dir")!) : defaultStateDir(context.env);
+    const options = actionOptions(argv, allowed, "billing");
+    const { root, stateDir } = workspacePaths(context, options);
     const reader = new PatchStore(stateDir, DEFAULT_CONFIG.storage);
     let result;
     if (action === "report") {
@@ -99,12 +92,10 @@ export function billingCommand(argv: readonly string[], context: CliContext): nu
       result = PatchStore.open(stateDir, DEFAULT_CONFIG.storage).billing.save(reconciled);
     }
     const output = JSON.stringify(result, null, 2) + "\n";
-    const out = options.get("--out");
-    if (out === undefined) context.stdout.write(output);
-    else writeFileSync(resolve(root, out), output, { flag: "wx", mode: 0o600 });
+    writeNewOutput(context, root, options.get("--out"), output, 0o600);
     return 0;
   } catch (error) {
-    context.stderr.write("error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+    writeCommandError(context, error);
     return 1;
   }
 }

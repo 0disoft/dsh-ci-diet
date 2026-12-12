@@ -1,5 +1,5 @@
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { collectChangeEffect } from "../adapters/github/change-effect.ts";
 import { suggestChangeSamples, type VerifiedSelection } from "../core/analysis/change-samples.ts";
@@ -7,7 +7,7 @@ import type { GhRunner } from "../adapters/github/transport.ts";
 import { PatchStore, StoreCorruptionError, StoreQuotaError } from "../core/patch/store.ts";
 import { defaultStateDir } from "../core/state/paths.ts";
 import { DeadlineExceededError, withDeadline } from "../core/support/deadline.ts";
-import type { CliContext } from "./index.ts";
+import { type CliContext, writeCommandError, writeNewOutput } from "./context.ts";
 import { GitHubError } from "../adapters/github/errors.ts";
 import { outputContract, outputJson, type OutputContract } from "./output.ts";
 import { EXIT_OK, EXIT_USAGE, EXIT_SCHEMA, EXIT_INCOMPLETE, EXIT_STORAGE, EXIT_CANCELLED } from "./exit.ts";
@@ -62,10 +62,7 @@ export async function measureCommand(argv: readonly string[], context: CliContex
     if (change === null) throw new Error("CHANGE_NOT_FOUND");
     const binding = store.readBinding(change.bindingId);
     if (binding === null || realpathSync.native(binding.workspaceRoot) !== realpathSync.native(cwd)) throw new Error("BINDING_MISMATCH");
-    const write = (output: string) => {
-      if (out === null) context.stdout.write(output);
-      else writeFileSync(resolve(cwd, out), output, { flag: "wx" });
-    };
+    const write = (output: string) => writeNewOutput(context, cwd, out, output);
     if (saved) {
       const measurement = store.readMeasurement(changeId);
       if (measurement === null) {
@@ -110,7 +107,7 @@ export async function measureCommand(argv: readonly string[], context: CliContex
       return report.comparable ? EXIT_OK : EXIT_INCOMPLETE;
     } finally { deadline.dispose(); }
   } catch (error) {
-    context.stderr.write("error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+    writeCommandError(context, error);
     if (context.signal?.aborted === true) return EXIT_CANCELLED;
     if (error instanceof StoreCorruptionError) return EXIT_SCHEMA;
     if (error instanceof StoreQuotaError) return EXIT_STORAGE;
