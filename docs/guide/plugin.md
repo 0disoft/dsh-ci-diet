@@ -18,7 +18,7 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.20.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.20.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.21.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.21.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
@@ -110,10 +110,16 @@ retry the migration later.
 
 ## Reports and approval
 
-**Settings → CI Diet Reports** shows reports, plans, and applied changes for the
+**Settings → CI Diet review** shows reports, plans, and applied changes for the
 current DSH session. Run `ci_diet_scan` or `ci_diet_sync`, then refresh. When
 both reports exist, use **Actions history** and **Static scan** to switch
 between them. The page shows the report source and generation time.
+
+The page starts with the ten most recent plans and changes for the workspace.
+Choose **Load more** to see older entries. Open **View prepared plan** to check
+the current workflow and see the diff. **Measured effect** retrieves the saved
+result for one change. **Finding review history** opens past decisions in pages
+of ten. Loading these details does not start a network measurement.
 
 Open **Review target** on a supported finding to prepare its exact workflow,
 job, and step. Confirm the rule-specific facts when prompted. **Prepare plan**

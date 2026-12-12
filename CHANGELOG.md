@@ -3,7 +3,15 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.20.0 (Unreleased)
+## 0.21.0 (Unreleased)
+
+- Index patch plans and changes by workspace. Rebuild missing catalogs from
+  the journals in memory during read-only review.
+- Page through plans, changes and review history. Request workflow previews
+  and saved measurements on demand, retaining the original full load API.
+- Narrow storage dependencies for patch, finding and portfolio operations.
+
+### Included from 0.20.0
 
 - Isolate CLI streams, paths, clocks and cancellation per invocation. Separate
   option parsing, command dispatch, output and error handling.
