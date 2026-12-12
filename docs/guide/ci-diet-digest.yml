@@ -1,0 +1,36 @@
+name: CI Diet digest
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+    - cron: "17 5 1 * *"
+  workflow_dispatch:
+    inputs:
+      period:
+        type: choice
+        options: [weekly, monthly]
+        default: weekly
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install CI Diet
+        run: npm install --prefix "$RUNNER_TEMP/diet" --ignore-scripts dsh-ci-diet@0.27.0
+      - name: Compare two closed windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERIOD: ${{ inputs.period || (github.event.schedule == '17 5 1 * *' && 'monthly' || 'weekly') }}
+        run: |
+          "$RUNNER_TEMP/diet/node_modules/.bin/ci-diet" digest --checkout . --network \
+            --period "$PERIOD" --format markdown --out "$RUNNER_TEMP/digest.md"
+          cat "$RUNNER_TEMP/digest.md" >> "$GITHUB_STEP_SUMMARY"

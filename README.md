@@ -27,16 +27,16 @@ dsh --profile web
 
 The plugin registers DSH tools plus the **Settings → CI Diet** and **CI Diet review** screens. Installation alone does not scan a repository, save runner minutes, or modify a workflow. If you skip the global CLI install, use `npx dsh-ci-diet@0.19.0` in place of `ci-diet`.
 
-## Try v0.26.0 from source
+## Try v0.27.0 from source
 
-Build the `v0.26.0` checkout from the project root with Bun. See the [changelog](CHANGELOG.md) for release details.
+Build the `v0.27.0` checkout from the project root with Bun. See the [changelog](CHANGELOG.md) for release details.
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.26.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.27.0.tgz
 ```
 
 To run the examples below with the source build, replace `ci-diet` with `node /path/to/dsh-ci-diet/dist/cli/index.js` and use the checkout you want to analyze as your working directory.
@@ -46,6 +46,7 @@ To run the examples below with the source build, replace `ci-diet` with `node /p
 | Check setup | Run `ci-diet doctor` offline. Use `ci-diet doctor --network` to verify GitHub authentication. Open `ci-diet review list` for ranked candidates. |
 | Check a PR for new workflow findings | `ci-diet pr-check --base origin/main --head HEAD` uses local Git commits. [PR checks](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
 | Compare several repositories | `ci-diet portfolio --profile portfolio.json --network` starts a collection you can resume. [Portfolio profiles](docs/guide/plugin.md#comparing-multiple-repositories) |
+| Weekly digest | [`ci-diet digest --checkout . --period weekly --network`](docs/guide/plugin.md#scheduled-optimization-digests) |
 | Review findings | `ci-diet review list` opens the saved findings in the CLI. Use the CLI or DSH to record verdicts, temporarily hide findings, follow patch history, and inspect CD003/CD005 quality. [Finding review](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
 | Reconcile GitHub usage | `ci-diet billing reconcile --help` lists the inputs for matching a downloaded GitHub usage CSV to saved evidence offline. [Billing reconciliation](docs/guide/plugin.md#reconcile-github-usage-offline) |
 | Measure a change | `ci-diet measure --change CHANGE_ID --suggest` finds candidate runs in saved history. Use `--saved` to reopen a saved measurement offline. [Change measurement](docs/guide/plugin.md#measuring-an-applied-change) |

@@ -18,7 +18,7 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.26.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.26.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.27.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.27.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
@@ -687,6 +687,48 @@ stale group or the selected group has missing or incompatible history or
 coverage. An explicit historic window can be complete despite its age.
 Refreshing the same window may produce a newer generation with updated run
 evidence. The exported JSON retains the report IDs and results used at export.
+
+## Scheduled optimization digests
+
+Run the first command to collect two adjacent periods. Repeat with the same
+state directory, profile and end time to render saved generations offline.
+
+```sh
+ci-diet digest --checkout . --period weekly --network --out weekly.md
+ci-diet digest --checkout . --period weekly --format html --out weekly.html
+ci-diet digest --profile portfolio.json --period monthly --network --format json --out monthly.json
+```
+
+The default weekly period spans seven full UTC days. Monthly spans 30 days.
+Both end at the previous UTC day's last second. Pin an inclusive end with
+`--to 2026-12-09T23:59:59Z`. Each window gets its own profile request budget.
+Without a current collection the command exits 3. Missing previous data
+leaves changes unavailable. Use `--require-complete` for exit 3 on gaps.
+Runner seconds and modeled list price compare equivalent populations.
+New finding fingerprints identify newly observed evidence, which can include
+a changed source hash. Static rules use the checkout at collection time.
+Collecting both windows on a fresh runner cannot reconstruct an older checkout.
+Keep earlier collections for historical static comparisons. A disappearing
+finding alone does not count as a fix.
+
+The audit reads the current checkout and local applied changes even during
+offline replay. It counts only changes applied in the period whose targets
+are still present. Unrelated YAML changes are ignored. Ambiguous steps,
+unreadable workflows and missing evidence for changed files produce unknown
+status. Modified or removed targets are flagged for review.
+
+The latest saved measurement must show a verified transition and at least
+seven independently timed commits on each side. CI Diet compares runner
+time medians in the first and last halves after application, excluding an
+odd middle observation. After an initial improvement, a rise of at least
+20% and 10 seconds flags a possible regression. Review the sample IDs and
+measurement date before drawing conclusions. Refresh samples with
+`ci-diet measure`. The digest never applies or reverts changes.
+
+After 0.27.0 is published, copy the [scheduled workflow](ci-diet-digest.yml)
+to `.github/workflows/`. A fresh hosted runner collects both windows but has
+no local change journal. Use a persistent trusted checkout and state directory
+for change tracking. Reports may contain private repository names and paths.
 
 ## Checking PRs for new workflow candidates
 

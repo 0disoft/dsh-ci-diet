@@ -3,7 +3,16 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.26.0 (Unreleased)
+## 0.27.0 (Unreleased)
+
+- Generate weekly and rolling 30-day digests from adjacent portfolio collections
+  with Markdown, HTML and JSON output and a scheduled Actions example.
+- Audit applied workflow targets and flag possible performance regressions
+  from verified saved measurements for human review.
+- Gate publishing on DSH, OS and npm compatibility, check installed output
+  contracts against 0.26.0 and reinstall the verified public archive.
+
+### Included from 0.26.0
 
 - Read PR severity levels and dated workflow exceptions from the base commit.
 - Export reviewable baselines and track new, maintained, resolved and recurrent
