@@ -62,7 +62,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     const quality = action === "quality" ? reviewRuleQuality(store, binding, config, latest) : null;
     if (action === "quality" && quality === null) throw new Error("HISTORY_REQUIRED: run sync --network --quality first");
     const reports = quality === null ? currentFindingReports(store, binding.bindingId) : [quality.view];
-    const links = findingLifecycle(store, binding.bindingId, store.listPlans(), store.listChanges());
+    const links = findingLifecycle(store, binding.bindingId, store.plansForBinding(binding.bindingId), store.changesForBinding(binding.bindingId));
     const linkText = (fingerprint: string) => {
       const link = links.get(fingerprint);
       return link === undefined ? "" : [...link.planIds.map((id) => " plan=" + id),

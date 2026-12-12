@@ -89,7 +89,7 @@ export class ReportIndex {
     let freed = 0;
     try {
       for (const file of readdirSync(this.directory)) {
-        if (/^report-(?:roots|windows-[A-Za-z0-9_-]+)-v1\.json$/.test(file)) {
+        if (/^(?:report-(?:roots|windows-[A-Za-z0-9_-]+)|journal-(?:plans|changes))-v1\.json$/.test(file)) {
           freed += this.discard(file.slice(0, -"-v1.json".length));
         }
       }

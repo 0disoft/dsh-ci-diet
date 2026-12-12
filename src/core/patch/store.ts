@@ -1,3 +1,4 @@
+import { JournalIndex } from "./journal-index.ts";
 import { savedMeasurementOf, type SavedMeasurement } from "../analysis/saved-measurement.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
 import { createHash } from "node:crypto";
@@ -151,7 +152,16 @@ function backupManifestHash(directory: string): string | null {
   }
 }
 
+function planLocation({ plan }: StoredPlan) {
+  return { id: plan.planId, bindingId: plan.payload.bindingId };
+}
+
+function changeLocation(change: AppliedChange) {
+  return { id: change.changeId, bindingId: change.bindingId };
+}
+
 export class PatchStore {
+  private readonly journal: JournalIndex;
   readonly root: string;
   readonly reports: ReportStore;
   readonly billing: BillingStore;
@@ -166,6 +176,7 @@ export class PatchStore {
   constructor(root: string, limits: StorageLimits | null = null) {
     this.root = root;
     this.limits = limits;
+    this.journal = new JournalIndex(root, (path, value) => this.writeJsonUnlocked(path, value, false));
     this.reports = new ReportStore({
       root,
       readJson: (path, kind) => this.readJson(path, kind),
@@ -375,8 +386,15 @@ export class PatchStore {
 
   savePlan(plan: PatchPlan, meta: PlanMeta): void {
     assertValidDocument("PatchPlan", plan);
-    this.writeJson(this.path("plans", requireId(plan.planId, "planId") + ".json"), plan);
-    this.writeJson(this.path("plans", requireId(plan.planId, "planId") + ".meta.json"), meta);
+    this.withWriteLock(() => this.publishPlan(plan, meta));
+  }
+
+  private publishPlan(plan: PatchPlan, meta?: PlanMeta): void {
+    const id = requireId(plan.planId, "planId");
+    this.journal.publish("plans", { id, bindingId: plan.payload.bindingId }, () => {
+      if (meta !== undefined) this.writeJsonUnlocked(this.path("plans", id + ".meta.json"), meta);
+      this.writeJsonUnlocked(this.path("plans", id + ".json"), plan);
+    }, () => this.listPlans().map(planLocation));
   }
 
   /** Publish a preview without resetting an approval from a concurrent request. */
@@ -385,8 +403,7 @@ export class PatchStore {
       const existing = this.readPlan(plan.planId);
       if (existing !== null) return existing.plan;
       assertValidDocument("PatchPlan", plan);
-      this.writeJsonUnlocked(this.path("plans", requireId(plan.planId, "planId") + ".meta.json"), meta);
-      this.writeJsonUnlocked(this.path("plans", requireId(plan.planId, "planId") + ".json"), plan);
+      this.publishPlan(plan, meta);
       return plan;
     });
   }
@@ -425,8 +442,12 @@ export class PatchStore {
       const plan = { ...stored.plan, status };
       assertValidDocument("PatchPlan", plan);
       // The lock is already held; do not reacquire it or rewrite metadata.
-      this.writeJsonUnlocked(this.path("plans", requireId(planId, "planId") + ".json"), plan);
+      this.publishPlan(plan);
     });
+  }
+
+  plansForBinding(bindingId: string): StoredPlan[] {
+    return this.journal.list("plans", bindingId, () => this.listPlans(), planLocation, id => this.readPlan(id));
   }
 
   listPlans(): StoredPlan[] {
@@ -523,7 +544,9 @@ export class PatchStore {
 
   saveChange(change: AppliedChange): void {
     assertValidDocument("AppliedChange", change);
-    this.writeJson(this.path("changes", requireId(change.changeId, "changeId") + ".json"), change);
+    this.withWriteLock(() => this.journal.publish("changes", changeLocation(change), () => {
+      this.writeJsonUnlocked(this.path("changes", requireId(change.changeId, "changeId") + ".json"), change);
+    }, () => this.listChanges().map(changeLocation)));
   }
 
   readChange(changeId: string): AppliedChange | null {
@@ -573,6 +596,11 @@ export class PatchStore {
         if (Buffer.byteLength(text, "utf8") <= limit) this.writeTextUnlocked(path, text);
       });
     } };
+  }
+
+  changesForBinding(bindingId: string): AppliedChange[] {
+    return this.journal.list("changes", bindingId, () => this.listChanges(), changeLocation, id => this.readChange(id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.changeId.localeCompare(a.changeId));
   }
 
   listChanges(): AppliedChange[] {
