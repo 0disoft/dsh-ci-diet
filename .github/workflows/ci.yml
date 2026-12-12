@@ -49,3 +49,38 @@ jobs:
     uses: ./.github/workflows/package-smoke.yml
     with:
       os: ${{ matrix.os }}
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Verify installed plugin in DSH
+        env:
+          HOST_VERSION: ${{ matrix.dsh }}
+        run: |
+          host="$RUNNER_TEMP/host"
+          mkdir -p "$host"
+          echo '{}' > "$host/package.json"
+          bun add --cwd "$host" "@deepseek-ai/dsh@$HOST_VERSION" playwright-core@1.62.1
+          bin="$host/node_modules/.bin/dsh"
+          test "$("$bin" --version)" = "$HOST_VERSION"
+          archive=$(npm pack --ignore-scripts --silent)
+          node scripts/verify-dsh-browser.mjs --tarball "$archive" --dsh "$bin" \
+            --playwright "$host/node_modules/playwright-core/index.mjs" \
+            --browser "$(command -v google-chrome)" --evidence browser-evidence.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dsh-${{ matrix.dsh }}
+          path: browser-evidence.json
+          if-no-files-found: error

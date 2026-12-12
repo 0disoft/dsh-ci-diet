@@ -103,6 +103,8 @@ test("test:core refuses to report an empty run as passing", () => {
 test("DSH engines and tools peers admit verified hosts and reject untested 0.3 releases", (t) => {
   const range = packageJson.peerDependencies["@deepseek-ai/dsh-tools"] ?? "";
   assert.equal(packageJson.engines.dsh, range);
+  const verified: string[] = parse(readFileSync(ciWorkflow, "utf8")).jobs.browser.strategy.matrix.dsh;
+  assert.deepEqual(verified, ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]);
   // A bare upper bound does not admit prereleases, so the range needs an arm
   // for each 0.2.x prerelease line we intend to support.
   assert.match(range, />=0\.2\.2-rc\.1/);
@@ -112,7 +114,7 @@ test("DSH engines and tools peers admit verified hosts and reject untested 0.3 r
       "-e",
       [
         "const r = " + JSON.stringify(range) + ";",
-        'const hosts = ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1", "0.3.0-alpha.2", "0.3.0-rc.1", "0.3.0"];',
+        "const hosts = " + JSON.stringify([...verified, "0.3.0-alpha.2", "0.3.0-rc.1", "0.3.0"]) + ";",
         'console.log(JSON.stringify(hosts.filter(version => Bun.semver.satisfies(version, r))));',
       ].join(" "),
     ],
@@ -122,7 +124,7 @@ test("DSH engines and tools peers admit verified hosts and reject untested 0.3 r
     t.skip("bun is not available to evaluate the semver range");
     return;
   }
-  assert.deepEqual(JSON.parse(probe.stdout), ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]);
+  assert.deepEqual(JSON.parse(probe.stdout), verified);
 });
 
 test("CI runs the suite on the declared Node floor", () => {

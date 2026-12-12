@@ -69,8 +69,17 @@ try {
   await page.goto(url).catch(() => { throw new Error("Native DSH browser navigation failed"); });
   await page.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 2000 }).catch(() => {});
   await page.getByRole("button", { name: "Close", exact: true }).click({ timeout: 2000 }).catch(() => {});
+  await page.getByText("Plugins", { exact: true }).first().click();
+  const plugin = page.getByText("dsh-ci-diet", { exact: true }).first();
+  await plugin.waitFor();
+  const icon = readFileSync(join(dshHome, "profiles/web/node_modules/dsh-ci-diet/icon.svg"), "base64");
+  const image = page.locator('img[src="data:image/svg+xml;base64,' + icon + '"]');
+  await image.waitFor({ state: "visible" });
+  await image.evaluate(element => element.decode());
   await page.getByRole("button", { name: "Account menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "CI Diet", exact: true }).click();
+  await page.getByText("Allow approved local changes", { exact: true }).waitFor();
   await page.getByRole("button", { name: "CI Diet review", exact: true }).click();
   await page.getByRole("heading", { name: "Reports and changes", exact: true }).waitFor();
 
@@ -110,7 +119,7 @@ try {
 
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
-    checks: ["native plugin install", "native review screen", "browser owner finding evaluation and preview",
+    checks: ["native plugin install", "installed plugin icon", "native settings", "native review screen", "browser owner finding evaluation and preview",
       "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {
