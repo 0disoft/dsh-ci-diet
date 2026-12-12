@@ -310,3 +310,64 @@ test("scheduled digest collects only with explicit network access and a read-onl
   assert.ok(Object.values(doc.permissions).every(value => value === "read"));
   assert.match(doc.jobs.digest.steps.at(-1).run, /digest --checkout . --network/);
 });
+
+test("post-publish verification waits for registry propagation without retrying permanent failures", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { waitForPublication } from "./scripts/verify-published.mjs";
+    import assert from "node:assert/strict";
+    import { createHash } from "node:crypto";
+
+    const tested = Buffer.from("release");
+    const tarball = "https://registry.npmjs.org/example/-/example-1.0.0.tgz";
+    const integrity = "sha512-" + createHash("sha512").update(tested).digest("base64");
+    const metadata = { name: "example", version: "1.0.0", dist: { integrity, tarball } };
+    function fixture(request) {
+      let elapsed = 0;
+      const waits = [], logs = [];
+      const run = () => waitForPublication("example", "1.0.0", tested, {
+        request, now: () => elapsed, log: message => logs.push(message),
+        sleep: async ms => { waits.push(ms); elapsed += ms; },
+      });
+      return { run, waits, logs };
+    }
+
+    let calls = 0, downloads = 0;
+    const delayed = fixture(async (url, options) => {
+      assert.equal(options.cache, "no-store");
+      assert.ok(options.signal instanceof AbortSignal);
+      if (String(url) === tarball) return ++downloads === 1 ? new Response(null, {status: 404}) : new Response(tested);
+      calls++;
+      if (calls <= 6) return new Response(null, {status: 404});
+      if (calls === 7) return new Response(null, {status: 429, headers: {"Retry-After": "35"}});
+      if (calls === 8) return new Response(null, {status: 503});
+      if (calls === 9) throw new DOMException("timeout", "TimeoutError");
+      if (calls === 10) throw new TypeError("fetch failed", {cause: {code: "ECONNRESET"}});
+      return Response.json(metadata);
+    });
+    assert.deepEqual(await delayed.run(), tested);
+    assert.deepEqual(delayed.waits, [5000,10000,20000,30000,30000,30000,35000,30000,30000,30000,30000]);
+    assert.equal(delayed.logs.length, delayed.waits.length);
+    assert.equal(downloads, 2);
+
+    const unavailable = fixture(async () => new Response(null, {status: 404}));
+    await assert.rejects(unavailable.run(), error => {
+      assert.match(error.message, /within 5 minutes/);
+      assert.match(error.cause.message, /metadata HTTP 404/);
+      return true;
+    });
+    assert.equal(unavailable.waits.reduce((sum, ms) => sum + ms, 0), 275000);
+
+    for (const [request, expected] of [
+      [async () => new Response(null, {status: 403}), /metadata HTTP 403/],
+      [async () => Response.json({...metadata, version: "other"}), /identity mismatch/],
+      [async () => Response.json({...metadata, dist: {integrity: "other", tarball}}), /integrity mismatch/],
+      [async () => Response.json({...metadata, dist: {integrity, tarball: "https://example.org/archive"}}), /Unexpected tarball/],
+      [async url => String(url) === tarball ? new Response("changed") : Response.json(metadata), /differs/],
+    ]) {
+      const permanent = fixture(request);
+      await assert.rejects(permanent.run(), expected);
+      assert.deepEqual(permanent.waits, []);
+    }
+  `], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
