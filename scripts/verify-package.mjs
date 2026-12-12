@@ -63,8 +63,15 @@ try {
   const Ajv = requirePkg("ajv/dist/2020").default;
   const ajv = new Ajv({ strict: false, allowUnionTypes: true });
   requirePkg("ajv-formats").default(ajv);
-  ajv.addSchema(installedRequire("dsh-ci-diet/contracts/ci-diet.schema.json"));
+  const data = installedRequire("dsh-ci-diet/contracts/ci-diet.schema.json");
+  ajv.addSchema(data);
   const contract = installedRequire("dsh-ci-diet/contracts/output-v1.schema.json");
+  const baseline = readJson(join(repository, "scripts/output-baseline.json"));
+  const hash = schema => createHash("sha256").update(JSON.stringify(schema)).digest("hex");
+  assert.equal(hash(contract), baseline.output, "Review changes to the v1 output schema");
+  assert.equal(hash(data), baseline.data, "Review changes to the v1 data schema");
+  assert.deepEqual(contract["x-exit-codes"], baseline.exitCodes);
+  checks.push("output schemas and exit map match " + baseline.version);
   ajv.addKeyword("x-exit-codes");
   const validate = ajv.compile(contract);
   const validateOutput = (value, kind, view) => {
@@ -195,7 +202,7 @@ try {
   assert.equal(readFileSync(workflowFile, "utf8"), before);
   checks.push("legacy effect caches v1–v4, separate approval, apply and byte-identical revert");
 
-  const evidence = { version, node: process.versions.node, platform: process.platform, architecture: process.arch,
+  const evidence = { version, npm: npm(["--version"], installation).trim(), node: process.versions.node, platform: process.platform, architecture: process.arch,
     archiveSha256: createHash("sha256").update(readFileSync(archive)).digest("hex"), checks };
   if (values.evidence) {
     const destination = resolve(values.evidence);

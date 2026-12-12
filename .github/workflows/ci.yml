@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -49,6 +50,29 @@ jobs:
     uses: ./.github/workflows/package-smoke.yml
     with:
       os: ${{ matrix.os }}
+
+  npm-compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        npm: ["10.9.4", "11.15.0", "12.2.3"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: npm install --global npm@${{ matrix.npm }}
+      - run: test "$(npm --version)" = "${{ matrix.npm }}"
+      - run: npm run smoke:package -- --evidence package-evidence.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-${{ matrix.npm }}
+          path: package-evidence.json
+          if-no-files-found: error
 
   browser:
     runs-on: ubuntu-latest

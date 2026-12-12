@@ -1,0 +1,16 @@
+{
+  "version": "0.26.0",
+  "output": "7eb768f0ab8d8e00c2e254a4b099598a2059de38cf2389181d24a1ff8f39626f",
+  "data": "f4684f20d2898a4ecbfd4f4d8f575b662f9683daa6eb015e4df9a32157efaaaf",
+  "exitCodes": {
+    "success": 0,
+    "usageOrFailure": 1,
+    "invalidSchema": 2,
+    "incomplete": 3,
+    "policyOrRecovery": 4,
+    "invalidApproval": 5,
+    "backupUnavailable": 6,
+    "storageQuota": 7,
+    "cancelled": 130
+  }
+}

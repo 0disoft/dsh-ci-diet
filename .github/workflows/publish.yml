@@ -14,15 +14,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows-package:
+  compatibility:
     permissions:
       contents: read
-    uses: ./.github/workflows/package-smoke.yml
-    with:
-      os: windows-latest
+    uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: windows-package
+    needs: compatibility
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -94,3 +92,14 @@ jobs:
         env:
           TESTED_TARBALL: ${{ steps.package.outputs.tarball }}
         run: npm publish --provenance --access public --ignore-scripts "$TESTED_TARBALL"
+
+      - name: Verify public version, integrity and clean installation
+        env:
+          TESTED_TARBALL: ${{ steps.package.outputs.tarball }}
+        run: node scripts/verify-published.mjs "$TESTED_TARBALL"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: published-package-evidence
+          path: published-evidence.json
+          if-no-files-found: error

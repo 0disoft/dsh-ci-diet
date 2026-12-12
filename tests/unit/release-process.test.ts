@@ -272,8 +272,41 @@ test("publish workflow publishes on v* tags with OIDC and no token", () => {
   assert.ok(tarballTest > smokeIndex && tarballTest < publishIndex);
   assert.match(String(steps[publishIndex]?.run), /--ignore-scripts "\$TESTED_TARBALL"/);
   assert.deepEqual(steps[publishIndex]?.env, { TESTED_TARBALL: "${{ steps.package.outputs.tarball }}" });
-  assert.equal(job.needs, "windows-package");
+  assert.equal(job.needs, "compatibility");
+  assert.equal(parse(text).jobs.compatibility.uses, "./.github/workflows/ci.yml");
+  const ci = parse(readFileSync(ciWorkflow, "utf8"));
+  assert.ok(Object.hasOwn(ci.on, "workflow_call"));
+  assert.deepEqual(ci.jobs["npm-compatibility"].strategy.matrix.npm, ["10.9.4", "11.15.0", "12.2.3"]);
+  assert.ok(steps.findIndex(step => String(step.run).includes("verify-published.mjs")) > publishIndex);
+  assert.deepEqual(steps[publishIndex + 1]?.env, steps[publishIndex]?.env);
+  assert.equal(ci.jobs.package.with.os, "${{ matrix.os }}");
   const matrix = parse(readFileSync(ciWorkflow, "utf8")).jobs.package;
   assert.deepEqual(matrix.strategy.matrix.os, ["ubuntu-latest", "windows-latest"]);
   assert.equal(matrix.uses, "./.github/workflows/package-smoke.yml");
+});
+
+test("post-publish verification checks metadata and downloaded bytes against the tested archive", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { publishedBytes } from "./scripts/verify-published.mjs";
+    import assert from "node:assert/strict";
+    import { createHash } from "node:crypto";
+    const tested = Buffer.from("fixture");
+    const integrity = "sha512-" + createHash("sha512").update(tested).digest("base64");
+    const tarball = "https://registry.npmjs.org/example/-/example-1.0.0.tgz";
+    const verify = (version, hash, archive) => publishedBytes("example", "1.0.0", tested,
+      async url => String(url) === tarball ? new Response(archive) :
+        Response.json({ name: "example", version, dist: { integrity: hash, tarball } }));
+    assert.deepEqual(await verify("1.0.0", integrity, tested), tested);
+    await assert.rejects(verify("1.0.1", integrity, tested), /identity mismatch/);
+    await assert.rejects(verify("1.0.0", "wrong", tested), /integrity mismatch/);
+    await assert.rejects(verify("1.0.0", integrity, "changed"), /differs/);
+  `], { cwd: repoRoot, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("scheduled digest collects only with explicit network access and a read-only token", () => {
+  const doc = parse(readFileSync(join(repoRoot, "docs/guide/ci-diet-digest.yml"), "utf8"));
+  assert.equal(doc.on.schedule.length, 2);
+  assert.ok(Object.values(doc.permissions).every(value => value === "read"));
+  assert.match(doc.jobs.digest.steps.at(-1).run, /digest --checkout . --network/);
 });
