@@ -3,7 +3,13 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.22.0 (Unreleased)
+## 0.23.0 (Unreleased)
+
+- Resolve nested local workflow calls at verified refs and preserve call paths in job attribution and critical work.
+- Expand literal JSON matrices and bracket lookups. Show observed-only dynamic labels separately in diagnostics.
+- Report repeat runner time under CD002 for verified successful runs, without suggesting removal or counting savings.
+
+### Included from 0.22.0
 
 - Rank candidates in CLI and DSH review using per-finding runner time,
   recurrence, evidence, risk and patchability. Separate unquantified and blocked items.

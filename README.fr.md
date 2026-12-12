@@ -27,16 +27,16 @@ dsh --profile web
 
 Le plugin enregistre les outils DSH ainsi que les écrans **Settings → CI Diet** et **Revue CI Diet**. L’installation seule n’analyse pas un dépôt, ne fait pas gagner de minutes runner et ne modifie pas un workflow. Sans installation globale de la CLI, utilisez `npx dsh-ci-diet@0.19.0` à la place de `ci-diet`.
 
-## Essayer la v0.22.0 depuis les sources
+## Essayer la v0.23.0 depuis les sources
 
-Compilez la version `v0.22.0` avec Bun depuis la racine du projet. Consultez le [journal des modifications](CHANGELOG.md).
+Compilez la version `v0.23.0` avec Bun depuis la racine du projet. Consultez le [journal des modifications](CHANGELOG.md).
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.22.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.23.0.tgz
 ```
 
 Pour exécuter les exemples suivants avec la version compilée, remplacez `ci-diet` par `node /chemin/vers/dsh-ci-diet/dist/cli/index.js` et lancez les commandes depuis le dépôt à analyser.

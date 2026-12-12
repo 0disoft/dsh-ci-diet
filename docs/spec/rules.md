@@ -140,7 +140,15 @@ normalized workflow path, plus the PR number and a `github.run_id` fallback. See
 collide (case-insensitively), or a dynamic group that cannot be excluded, makes
 the plan `review-only`.
 
-## CD002: duplicate trigger candidates
+## CD002: duplicate trigger candidates and repeated runs
+
+With complete history and definition coverage, group successful first attempts
+by path, definition hash, commit, branch and event (push, schedule or workflow_dispatch).
+Require commit evidence, three distinct execution times and gaps of at most
+seven days. Count measured runner seconds after the first run only. These are
+observations, never estimated savings or removal candidates. Security, external
+refresh and time-dependent labels are hints from workflow and step text.
+Inputs and external state can change even at the same commit.
 
 A workflow that has both `push` and `pull_request` is not waste by itself.
 Runs are equivalent only when event, verified tree, permissions, inputs, job
@@ -173,6 +181,12 @@ matrix edits. Avoid a workflow-level `paths` skip that leaves a required check
 Pending; that belongs to a later design.
 
 ## CD004: matrix review candidates
+
+A single fromJSON call with a quoted JSON literal can supply the matrix,
+axes, include or exclude. Job names support dotted and single-quoted bracket
+lookups. Diagnostics show up to five observed default labels for dynamic
+matrices without inferring leg values. Unresolved or indistinguishable legs
+block timeout, cache and retention edits before preview.
 
 Evaluate only matrices that can be resolved statically, including static
 include and exclude. Apply exclude to the axis product before include; an
