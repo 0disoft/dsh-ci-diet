@@ -1,3 +1,4 @@
+import { isBunCachePath, jobKeyOf, stepIndexOf } from "../workflow/edit-path.ts";
 import { bunCacheResultValid } from "../rules/bun-cache.ts";
 import { parse } from "yaml";
 import type { ByteEdit } from "../contracts/schema.ts";
@@ -123,15 +124,6 @@ function collectDifferences(
   });
 }
 
-function jobKeyOf(edit: ByteEdit): string | null {
-  return /^jobs\.([^.]+)\./.exec(edit.semanticPath)?.[1] ?? null;
-}
-
-function stepIndexIn(edit: ByteEdit): number | null {
-  const value = /^jobs\.[^.]+\.steps\[(\d+)\]/.exec(edit.semanticPath)?.[1];
-  return value === undefined ? null : Number(value);
-}
-
 /** Exactly the leaves a plan is allowed to change, one entry per edit. */
 export function allowedPaths(edits: readonly ByteEdit[]): PathSeg[][] {
   const paths: PathSeg[][] = [];
@@ -141,18 +133,19 @@ export function allowedPaths(edits: readonly ByteEdit[]): PathSeg[][] {
       continue;
     }
     const jobKey = jobKeyOf(edit);
-    if (jobKey === null) continue;
+    if (jobKey === undefined) continue;
     if (edit.ruleId === "CD005") {
       paths.push(["jobs", jobKey, "timeout-minutes"]);
       continue;
     }
-    const stepIndex = stepIndexIn(edit);
-    if (edit.ruleId === "CD006" && stepIndex !== null) {
+    const index = stepIndexOf(edit);
+    if (index === undefined) continue;
+    const stepIndex = Number(index);
+    if (edit.ruleId === "CD006") {
       paths.push(["jobs", jobKey, "steps", stepIndex, "with", "cache"], ["jobs", jobKey, "steps", stepIndex, "with", "cache-dependency-path"]);
       continue;
     }
-    if (stepIndex !== null)
-      paths.push(["jobs", jobKey, "steps", stepIndex, "with", "retention-days"]);
+    paths.push(["jobs", jobKey, "steps", stepIndex, "with", "retention-days"]);
   }
   return paths;
 }
@@ -207,7 +200,7 @@ export function semanticProblems(input: SemanticInput): string[] {
         (error instanceof Error ? error.message : String(error)),
     ];
   }
-  const bun = input.edits.find((e) => e.ruleId === "CD006" && e.semanticPath.endsWith(".bun-cache"));
+  const bun = input.edits.find((e) => e.ruleId === "CD006" && isBunCachePath(e));
   if (bun !== undefined) return input.edits.length === 1 && bunCacheResultValid(input.original, input.originalText, input.resultText, bun)
     ? [] : ["Bun cache edit differs from the canonical insertion"];
   const allowed = allowedPaths(input.edits);

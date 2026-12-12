@@ -1,3 +1,4 @@
+import { jobKeyOf, stepIndexOf, stepKey } from "../workflow/edit-path.ts";
 import { digestOf, sha256Hex } from "../../shared/cdj1.ts";
 import type { Attestation, PatchPlan, PolicySnapshot } from "../contracts/schema.ts";
 import { attestationSatisfiesRule, isPatchRule, policyKindForRule } from "./eligibility.ts";
@@ -69,12 +70,12 @@ function scopeCovers(attestation: Attestation, plan: PatchPlan): boolean {
       continue;
     }
     if (attestation.scope === "workflow") return false;
-    const jobKey = /^jobs\.([^.]+)\./.exec(edit.semanticPath)?.[1];
+    const jobKey = jobKeyOf(edit);
     if (jobKey === undefined || attestation.jobKey !== jobKey) return false;
     if (edit.ruleId === "CD008" || edit.ruleId === "CD006") {
-      const stepIndex = /^jobs\.[^.]+\.steps\[(\d+)\]/.exec(edit.semanticPath)?.[1];
+      const stepIndex = stepIndexOf(edit);
       if (stepIndex === undefined) return false;
-      const expectedStepKey = "steps[" + stepIndex + "]";
+      const expectedStepKey = stepKey(stepIndex);
       if (attestation.scope === "step" && attestation.stepKey !== expectedStepKey) return false;
     }
   }

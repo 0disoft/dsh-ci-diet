@@ -1,3 +1,4 @@
+import { stepEditPath } from "../workflow/edit-path.ts";
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative as relativePath, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -413,7 +414,7 @@ async function inspectApply(
   for (const edit of plan.payload.edits) {
     if (edit.ruleId === "CD006") {
       const target = downloadCacheTargets(original, binding.workspaceRoot).find((target) =>
-        edit.semanticPath === "jobs." + target.job.key + ".steps[" + target.step.index + "]" + (target.manager === "bun" ? ".bun-cache" : ".with.cache"));
+        edit.semanticPath === stepEditPath(target.job.key, target.step.index, target.manager === "bun" ? "bun" : "cache"));
       const expected = target === undefined ? null : planNpmCacheEdit(beforeText, target.job, target.step, target).edit;
       if (expected === null || expected.startByte !== edit.startByte || expected.endByte !== edit.endByte
         || expected.replacementUtf8 !== edit.replacementUtf8) problems.push("cache edit does not match the selected install and lockfile");

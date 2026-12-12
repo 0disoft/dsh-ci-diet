@@ -1,3 +1,4 @@
+import { stepEditPath } from "../workflow/edit-path.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -60,12 +61,12 @@ export function bunCacheEdit(text: string, target: NpmCacheTarget): ByteEdit | n
     indent + "  key: ci-diet-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps." + id + ".outputs.bun-version }}-${{ hashFiles('" + lockfile + "') }}", ""].join(nl);
   return { kind: "insertMapping", ruleId: "CD006", startByte: start, endByte: end,
     replacementUtf8: (existing ? "" : indent + "id: " + id + nl) + bytes.subarray(start, end).toString("utf8") + cache,
-    semanticPath: "jobs." + job.key + ".steps[" + step.index + "].bun-cache" };
+    semanticPath: stepEditPath(job.key, step.index, "bun") };
 }
 
 /** Never allow arbitrary steps or inputs through the cache insertion path. */
 export function bunCacheResultValid(original: WorkflowDefinition, text: string, result: string, edit: ByteEdit): boolean {
-  const target = bunCacheTargets(original, undefined, text).find((t) => edit.semanticPath === "jobs." + t.job.key + ".steps[" + t.step.index + "].bun-cache");
+  const target = bunCacheTargets(original, undefined, text).find((t) => edit.semanticPath === stepEditPath(t.job.key, t.step.index, "bun"));
   const expected = target === undefined ? null : bunCacheEdit(text, target);
   if (expected === null || (Object.keys(expected) as (keyof ByteEdit)[]).some((key) => expected[key] !== edit[key])) return false;
   const bytes = Buffer.from(text);

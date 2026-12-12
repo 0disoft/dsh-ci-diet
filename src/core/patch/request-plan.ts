@@ -1,3 +1,4 @@
+import { stepKey } from "../workflow/edit-path.ts";
 import { unresolvedMatrix } from "../workflow/jobkey.ts";
 import type { Attestation, ByteEdit, Coverage, Finding, PatchPlan, RepositoryBinding } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
@@ -98,12 +99,12 @@ function requestedEdit(input: RequestedPlanInput): { edits: readonly ByteEdit[];
     if (target === undefined || npmCacheDependencies(input.binding.workspaceRoot, target) === null) return failed("EDIT_NOT_APPLICABLE", ["NPM_CACHE_PREREQUISITES_MISSING"]);
     const result = planNpmCacheEdit(input.text, job, step, target);
     if (result.edit === null) return failed("EDIT_NOT_APPLICABLE", [result.error?.detail ?? "EDIT_NOT_APPLICABLE"]);
-    return { edits: [result.edit], scope: "step", jobKey: job.key, stepKey: "steps[" + step.index + "]", expected: {} };
+    return { edits: [result.edit], scope: "step", jobKey: job.key, stepKey: stepKey(step.index), expected: {} };
   }
   const days = input.retentionDays ?? PROPOSED_RETENTION_DAYS;
   const result = planRetentionEdit(input.text, job, step, days);
   if (result.edit === null) return failed("EDIT_NOT_APPLICABLE", [result.error?.detail ?? "EDIT_NOT_APPLICABLE"]);
-  return { edits: [result.edit], scope: "step", jobKey: job.key, stepKey: "steps[" + input.stepIndex + "]", expected: { days } };
+  return { edits: [result.edit], scope: "step", jobKey: job.key, stepKey: stepKey(input.stepIndex), expected: { days } };
 }
 
 /**

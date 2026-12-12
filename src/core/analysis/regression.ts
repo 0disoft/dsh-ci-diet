@@ -1,3 +1,4 @@
+import { isBunCachePath } from "../workflow/edit-path.ts";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import type { AppliedChange, ByteEdit } from "../contracts/schema.ts";
@@ -26,7 +27,7 @@ function editState(expected: unknown, actual: unknown, edit: ByteEdit): State {
   const states = paths.map(path => {
     let left = expected, right = actual;
     if (typeof path[3] === "number") {
-      const bun = edit.semanticPath.endsWith(".bun-cache");
+      const bun = isBunCachePath(edit);
       const steps = path.slice(0, 3);
       const index = path[3];
       left = at(expected, ...steps, index);

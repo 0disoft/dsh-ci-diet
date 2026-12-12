@@ -1,3 +1,4 @@
+import { isBunCachePath, jobKeyOf, stepEditPath, stepIndexOf } from "../workflow/edit-path.ts";
 import { bunCacheEdit } from "../rules/bun-cache.ts";
 import type { NpmCacheTarget } from "../rules/npm-cache.ts";
 import { Buffer } from "node:buffer";
@@ -163,7 +164,7 @@ export function planRetentionEdit(text: string, job: WorkflowJob, step: Workflow
   }
   const buffer = bufferOf(text);
   const newline = newlineStyle(text);
-  const semanticPath = "jobs." + job.key + ".steps[" + step.index + "].with.retention-days";
+  const semanticPath = stepEditPath(job.key, step.index, "retention");
   const existing = step.withEntries.find((entry) => entry.key === "retention-days");
   if (existing !== undefined) {
     if (existing.kind !== "literal" || existing.valueRange === null) {
@@ -300,7 +301,7 @@ export function planNpmCacheEdit(text: string, job: WorkflowJob, step: WorkflowS
     replacement = newline + indent + "with:" + newline + indent + "  cache: " + target.manager + newline + indent + "  cache-dependency-path: " + target.lockfile;
   }
   return { edit: { kind: step.withPresent ? "insertScalar" : "insertParentMapping", startByte: end, endByte: end,
-    replacementUtf8: replacement, semanticPath: "jobs." + job.key + ".steps[" + step.index + "].with.cache", ruleId: "CD006" }, error: null };
+    replacementUtf8: replacement, semanticPath: stepEditPath(job.key, step.index, "cache"), ruleId: "CD006" }, error: null };
 }
 
 export function semanticCheck(
@@ -321,9 +322,9 @@ export function semanticCheck(
     }
     return null;
   }
-  const jobKey = /^jobs\.([^.]+)\./.exec(edit.semanticPath);
-  if (jobKey === null || jobKey[1] === undefined) return "EDIT_RESULT_INVALID: semantic path is not a job path";
-  const job = reparsed.jobs.find((candidate) => candidate.key === jobKey[1]);
+  const jobKey = jobKeyOf(edit);
+  if (jobKey === undefined) return "EDIT_RESULT_INVALID: semantic path is not a job path";
+  const job = reparsed.jobs.find((candidate) => candidate.key === jobKey);
   if (job === undefined) return "EDIT_RESULT_INVALID: edited job disappeared";
   if (edit.ruleId === "CD005") {
     if (!Number.isInteger(job.timeoutMinutes) || job.timeoutMinutes === null || job.timeoutMinutes < TIMEOUT_MINUTES_MIN || job.timeoutMinutes > TIMEOUT_MINUTES_MAX) return "EDIT_RESULT_INVALID: timeout out of bounds";
@@ -331,8 +332,8 @@ export function semanticCheck(
     return null;
   }
   if (edit.ruleId === "CD006") {
-    if (edit.semanticPath.endsWith(".bun-cache")) return null; // Whole-document canonical check runs in semanticProblems.
-    const index = /^jobs\.[^.]+\.steps\[(\d+)\]\.with\.cache$/.exec(edit.semanticPath)?.[1];
+    if (isBunCachePath(edit)) return null; // Whole-document canonical check runs in semanticProblems.
+    const index = stepIndexOf(edit, "cache");
     const step = index === undefined ? undefined : job.steps[Number(index)];
     if (!/^actions\/setup-node@v[3-7](?:\.\d+){0,2}$/.test(step?.uses ?? "")) return "EDIT_RESULT_INVALID: unsupported cache action";
     const manager = step?.withEntries.find((e) => e.key === "cache")?.literal;
@@ -342,8 +343,8 @@ export function semanticCheck(
       || lockfile.split("/").includes("..") || !(lockfile.endsWith(manager === "npm" ? "package-lock.json" : "pnpm-lock.yaml"))) return "EDIT_RESULT_INVALID: npm cache inputs mismatch";
     return null;
   }
-  const stepPath = /^jobs\.[^.]+\.steps\[(\d+)\]\.with\.retention-days$/.exec(edit.semanticPath);
-  const stepIndex = stepPath === null ? -1 : Number(stepPath[1]);
+  const index = stepIndexOf(edit, "retention");
+  const stepIndex = index === undefined ? -1 : Number(index);
   const step = job.steps.find((candidate) => candidate.index === stepIndex);
   if (step === undefined) return "EDIT_RESULT_INVALID: edited step disappeared";
   const retention = step.withEntries.find((entry) => entry.key === "retention-days");
