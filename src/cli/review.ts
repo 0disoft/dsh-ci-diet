@@ -1,3 +1,4 @@
+import { prioritize } from "../core/analysis/priorities.ts";
 import { resolve } from "node:path";
 import { ConfigFileError, loadConfigFile } from "../core/config/load.ts";
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
@@ -81,7 +82,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     }
 
     const rows = reports.map((report) => {
-      const findings = report.findings.map((finding) => ({ findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
+      const findings = prioritize(report).map(({ finding, priority }) => ({ priority, findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
         workflowPath: finding.workflowPath, title: finding.title, ...findingReview(finding, latest, now, readSource), lifecycle: links.get(finding.fingerprint) ?? null }));
       const hidden = findings.filter((finding) => finding.suppression === "active").length;
       return { reportId: report.reportId, hidden, findings: action === "quality" || options.has("--show-hidden")
@@ -97,7 +98,11 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       historyReportId: quality.historyReportId, gate: quality.gate, rules: quality.rules,
     }) }, rows.length === 0 ? ["No reports found. Run scan or sync first."] : [...summaries, ...rows.flatMap((report) => [
       report.reportId + " · " + report.findings.length + " shown · " + report.hidden + " hidden",
-      ...report.findings.map((finding) => "  " + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +
+      ...report.findings.map((finding) => "  " + (finding.priority.score === null ? "[review: " + finding.priority.reason + "] "
+        : "[priority " + finding.priority.score.toFixed(1) + "] ") + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +
+        " · " + (finding.priority.seconds === null ? "unknown" : finding.priority.seconds + "s") +
+        " · runs " + (finding.priority.runs ?? "?") + " · " + finding.priority.evidenceLevel + "/" + finding.priority.level +
+        " · " + finding.priority.risk + " · " + finding.priority.patchability +
         " · " + (finding.record?.evaluation.verdict ?? "unreviewed") +
         (finding.suppression === null ? "" : " (" + finding.suppression + ")") +
         (finding.record === null ? "" : " · " + printable(finding.record.evaluation.reason)) + linkText(finding.fingerprint)),

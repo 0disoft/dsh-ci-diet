@@ -128,7 +128,7 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
           },
           evidenceLevel: observed ? "observed" : "inferred",
           patchability: "review-only",
-          evidenceRefs: ["pull:" + number, ...heavy.refs],
+          evidenceRefs: ["pull:" + number, "run:" + run.runId, ...heavy.refs],
           assumptions: [
             "Only README, CHANGELOG, and docs/notes count as non-product documentation by default.",
             "MDX, documentation sites, API schemas, translations, fixtures, lockfiles, CI files, and shared scripts are product code.",

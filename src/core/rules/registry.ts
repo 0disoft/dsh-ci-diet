@@ -3,6 +3,7 @@ import type { PolicySnapshot } from "../contracts/schema.ts";
 
 interface RuleMetadata {
   readonly enabled: boolean;
+  readonly risk: "standard" | "elevated";
   readonly source: "history" | "static";
   readonly pr: boolean;
   readonly changedFiles?: boolean;
@@ -12,13 +13,13 @@ interface RuleMetadata {
 
 // CD003 and CD005 await representative quality evidence before default enablement.
 export const RULE_METADATA = {
-  CD001: { enabled: true, source: "history", pr: false, patch: { policy: "protection" } },
-  CD002: { enabled: true, source: "history", pr: false, patch: false },
-  CD003: { enabled: false, source: "history", pr: false, changedFiles: true, protection: true, patch: false },
-  CD004: { enabled: true, source: "static", pr: true, patch: false },
-  CD005: { enabled: false, source: "history", pr: false, patch: { policy: null } },
-  CD006: { enabled: true, source: "static", pr: true, patch: { policy: null } },
-  CD008: { enabled: true, source: "static", pr: true, patch: { policy: "retention" } },
+  CD001: { risk: "elevated", enabled: true, source: "history", pr: false, patch: { policy: "protection" } },
+  CD002: { risk: "standard", enabled: true, source: "history", pr: false, patch: false },
+  CD003: { risk: "elevated", enabled: false, source: "history", pr: false, changedFiles: true, protection: true, patch: false },
+  CD004: { risk: "standard", enabled: true, source: "static", pr: true, patch: false },
+  CD005: { risk: "standard", enabled: false, source: "history", pr: false, patch: { policy: null } },
+  CD006: { risk: "standard", enabled: true, source: "static", pr: true, patch: { policy: null } },
+  CD008: { risk: "elevated", enabled: true, source: "static", pr: true, patch: { policy: "retention" } },
 } as const satisfies Record<RuleId, RuleMetadata>;
 
 type Matching<Shape> = { [Id in RuleId]: typeof RULE_METADATA[Id] extends Shape ? Id : never }[RuleId];

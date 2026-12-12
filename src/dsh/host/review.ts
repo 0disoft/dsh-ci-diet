@@ -1,3 +1,4 @@
+import { prioritize } from "../../core/analysis/priorities.ts";
 import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
 import { MAX_PHASE_SAMPLES, selectionMatchesIds, suggestChangeSamples } from "../../core/analysis/change-samples.ts";
 import { collectChangeEffect } from "../../adapters/github/change-effect.ts";
@@ -122,11 +123,11 @@ function browserReport(report: Pick<AnalysisReport, "reportId" | "generatedAt" |
   if (report === null) return null;
   const locale = resolveRequestedLocale(null, process.env);
   return { mode, reportId: report.reportId, generatedAt: report.generatedAt,
-    coverage: report.coverage, metrics: report.metrics, findings: report.findings.map((finding) => {
+    coverage: report.coverage, metrics: report.metrics, findings: prioritize(report).map(({ finding, priority }) => {
       const localized = localizedFinding(finding, locale);
       const target = isPatchRule(finding.ruleId) ? findingTarget(finding) : null;
       const reviewed = findingReview(finding, latest, now, readSource);
-      return { ...reviewed, lifecycle: links.get(finding.fingerprint) ?? null, id: finding.findingId, ruleId: finding.ruleId, workflowPath: finding.workflowPath,
+      return { ...reviewed, priority, lifecycle: links.get(finding.fingerprint) ?? null, id: finding.findingId, ruleId: finding.ruleId, workflowPath: finding.workflowPath,
         title: localized.title, renderedText: localized.text, target,
         canPrepare: mode !== "quality" && target !== null && finding.patchability !== "blocked" && (mode === "history" || finding.ruleId === "CD006") };
     }) };
