@@ -103,3 +103,34 @@ jobs:
           name: published-package-evidence
           path: published-evidence.json
           if-no-files-found: error
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release for the verified package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" != false ]]; then
+              echo "::error::Review the existing draft for $RELEASE_TAG before publishing"
+              exit 1
+            fi
+            echo "Release $RELEASE_TAG already published"
+            exit 0
+          fi
+
+          version="${RELEASE_TAG#v}"
+          flags=(--latest)
+          if [[ "${version%%+*}" == *-* ]]; then
+            flags=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "CI Diet $version" \
+            --notes "[npm](https://www.npmjs.com/package/dsh-ci-diet/v/$version) · [Changelog]($GITHUB_SERVER_URL/$GH_REPO/blob/$RELEASE_TAG/CHANGELOG.md)" \
+            --generate-notes "${flags[@]}"

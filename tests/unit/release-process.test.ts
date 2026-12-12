@@ -371,3 +371,50 @@ test("post-publish verification waits for registry propagation without retrying 
   `], { cwd: repoRoot, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });
+
+test("GitHub Release follows verified publication and preserves existing releases", () => {
+  const job = parse(readFileSync(publishWorkflow, "utf8")).jobs["github-release"];
+  assert.equal(job.needs, "publish");
+  assert.deepEqual(job.permissions, { contents: "write" });
+  const [step] = job.steps;
+  assert.deepEqual(step.env, {
+    GH_TOKEN: "${{ github.token }}",
+    GH_REPO: "${{ github.repository }}",
+    RELEASE_TAG: "${{ github.ref_name }}",
+  });
+
+  function run(tag: string, existing = "missing") {
+    const stub = `
+      gh() {
+        case "$1 $2" in
+          "release view")
+            [[ "$3" == "$RELEASE_TAG" && "$EXISTING" != missing ]] || return 1
+            echo "$EXISTING" ;;
+          "release create") echo "$@" ;;
+          *) exit 2 ;;
+        esac
+      }
+    `;
+    return spawnSync("bash", ["-eo", "pipefail", "-c", stub + step.run], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, RELEASE_TAG: tag, EXISTING: existing,
+        GH_REPO: "owner/repo", GITHUB_SERVER_URL: "https://github.com" },
+    });
+  }
+
+  const stable = run("v1.2.3");
+  assert.equal(stable.status, 0, stable.stderr);
+  assert.match(stable.stdout, /release create v1\.2\.3 --verify-tag --title CI Diet 1\.2\.3 /);
+  assert.ok(stable.stdout.includes("owner/repo/blob/v1.2.3/CHANGELOG.md"));
+  assert.match(stable.stdout, /--generate-notes --latest/);
+  const preview = run("v1.2.3-rc.1");
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /--prerelease/);
+  assert.doesNotMatch(preview.stdout, /--latest/);
+  const published = run("v1.2.3", "false");
+  assert.equal(published.status, 0, published.stderr);
+  assert.doesNotMatch(published.stdout, /release create/);
+  const draft = run("v1.2.3", "true");
+  assert.equal(draft.status, 1);
+  assert.doesNotMatch(draft.stdout, /release create/);
+});
