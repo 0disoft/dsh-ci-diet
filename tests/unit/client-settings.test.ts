@@ -251,7 +251,7 @@ test("review UI sends typed approval separately from apply and disables stale pl
   });
   h.render(); await h.settle();
   let tree = h.render();
-  const input = findElement(tree, (element) => element.type === "input")!;
+  const input = findElement(tree, (element) => element.props.id === "ci-diet-confirm-p_review")!;
   assert.ok(input);
   (input.props.onChange as (event: unknown) => void)({ target: { value: "123456789abc" } });
   tree = h.render();
@@ -776,6 +776,8 @@ test("review hides active findings until requested and links history to measurem
   });
   h.render(); await h.settle();
   const byText = (label: string) => findElement(h.render(), (element) => element.props.children === label);
+  const candidates = () => (byText(REVIEW_DICTIONARIES.en["view.candidates"])!.props.onClick as () => void)();
+  candidates();
   assert.equal(byText("Hidden test candidate"), undefined);
   const showHidden = byText("Show hidden findings (1)")!;
   assert.ok(showHidden);
@@ -783,7 +785,9 @@ test("review hides active findings until requested and links history to measurem
   assert.ok(byText("Hidden test candidate"));
   const measure = findElement(h.render(), (element) => element.props.href === "#ci-diet-effect-c_review");
   assert.ok(measure);
+  (measure.props.onClick as () => void)();
   assert.ok(findElement(h.render(), (element) => element.props.id === "ci-diet-effect-c_review"));
+  candidates();
   const quality = byText(REVIEW_DICTIONARIES.en["review.quality"])!;
   (quality.props.onClick as () => void)(); await h.settle();
   assert.equal(calls.at(-1)?.quality, true);
@@ -816,4 +820,37 @@ test("review loads a compact page, requests the selected plan and appends older 
   assert.ok(findElement(h.render(), e => e.props.id === "ci-diet-plan-p_old"));
   assert.ok(button(REVIEW_DICTIONARIES.en["plan.approve"]));
   assert.ok(!button(REVIEW_DICTIONARIES.en["page.more"]));
+});
+
+test("review separates recommendations and filters by rule, workflow, state and free text", async () => {
+  const h = reviewHarness(async () => ({ root: "/repo", bindingId: "b", report: { reportId: "r",
+    findings: [
+      { id: "f1", title: "Cancel outdated CI", workflowPath: "ci.yml", ruleId: "CD001",
+        priority: { score: 120, seconds: 160, runs: 1, evidenceLevel: "observed", level: "full", risk: "elevated", patchability: "eligible" } },
+      { id: "f2", title: "Cache dependencies", workflowPath: "build.yml", ruleId: "CD006",
+        priority: { score: null, seconds: null, risk: "standard", patchability: "review-only" } },
+    ] } }));
+  h.render(); await h.settle();
+  const label = (value: string) => findElement(h.render(), e => e.props.children === value);
+  (label("Candidates")!.props.onClick as () => void)();
+  assert.ok(label("Recommended first"));
+  assert.ok(label("Needs review"));
+  assert.ok(label("Cache dependencies"));
+  const select = (name: string, value: string) => {
+    const element = findElement(h.render(), e => e.props["aria-label"] === name)!;
+    (element.props.onChange as (event: unknown) => void)({ target: { value } });
+  };
+  for (const [key, value] of [["All rules", "CD001"], ["All workflows", "ci.yml"], ["All states", "eligible"], ["Search", "OUTDATED"]] as const) {
+    select(key, value);
+    assert.ok(label("Cancel outdated CI"));
+    assert.ok(!label("Cache dependencies"));
+    select(key, "");
+    assert.ok(label("Cache dependencies"));
+  }
+  select("Search", "no-match");
+  assert.ok(label("No matches"));
+  (label("Results")!.props.onClick as () => void)();
+  assert.ok(!label("Cancel outdated CI"));
+  (label("Candidates")!.props.onClick as () => void)();
+  assert.ok(label("Cancel outdated CI"));
 });

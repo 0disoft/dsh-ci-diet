@@ -719,6 +719,8 @@ export const CSS_TEXT = [
   "  margin-top: 5px;",
   "  font-size: 13.5px;",
   "}",
+  ".ci-diet-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap: 8px; align-items: center; margin-block: 10px; }",
+  ".ci-diet-filters .ci-diet-input { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; }",
   ".ci-diet-report-modes { display: flex; flex-wrap: wrap; gap: 6px; }",
   ".ci-diet-report-modes button[aria-pressed='true'] {",
   "  border-color: var(--dsw-alias-label-primary);",

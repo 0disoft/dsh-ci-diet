@@ -1,4 +1,7 @@
-import { isSampleSuggestion, measurementView, type SampleSuggestion } from "./measurement.ts";
+import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
+import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
+import { approvalsView, resultsView } from "./review-journal.ts";
+import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
 /** DSH report and approval page for CI Diet.
  *
  * This surface only presents host results and asks for intent. The host owns
@@ -75,7 +78,8 @@ interface QualityRule {
   readonly details: readonly string[];
 }
 
-interface ReviewFinding {
+export interface ReviewFinding {
+  readonly priority: Priority | null;
   readonly id: string;
   readonly ruleId: string;
   readonly title: string;
@@ -88,7 +92,7 @@ interface ReviewFinding {
   readonly lifecycle: FindingLinks | null;
 }
 
-interface ReviewReport {
+export interface ReviewReport {
   readonly mode: "static" | "history" | "quality";
   readonly reportId: string;
   readonly generatedAt: string;
@@ -150,26 +154,6 @@ interface ActionFeedback {
 }
 
 const EN = REVIEW_DICTIONARIES.en as Record<string, string>;
-const METRIC_KEYS = [
-  "observedRunnerSeconds",
-  "candidateRemovableSeconds",
-  "modeledRoundedMinutes",
-  "listPriceUsd",
-  "estimatedMarginalUsd",
-  "actualBilledUsd",
-  "queueSeconds",
-  "executionSpanSeconds",
-  "criticalPathWorkSeconds",
-  "estimatedUserWaitReductionSeconds",
-] as const;
-const COVERAGE_KEYS = [
-  "history",
-  "workflowDefinitions",
-  "changedFiles",
-  "protectionRules",
-  "retentionPolicy",
-] as const;
-
 function translateWith(dictionary: Record<string, string>, bound?: (key: string) => string): Translate {
   return (key, params = {}) => {
     const template = bound?.(key) ?? dictionary[key] ?? EN[key] ?? key;
@@ -261,11 +245,19 @@ function normalizeReport(value: unknown): ReviewReport | null {
   const findings = Array.isArray(value.findings)
     ? value.findings.flatMap((item): ReviewFinding[] => {
         if (!isRecord(item)) return [];
+        const p = isRecord(item.priority) ? item.priority : null;
         const target = isRecord(item.target) ? {
           jobKey: typeof item.target.jobKey === "string" ? item.target.jobKey : null,
           stepIndex: typeof item.target.stepIndex === "number" && Number.isSafeInteger(item.target.stepIndex) ? item.target.stepIndex : null,
         } : null;
         return [{
+          priority: p ? {
+            seconds: typeof p.seconds === "number" ? p.seconds : null,
+            score: typeof p.score === "number" ? p.score : null,
+            runs: typeof p.runs === "number" ? p.runs : null,
+            level: textOf(p.level), evidenceLevel: textOf(p.evidenceLevel), risk: textOf(p.risk),
+            patchability: textOf(p.patchability), blockers: stringsOf(p.blockers),
+          } : null,
           id: textOf(item.id),
           ruleId: textOf(item.ruleId, "?"),
           title: textOf(item.title, textOf(item.ruleId, "?")),
@@ -471,7 +463,7 @@ function reviewLinks(links: FindingLinks | null, t: Translate, open: (section: "
       React.createElement("a", { href: "#ci-diet-plan-" + id, onClick: () => open("plan", id) }, t("prepare.view") + " · " + id))),
     links.changes.map(({ changeId, state, measuredAt }) => React.createElement("li", { key: changeId },
       React.createElement("a", { href: "#ci-diet-change-" + changeId, onClick: () => open("change", changeId) }, t("changes.change") + " · " + changeId + " · " + state),
-      measuredAt === null ? null : [" · ", React.createElement("a", { key: "effect", href: "#ci-diet-effect-" + changeId }, t("measure.title"))])));
+      measuredAt === null ? null : [" · ", React.createElement("a", { key: "effect", href: "#ci-diet-effect-" + changeId, onClick: () => open("change", changeId) }, t("measure.title"))])));
 }
 
 function suppressionStatus(finding: ReviewFinding): ReviewFinding["suppression"] {
@@ -488,42 +480,6 @@ function deniedState(state: string): boolean {
   return /denied|refus|block|fail|error|conflict|recovery/i.test(state);
 }
 
-function digestSuffix(digest: string): string {
-  return digest.slice(-12);
-}
-
-function planExpired(expiresAt: string): boolean {
-  const timestamp = Date.parse(expiresAt);
-  return Number.isFinite(timestamp) && timestamp <= Date.now();
-}
-
-function metricValue(metric: ReviewMetric | null | undefined, key: string, t: Translate): string {
-  if (key === "estimatedMarginalUsd" && metric?.status === "unknown" && metric.reason === "BILLING_ESTIMATE_UNCONFIGURED") {
-    return t("metric.accountRequired");
-  }
-  if (metric === undefined || metric === null || metric.status !== "known" || metric.value === null) {
-    return t("metric.noValue");
-  }
-  const unit = key === "modeledRoundedMinutes"
-    ? t("unit.minutes")
-    : key === "listPriceUsd" || key === "estimatedMarginalUsd" || key === "actualBilledUsd"
-      ? t("unit.usd")
-      : t("unit.seconds");
-  return String(metric.value) + " " + unit;
-}
-
-function metricStatusKey(metric: ReviewMetric | null | undefined): "metric.known" | "metric.unknown" | "metric.notApplicable" {
-  if (metric?.status === "known") return "metric.known";
-  if (metric?.status === "not_applicable") return "metric.notApplicable";
-  return "metric.unknown";
-}
-
-function coverageStatusKey(status: string): "status.complete" | "status.partial" | "status.unavailable" {
-  if (status === "complete") return "status.complete";
-  if (status === "partial") return "status.partial";
-  return "status.unavailable";
-}
-
 function metaRow(label: string, value: string, key: string): unknown {
   return [
     React.createElement("span", { key: key + "-key", className: "ci-diet-meta-key" }, label),
@@ -537,27 +493,6 @@ function notice(title: string, body: string): unknown {
     { className: "ci-diet-notice" },
     React.createElement("h2", { className: "ci-diet-group-title" }, title),
     React.createElement("p", { className: "ci-diet-group-desc" }, body),
-  );
-}
-
-function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate): unknown {
-  const statusKey = metricStatusKey(metric);
-  return React.createElement(
-    "div",
-    { key: metricKey, className: "ci-diet-review-metric" },
-    React.createElement(
-      "div",
-      { className: "ci-diet-review-metric-head" },
-      React.createElement("span", { className: "ci-diet-label" }, t("metric." + metricKey)),
-      React.createElement("span", { className: "ci-diet-review-badge status-" + (metric?.status ?? "unknown") }, t(statusKey)),
-    ),
-    React.createElement("div", { className: "ci-diet-review-metric-value" }, metricValue(metric, metricKey, t)),
-    React.createElement(
-      "div",
-      { className: "ci-diet-review-metric-detail" },
-      React.createElement("span", null, t("metric.basis") + ": " + (metric?.basis || t("metric.none"))),
-      React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
-    ),
   );
 }
 
@@ -578,6 +513,12 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   const [revertId, setRevertId] = React.useState("");
   const [selections, setSelections] = React.useState<Record<string, { before: string; after: string }>>({});
   const [suggestions, setSuggestions] = React.useState<Record<string, SampleSuggestion>>({});
+  const [screen, setScreen] = React.useState<Screen | null>(null);
+  const [query, setQuery] = React.useState(emptyQuery);
+  function navigate(next: Screen) {
+    setScreen(next);
+    setQuery(emptyQuery);
+  }
   const [showStatic, setShowStatic] = React.useState(false);
   const [showQuality, setShowQuality] = React.useState(false);
   const [showHidden, setShowHidden] = React.useState(false);
@@ -657,6 +598,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setRevertId("");
     setSelections({});
     setSuggestions({});
+    setScreen(null);
+    setQuery(emptyQuery);
     setShowStatic(false);
     setShowQuality(false);
     setShowHidden(false);
@@ -719,6 +662,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       } else {
         const feedback = actionFeedback(response.value, t);
         setFeedback(feedback);
+        if (action === "prepare" && feedback.planId) navigate("approvals");
+        if (action === "apply" && feedback.state === "applied") navigate("results");
         if (action === "prepare" && feedback.planId) focus = { section: "plan", id: feedback.planId };
         if (action === "approve" && id) focus = { section: "plan", id };
         if (action === "measure" && id) focus = { section: "change", id };
@@ -771,7 +716,10 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             feedback.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
           )
         : null,
-      feedback.planId === undefined ? null : React.createElement("a", { href: "#ci-diet-plan-" + feedback.planId }, t("prepare.view")),
+      feedback.planId === undefined ? null : React.createElement("a", { href: "#ci-diet-plan-" + feedback.planId, onClick: () => {
+        navigate("approvals");
+        if (data?.pages && feedback.planId) void fetchSection(data, "plan", feedback.planId);
+      } }, t("prepare.view")),
     ));
   }
 
@@ -785,7 +733,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   } else if (visibleData === null && (phase === "loading" || data !== null)) {
     bodyChildren.push(React.createElement("div", { key: "loading", className: "ci-diet-notice" }, t("page.loading")));
   } else if (visibleData === null) {
-    bodyChildren.push(React.createElement("div", { key: "failed" }, notice(t("page.noReportTitle"), t("page.noReportBody"))));
+    bodyChildren.push(React.createElement("div", { key: "failed" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
   } else {
     const review = visibleData;
     const requestButton = (section: Section, label: string, id?: string) => React.createElement("button", {
@@ -795,327 +743,116 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     const more = (section: "plans" | "changes" | "history") =>
       review.pages?.[section] ? requestButton(section, t("page.more")) : null;
     const openLink = (section: "plan" | "change", id: string) => {
+      navigate(section === "plan" ? "approvals" : "results");
       if (review.pages) void fetchSection(review, section, id);
     };
-    bodyChildren.push(React.createElement(
-      "div",
-      { key: "meta", className: "ci-diet-meta" },
-      metaRow(t("page.workspace"), review.root, "root"),
-      metaRow(t("page.binding"), review.bindingId ?? t("plan.none"), "binding"),
-      metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
-    ));
-
-    if (!review.localApplyEnabled) {
-      bodyChildren.push(React.createElement(
-        "div",
-        { key: "apply-hint", className: "ci-diet-review-local-hint", role: "note" },
-        t("page.localApplyHint"),
-      ));
-    }
-
-    if (review.reviewError !== null) bodyChildren.push(React.createElement("p", { key: "review-error", role: "alert" }, review.reviewError));
-    if (review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle" },
-      React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing, "aria-pressed": showQuality,
-        onClick: () => {
-          setShowQuality(!showQuality);
-          if (!showQuality) void load(sessionId, generationRef.current, false, true);
-        } }, t("review.quality")),
-      showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
-    if (showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
-      ...review.qualityRules.map((rule) => React.createElement("details", { key: rule.ruleId },
-        React.createElement("summary", null, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
-          rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
-        React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
-          React.createElement("li", { key: index }, detail)))))));
-    const report = showQuality && review.qualityReport !== null ? review.qualityReport
-      : showStatic && review.staticReport !== null ? review.staticReport : review.report;
-    if (report === null) {
-      bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody"))));
+    const active = screen ?? (review.report ? "overview" : review.plans.length ? "approvals" : review.changes.length ? "results" : "overview");
+    bodyChildren.push(navigation(active, navigate, t));
+    const journal = { review, query, setQuery, t, busy, more, requestButton, perform };
+    if (active === "approvals") {
+      bodyChildren.push(approvalsView({ ...journal, confirmations, setConfirmations }));
+    } else if (active === "results") {
+      bodyChildren.push(resultsView({ ...journal, selections, suggestions, setSelections, revertId, setRevertId }));
     } else {
-      const visibleFindings = showHidden ? report.findings : report.findings.filter((finding) => suppressionStatus(finding) !== "active");
-      const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
-      const findings = visibleFindings.length === 0
-        ? React.createElement("p", { className: "ci-diet-group-desc" }, t("findings.empty"))
-        : visibleFindings.map((finding, index) => React.createElement(
-            "article",
-            { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
-            React.createElement(
-              "div",
-              { className: "ci-diet-badge" },
-              React.createElement("span", null, finding.ruleId),
-              React.createElement("span", null, finding.workflowPath),
-            ),
-            React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
-            React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
-            finding.target?.jobKey == null ? null : React.createElement("p", { className: "ci-diet-group-desc" },
-              t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
-            finding.decision === null ? null : React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
-            suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-group-desc" }, t("review.suppression." + suppressionStatus(finding))),
-            reviewLinks(finding.lifecycle, t, openLink),
-            review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
-              busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
-            finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy,
-              t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
-          ));
-      const gaps = COVERAGE_KEYS
-        .map((key) => ({ key, dimension: report.coverage[key] }))
-        .filter((entry) => entry.dimension.status !== "complete");
-      const coverage = gaps.length === 0
-        ? React.createElement("p", { className: "ci-diet-group-desc" }, t("coverage.complete"))
-        : gaps.map(({ key, dimension }) => React.createElement(
-            "div",
-            { key, className: "ci-diet-review-gap" },
-            React.createElement(
-              "div",
-              { className: "ci-diet-review-gap-head" },
-              React.createElement("span", { className: "ci-diet-label" }, t("coverage." + key)),
-              React.createElement("span", { className: "ci-diet-review-badge" }, t(coverageStatusKey(dimension.status))),
-            ),
-            dimension.reasons.length === 0
-              ? React.createElement("span", { className: "ci-diet-group-desc" }, t("coverage.noReason"))
-              : React.createElement(
-                  "ul",
-                  { className: "ci-diet-review-reasons" },
-                  dimension.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
-                ),
-          ));
-      bodyChildren.push(React.createElement(
-        "section",
-        { key: "report", className: "ci-diet-group" },
-        React.createElement(
-          "div",
-          { className: "ci-diet-group-head" },
-          React.createElement("h2", { className: "ci-diet-group-title" }, t("page.title")),
-          review.staticReport === null || report.mode === "quality" ? React.createElement("p", { className: "ci-diet-group-desc" }, t("report.mode." + report.mode))
-            : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
-              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
-                onClick: () => setShowStatic(false) }, t("report.mode.history")),
-              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": showStatic,
-                onClick: () => setShowStatic(true) }, t("report.mode.static"))),
-          React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
-          React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
-        ),
-        React.createElement("h3", { className: "ci-diet-review-subhead" }, t("findings.title")),
-        hiddenCount === 0 ? null : React.createElement("button", { type: "button", className: "ci-diet-discard",
-          onClick: () => setShowHidden(!showHidden), "aria-pressed": showHidden }, t("review.showHidden", { count: hiddenCount })),
-        findings,
-        React.createElement("h3", { className: "ci-diet-review-subhead" }, t("coverage.title")),
-        coverage,
-        React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
-        React.createElement(
-          "div",
-          { className: "ci-diet-review-metrics" },
-          METRIC_KEYS.map((key) => metricCard(key, report.metrics[key], t)),
-        ),
+      if (active === "overview") bodyChildren.push(React.createElement(
+        "div",
+        { key: "meta", className: "ci-diet-meta" },
+        metaRow(t("page.workspace"), review.root, "root"),
+        metaRow(t("page.binding"), review.bindingId ?? t("plan.none"), "binding"),
+        metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
       ));
-    }
 
-    if (review.pages && review.pages.historyCount > 0 && review.reviewHistory.length === 0) {
-      bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
-        requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
-    }
-    if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", open: true, className: "ci-diet-group" },
-      React.createElement("summary", { className: "ci-diet-group-title" }, t("review.history")),
-      review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
-        { key: decision.id, className: "ci-diet-review-finding" },
-        React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
-        React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
-        reviewLinks(lifecycle, t, openLink))), more("history")));
+      if (!review.localApplyEnabled) {
+        bodyChildren.push(React.createElement(
+          "div",
+          { key: "apply-hint", className: "ci-diet-review-local-hint", role: "note" },
+          t("page.localApplyHint"),
+        ));
+      }
 
-    const plans = review.plans.length === 0
-      ? React.createElement("p", { className: "ci-diet-group-desc" }, t("page.noPlans"))
-      : review.plans.map((plan) => {
-          if (plan.deferred) return React.createElement("article",
-            { key: plan.id, id: "ci-diet-plan-" + plan.id, className: "ci-diet-review-plan" },
-            React.createElement("h3", { className: "ci-diet-group-title" }, plan.ruleId + " · " + plan.workflowPath),
-            React.createElement("p", { className: "ci-diet-group-desc" }, plan.state + " · " + plan.id),
-            requestButton("plan", t("prepare.view"), plan.id));
-          const entered = confirmations[plan.id] ?? "";
-          const suffix = digestSuffix(plan.digest);
-          const digestMatches = suffix.length > 0 && entered.trim() === suffix;
-          const expired = planExpired(plan.expiresAt);
-          const approvalExpired = plan.state === "approved" && planExpired(plan.approvalExpiresAt);
-          const approvalBlocked = expired
-            || (plan.state === "approved" && !approvalExpired)
-            || !plan.sourceValid
-            || plan.blockers.length > 0
-            || !review.localApplyEnabled;
-          const approveDisabled = busy || approvalBlocked || !digestMatches;
-          const confirmDisabled = busy || approvalBlocked;
-          const canApply = !busy && !expired && !approvalExpired && plan.state === "approved" && plan.sourceValid && plan.blockers.length === 0 && review.localApplyEnabled;
-          const applyReason = !review.localApplyEnabled
-            ? t("plan.localApplyOff")
-            : expired
-              ? t("plan.expired")
-            : !plan.sourceValid
-              ? t("plan.sourceBlocked")
-              : plan.blockers.length > 0
-                ? t("plan.blocked")
-                : approvalExpired
-                  ? t("plan.approvalExpired")
-                : plan.state !== "approved"
-                  ? t("plan.needsApproval")
-                  : null;
-          return React.createElement(
-            "article",
-            { key: plan.id, id: "ci-diet-plan-" + plan.id, className: "ci-diet-review-plan" },
-            React.createElement(
-              "div",
-              { className: "ci-diet-review-plan-head" },
-              React.createElement("h3", { className: "ci-diet-group-title" }, plan.ruleId + " · " + plan.workflowPath),
+      if (review.reviewError !== null) bodyChildren.push(React.createElement("p", { key: "review-error", role: "alert" }, review.reviewError));
+      if (active === "candidates" && review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle" },
+        React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing, "aria-pressed": showQuality,
+          onClick: () => {
+            setQuery(emptyQuery);
+            setShowQuality(!showQuality);
+            if (!showQuality) void load(sessionId, generationRef.current, false, true);
+          } }, t("review.quality")),
+        showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
+      if (active === "candidates" && showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
+        ...review.qualityRules.map((rule) => React.createElement("details", { key: rule.ruleId },
+          React.createElement("summary", null, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
+            rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
+          React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
+            React.createElement("li", { key: index }, detail)))))));
+      const report = active === "candidates" && showQuality && review.qualityReport !== null ? review.qualityReport
+        : showStatic && review.staticReport !== null ? review.staticReport : review.report;
+      if (report === null) {
+        bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
+      } else {
+        const candidates = filtered(showHidden ? report.findings : report.findings.filter(f => suppressionStatus(f) !== "active"),
+          f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
+            search: [f.title, f.id, f.renderedText, f.target?.jobKey, f.decision?.reason].join(" ") }), query, setQuery, t);
+        const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
+        const renderFinding = (finding: ReviewFinding, index: number) => React.createElement(
+              "article",
+              { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
               React.createElement(
                 "div",
                 { className: "ci-diet-badge" },
-                React.createElement("span", null, t("plan.state") + ": " + plan.state),
-                React.createElement(
-                  "span",
-                  { className: "ci-diet-review-badge " + (plan.sourceValid ? "status-complete" : "status-unavailable") },
-                  t(plan.sourceValid ? "plan.sourceValid" : "plan.sourceChanged"),
-                ),
+                React.createElement("span", null, finding.ruleId),
+                React.createElement("span", null, finding.workflowPath),
               ),
-            ),
-            React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("plan.digest") + ": " + plan.digest),
-            React.createElement("p", { className: "ci-diet-group-desc" }, t("plan.expires") + ": " + plan.expiresAt),
-            approvalExpired ? React.createElement("p", { role: "status" }, t("plan.approvalExpired")) : null,
-            React.createElement(
-              "div",
-              { className: "ci-diet-review-blockers" },
-              React.createElement("span", { className: "ci-diet-label" }, t("plan.blockers")),
-              plan.blockers.length === 0
-                ? React.createElement("span", { className: "ci-diet-group-desc" }, t("plan.none"))
-                : React.createElement(
-                    "ul",
-                    { className: "ci-diet-review-reasons" },
-                    plan.blockers.map((blocker, index) => React.createElement("li", { key: index }, blocker)),
-                  ),
-            ),
-            React.createElement(
-              "pre",
-              { className: "ci-diet-review-diff", "aria-label": t("plan.workflow") },
-              plan.diff.length === 0
-                ? React.createElement("span", { className: "diff-context" }, t("plan.none"))
-                : plan.diff.map((line, index) => React.createElement(
-                    "span",
-                    { key: index, className: "diff-" + line.kind },
-                    (line.kind === "removed" ? "- " : line.kind === "added" ? "+ " : "  ") + line.text + "\n",
-                  )),
-            ),
-            React.createElement(
-              "div",
-              { className: "ci-diet-review-approve" },
-              React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-confirm-" + plan.id }, t("plan.confirmLabel")),
-              React.createElement("input", {
-                id: "ci-diet-confirm-" + plan.id,
-                className: "ci-diet-input ci-diet-review-confirm",
-                type: "text",
-                value: entered,
-                maxLength: 12,
-                autoComplete: "off",
-                spellCheck: false,
-                disabled: confirmDisabled,
-                onChange: (event: { target: { value: string } }) => setConfirmations((current) => ({ ...current, [plan.id]: event.target.value })),
-              }),
-              React.createElement("p", { className: "ci-diet-group-desc" }, t("plan.confirmHint")),
-              entered.length > 0 && !digestMatches
-                ? React.createElement("p", { className: "ci-diet-error" }, t("plan.digestMismatch"))
-                : null,
-              React.createElement(
-                "button",
-                {
-                  type: "button",
-                  className: "ci-diet-discard",
-                  disabled: approveDisabled,
-                  onClick: () => { void perform("approve", plan.id, entered.trim()); },
-                },
-                t("plan.approve"),
-              ),
-            ),
-            React.createElement(
-              "div",
-              { className: "ci-diet-review-apply" },
-              React.createElement(
-                "button",
-                {
-                  type: "button",
-                  className: "ci-diet-save",
-                  disabled: !canApply,
-                  onClick: () => { void perform("apply", plan.id); },
-                },
-                t("plan.apply"),
-              ),
-              applyReason !== null && !canApply
-                ? React.createElement("span", { className: "ci-diet-group-desc" }, applyReason)
-                : null,
-            ),
-          );
-        });
-    bodyChildren.push(React.createElement(
-      "section",
-      { key: "plans", className: "ci-diet-group" },
-      React.createElement("h2", { className: "ci-diet-group-title" }, t("plans.title"), review.pages ? " (" + review.pages.planCount + ")" : null),
-      plans, more("plans"),
-    ));
+              React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
+              finding.priority ? React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, priorityText(finding.priority, t)) : null,
+              React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
+              finding.target?.jobKey == null ? null : React.createElement("p", { className: "ci-diet-group-desc" },
+                t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
+              finding.decision === null ? null : React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
+              suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-group-desc" }, t("review.suppression." + suppressionStatus(finding))),
+              reviewLinks(finding.lifecycle, t, openLink),
+              review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
+                busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
+              finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy,
+                t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
+            );
+        const top = candidates.visible.find(f => f.priority?.score != null);
 
-    const changes = review.changes.length === 0
-      ? React.createElement("p", { className: "ci-diet-group-desc" }, t("page.noChanges"))
-      : review.changes.map((change) => {
-          const revertAllowed = change.state === "APPLIED" || change.state === "CONFLICT" || change.state === "RECOVERY_REQUIRED";
-          const matches = revertId.trim() === change.changeId;
-          const suggestion = suggestions[change.changeId];
-          return React.createElement(
+        bodyChildren.push(React.createElement(
+          "section",
+          { key: "report", className: "ci-diet-group" },
+          React.createElement(
             "div",
-            { key: change.changeId, id: "ci-diet-change-" + change.changeId, className: "ci-diet-review-change" },
-            React.createElement("span", { className: "ci-diet-label ci-diet-review-wrap" }, change.changeId),
-            React.createElement("span", { className: "ci-diet-group-desc" }, change.workflowPath + " · " + change.state),
-            React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, change.deferred ? requestButton("change", t("measure.title"), change.changeId) : measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
-              before: selections[change.changeId]?.before ?? "", after: selections[change.changeId]?.after ?? "",
-              busy, networkEnabled: review.networkEnabled, t,
-              edit: (phase, text) => setSelections((current) => ({ ...current, [change.changeId]: { before: current[change.changeId]?.before ?? "",
-                after: current[change.changeId]?.after ?? "", [phase]: text } })),
-              suggest: () => { void perform("suggest", change.changeId); },
-              measure: (beforeRuns, afterRuns) => {
-                const ids = [...beforeRuns, ...afterRuns];
-                const proposed = suggestion?.state === "ready" && beforeRuns.length === suggestion.before.length
-                  ? [...suggestion.before, ...suggestion.after] : [];
-                const proposalId = ids.length === proposed.length && ids.every((id, index) => id === proposed[index]!.id)
-                  ? suggestion?.verified?.proposalId : undefined;
-                void perform("measure", change.changeId, undefined, { beforeRuns, afterRuns, proposalId });
-              } })),
-            React.createElement(
-              "button",
-              {
-                type: "button",
-                className: "ci-diet-discard ci-diet-review-danger",
-                disabled: busy || !revertAllowed || !matches,
-                onClick: () => { void perform("revert", change.changeId, revertId.trim()); },
-              },
-              t("revert.action"),
-            ),
-          );
-        });
-    const matchingChange = review.changes.some((change) => change.changeId === revertId.trim());
-    bodyChildren.push(React.createElement(
-      "section",
-      { key: "changes", className: "ci-diet-group" },
-      React.createElement("h2", { className: "ci-diet-group-title" }, t("changes.title"), review.pages ? " (" + review.pages.changeCount + ")" : null),
-      changes, more("changes"),
-      React.createElement("h3", { className: "ci-diet-review-subhead" }, t("revert.title")),
-      React.createElement("p", { className: "ci-diet-group-desc" }, t("revert.hint")),
-      React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-revert-id" }, t("revert.input")),
-      React.createElement("input", {
-        id: "ci-diet-revert-id",
-        className: "ci-diet-input ci-diet-review-confirm",
-        type: "text",
-        value: revertId,
-        autoComplete: "off",
-        spellCheck: false,
-        disabled: busy,
-        onChange: (event: { target: { value: string } }) => setRevertId(event.target.value),
-      }),
-      revertId.trim().length > 0 && !matchingChange
-        ? React.createElement("p", { className: "ci-diet-error" }, t("revert.mismatch"))
-        : null,
-    ));
+            { className: "ci-diet-group-head" },
+            React.createElement("h2", { className: "ci-diet-group-title" }, t("page.title")),
+            review.staticReport === null || report.mode === "quality" ? React.createElement("p", { className: "ci-diet-group-desc" }, t("report.mode." + report.mode))
+              : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
+                React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
+                  onClick: () => { setQuery(emptyQuery); setShowStatic(false); } }, t("report.mode.history")),
+                React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": showStatic,
+                  onClick: () => { setQuery(emptyQuery); setShowStatic(true); } }, t("report.mode.static"))),
+            React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
+            React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
+          ),
+          active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
+            report.findings.length, renderFinding, t)
+            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t),
+        ));
+      }
+
+      if (active === "candidates" && review.pages && review.pages.historyCount > 0 && review.reviewHistory.length === 0) {
+        bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
+          requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
+      }
+      if (active === "candidates" && review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", open: true, className: "ci-diet-group" },
+        React.createElement("summary", { className: "ci-diet-group-title" }, t("review.history")),
+        review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
+          { key: decision.id, className: "ci-diet-review-finding" },
+          React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
+          React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
+          reviewLinks(lifecycle, t, openLink))), more("history")));
+
+    }
   }
 
   return React.createElement(
