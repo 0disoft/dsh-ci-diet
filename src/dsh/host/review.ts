@@ -1,3 +1,4 @@
+import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
 import { MAX_PHASE_SAMPLES, selectionMatchesIds, suggestChangeSamples } from "../../core/analysis/change-samples.ts";
 import { collectChangeEffect } from "../../adapters/github/change-effect.ts";
 import { withDeadline } from "../../core/support/deadline.ts";
@@ -40,6 +41,9 @@ interface ReviewRequest {
   expectedAttempts?: number[];
   proposalId?: string;
   quality?: boolean;
+  compact?: boolean;
+  section?: ReviewSection;
+  after?: string;
   verdict?: ReviewVerdict;
   reason?: string;
   suppressDays?: number;
@@ -82,11 +86,16 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["action", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
     || (record.confirmation !== undefined && (typeof record.confirmation !== "string" || record.confirmation.length > 200))) throw new Error("INVALID_REQUEST");
+  if (record.compact !== undefined || record.section !== undefined || record.after !== undefined) {
+    if (record.action !== "load" || record.compact !== true || !validPage(record.section, record.after, record.id)) {
+      throw new Error("INVALID_REQUEST");
+    }
+  }
   if (record.action !== "load" && typeof record.id !== "string") throw new Error("INVALID_REQUEST");
   if ((record.action === "prepare" || record.action === "evaluate")
     && (typeof record.reportId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.reportId))) throw new Error("INVALID_REQUEST");
@@ -124,6 +133,7 @@ function browserReport(report: Pick<AnalysisReport, "reportId" | "generatedAt" |
 }
 
 export class ReviewService {
+  private reader?: PatchStore;
   private readonly rootForSession: (id: string) => string;
   private readonly settings: () => ReviewSettings;
   private readonly collect: typeof collectChangeEffect;
@@ -133,7 +143,7 @@ export class ReviewService {
     this.collect = collect;
   }
 
-  private preview(store: PatchStore, stored: StoredPlan, settings: ReviewSettings, now: Date, readSource: ReturnType<typeof workflowSourceReader>, usedPlans?: ReadonlySet<string>) {
+  private preview(store: Pick<PatchStore, "readNonce" | "changesForBinding">, stored: StoredPlan, settings: ReviewSettings, now: Date, readSource: ReturnType<typeof workflowSourceReader>, usedPlans?: ReadonlySet<string>) {
     // Reuse the validated plan and metadata read together by this request.
     const { plan, meta } = stored;
     const blockers = [...plan.payload.blockers];
@@ -152,7 +162,7 @@ export class ReviewService {
     if (!meta.coverageWriteAllowed) blockers.push("COVERAGE_INSUFFICIENT_FOR_WRITE");
     if (plan.provenance !== "observed") blockers.push("SYNTHETIC_PLAN");
     if (plan.payload.ruleIds.some((id) => !settings.engine.config.apply.allowedRules.includes(id))) blockers.push("RULE_NOT_ALLOWED");
-    if ((usedPlans ?? new Set(store.listChanges().filter((change) => change.state !== "NOT_APPLIED").map((change) => change.planId))).has(plan.planId)) blockers.push("PLAN_ALREADY_USED");
+    if ((usedPlans ?? new Set(store.changesForBinding(plan.payload.bindingId).filter((change) => change.state !== "NOT_APPLIED").map((change) => change.planId))).has(plan.planId)) blockers.push("PLAN_ALREADY_USED");
     const nonce = plan.status.state === "approved" ? store.readNonce(plan.planId) : null;
     const approvalExpiresAt = nonce === null ? null : new Date(Date.parse(nonce.createdAt)
       + settings.engine.config.apply.approvalTtlSeconds * 1000).toISOString();
@@ -170,20 +180,30 @@ export class ReviewService {
     const settings = this.settings();
     const stateDir = settings.engine.stateDir || defaultStateDir();
     // No mkdir, chmod or index repair during read-only rendering.
-    const reader = new PatchStore(stateDir, settings.engine.config.storage);
+    // One reader retains disposable directory-stamped catalogs across refreshes.
+    if (this.reader?.root !== stateDir) this.reader = new PatchStore(stateDir);
+    const reader = this.reader;
     const hasBindings = existsSync(join(stateDir, "bindings"));
     if (request.action === "load") {
       const binding = hasBindings ? reader.reports.findReportBindingByRoot(root) : null;
-      const reports = binding === null ? [] : currentFindingReports(reader, binding.bindingId);
-      const plans = binding === null ? [] : reader.listPlans().filter(({ plan }) => plan.payload.bindingId === binding.bindingId);
-      const changes = binding === null ? [] : reader.listChanges().filter((change) => change.bindingId === binding.bindingId);
-      const measurements = new Map(changes.map((change) => [change.changeId, reader.readMeasurement(change.changeId, change)]));
-      const usedPlans = new Set(changes.filter((change) => change.state !== "NOT_APPLIED").map((change) => change.planId));
+      const { compact, section, after } = request;
+      const reports = binding === null || section !== undefined ? [] : currentFindingReports(reader, binding.bindingId);
+      const selectedPlan = section === "plan" && binding ? reader.readPlan(request.id!) : null;
+      const selectedChange = section === "change" && binding ? reader.readChange(request.id!) : null;
+      if (section === "plan" && (!selectedPlan || selectedPlan.plan.payload.bindingId !== binding?.bindingId)) throw new Error("PLAN_NOT_FOUND");
+      if (section === "change" && (!selectedChange || selectedChange.bindingId !== binding?.bindingId)) throw new Error("CHANGE_NOT_FOUND");
+      const plans = selectedPlan ? [selectedPlan] : !binding || section === "change" || section === "changes" ? [] : reader.plansForBinding(binding.bindingId);
+      const changes = selectedChange ? [selectedChange] : !binding || section === "plans" ? [] : reader.changesForBinding(binding.bindingId);
+      const planPage = compact ? reviewPage(plans, ({ plan }) => [plan.payload.createdAt, plan.planId], after) : { items: plans, next: null };
+      const changePage = compact ? reviewPage(changes, change => [change.updatedAt, change.changeId], after) : { items: changes, next: null };
+      const measurements = new Map((compact && !selectedChange ? [] : changes).map(change =>
+        [change.changeId, reader.readMeasurement(change.changeId, change)]));
+      const usedPlans = new Set(changes.filter(change => change.state !== "NOT_APPLIED").map(change => change.planId));
       const readSource = binding === null ? () => null : workflowSourceReader(binding, settings.engine.config.storage.workflowMaxBytes);
       const now = new Date();
       let reviewError: string | null = null;
       const records = (() => {
-        try { return binding === null ? [] : reader.reviews.list(binding.bindingId); }
+        try { return binding === null || (section !== undefined && section !== "history") ? [] : reader.reviews.list(binding.bindingId); }
         catch (error) {
           if (!(error instanceof StoreCorruptionError)) throw error;
           reviewError = error.message;
@@ -191,19 +211,35 @@ export class ReviewService {
         }
       })();
       const latest = latestEvaluations(records);
-      const links = binding === null ? new Map() : findingLifecycle(reader, binding.bindingId, plans, changes,
-        (changeId) => measurements.get(changeId)?.measuredAt ?? null);
-      const quality = binding === null || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest);
+      const historyPage = !compact ? { items: [...records].reverse(), next: null }
+        : section === "history" ? reviewPage(records, row => [row.evaluation.at, row.evaluation.evaluationId], after)
+        : { items: [], next: null };
+      const quality = binding === null || section !== undefined || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest);
+      const needsLinks = reports.length > 0 || quality !== null || historyPage.items.length > 0;
+      const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
+        : findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
         report: browserReport(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links),
         staticReport: browserReport(secondary ?? null, "static", latest, now, readSource, links),
         qualityReport: browserReport(quality?.view ?? null, "quality", latest, now, readSource, links),
         qualityRules: quality?.rules ?? [], reviewError,
-        reviewHistory: records.map((record) => ({ ...record, lifecycle: links.get(record.evaluation.fingerprint) ?? null })).reverse(),
-        plans: plans.map((stored) => this.preview(reader, stored, settings, now, readSource, usedPlans)),
-        changes: changes.map(({ changeId, workflowPath, state }) => ({ changeId, workflowPath, state,
-          measurement: reviewMeasurement(measurements.get(changeId) ?? null) })) };
+        ...(compact ? { pages: {
+          plans: planPage.next, changes: changePage.next, history: historyPage.next,
+          planCount: plans.length, changeCount: changes.length, historyCount: records.length,
+        } } : {}),
+        reviewHistory: historyPage.items.map(record => ({ ...record, lifecycle: links.get(record.evaluation.fingerprint) ?? null })),
+        plans: (section === "history" ? [] : planPage.items).map(stored => {
+          const { plan } = stored;
+          return compact && !selectedPlan
+            ? { id: plan.planId, workflowPath: plan.payload.workflowPath, ruleId: plan.payload.ruleIds.join(", "),
+                state: plan.status.state, expiresAt: plan.payload.expiresAt, deferred: true }
+            : this.preview(reader, stored, settings, now, readSource, usedPlans);
+        }),
+        changes: (section === "history" || selectedPlan ? [] : changePage.items).map(({ changeId, workflowPath, state }) => ({
+          changeId, workflowPath, state, ...(compact && !selectedChange ? { deferred: true } : {}),
+          measurement: reviewMeasurement(measurements.get(changeId) ?? null),
+        })) };
     }
     const binding = hasBindings ? reader.findBindingByRoot(root) : null;
     if (request.action === "evaluate") {

@@ -103,6 +103,7 @@ interface ReviewDiffLine {
 }
 
 interface ReviewPlan {
+  readonly deferred: boolean;
   readonly id: string;
   readonly digest: string;
   readonly workflowPath: string;
@@ -116,13 +117,18 @@ interface ReviewPlan {
 }
 
 interface ReviewChange {
+  readonly deferred: boolean;
   readonly measurement: unknown;
   readonly changeId: string;
   readonly workflowPath: string;
   readonly state: string;
 }
 
+type Section = "plans" | "changes" | "history" | "plan" | "change";
+type Pages = { plans: string; changes: string; history: string; historyCount: number; planCount: number; changeCount: number };
+
 export interface ReviewData {
+  readonly pages: Pages | null;
   readonly root: string;
   readonly bindingId: string | null;
   readonly localApplyEnabled: boolean;
@@ -299,6 +305,7 @@ function normalizePlan(value: unknown): ReviewPlan | null {
     : [];
   return {
     id,
+    deferred: value.deferred === true,
     digest: textOf(value.digest),
     workflowPath: textOf(value.workflowPath),
     ruleId: textOf(value.ruleId),
@@ -317,6 +324,7 @@ function normalizeChange(value: unknown): ReviewChange | null {
   if (changeId.length === 0) return null;
   return {
     changeId,
+    deferred: value.deferred === true,
     measurement: value.measurement ?? null,
     workflowPath: textOf(value.workflowPath),
     state: textOf(value.state, "unknown"),
@@ -326,6 +334,10 @@ function normalizeChange(value: unknown): ReviewChange | null {
 function normalizeReview(value: unknown): ReviewData | null {
   if (!isRecord(value) || typeof value.root !== "string") return null;
   return {
+    pages: isRecord(value.pages) ? {
+      plans: textOf(value.pages.plans), changes: textOf(value.pages.changes), history: textOf(value.pages.history),
+      historyCount: Number(value.pages.historyCount), planCount: Number(value.pages.planCount), changeCount: Number(value.pages.changeCount),
+    } : null,
     root: value.root,
     bindingId: typeof value.bindingId === "string" ? value.bindingId : null,
     localApplyEnabled: value.localApplyEnabled === true,
@@ -354,6 +366,35 @@ function normalizeReview(value: unknown): ReviewData | null {
         })
       : [],
   };
+}
+
+function mergePage(current: ReviewData, next: ReviewData, section: Section, id?: string): ReviewData {
+  if (current.bindingId !== next.bindingId || current.root !== next.root || !current.pages || !next.pages) {
+    throw new Error("WORKSPACE_CHANGED");
+  }
+  const merged = { ...current, localApplyEnabled: next.localApplyEnabled, networkEnabled: next.networkEnabled };
+  if (section === "plan" || section === "change") {
+    const plan = next.plans[0], change = next.changes[0];
+    if (section === "plan" && plan && plan.id === id && !plan.deferred) {
+      const plans = current.plans.map(row => row.id === id ? plan : row);
+      if (!plans.includes(plan)) plans.unshift(plan);
+      return { ...merged, plans };
+    }
+    if (section === "change" && change && change.changeId === id && !change.deferred) {
+      const changes = current.changes.map(row => row.changeId === id ? change : row);
+      if (!changes.includes(change)) changes.unshift(change);
+      return { ...merged, changes };
+    }
+    throw new Error("INVALID_REVIEW_DETAIL");
+  }
+  const pages = { ...current.pages, [section]: next.pages[section] };
+  function append<T>(rows: readonly T[], more: readonly T[], key: (item: T) => string) {
+    const ids = new Set(rows.map(key));
+    return [...rows, ...more.filter(row => !ids.has(key(row)))];
+  }
+  if (section === "plans") return { ...merged, pages, plans: append(current.plans, next.plans, row => row.id) };
+  if (section === "changes") return { ...merged, pages, changes: append(current.changes, next.changes, row => row.changeId) };
+  return { ...merged, pages, reviewError: next.reviewError, reviewHistory: append(current.reviewHistory, next.reviewHistory, row => row.decision.id) };
 }
 
 function actionFeedback(value: unknown, t: Translate): ActionFeedback {
@@ -423,13 +464,13 @@ function DecisionForm({ reportId, busy, t, submit }: {
       }, t("review.save"))));
 }
 
-function reviewLinks(links: FindingLinks | null, t: Translate): unknown {
+function reviewLinks(links: FindingLinks | null, t: Translate, open: (section: "plan" | "change", id: string) => void): unknown {
   if (links === null) return null;
   return React.createElement("ul", { className: "ci-diet-review-reasons" },
     links.planIds.map((id) => React.createElement("li", { key: id },
-      React.createElement("a", { href: "#ci-diet-plan-" + id }, t("prepare.view") + " · " + id))),
+      React.createElement("a", { href: "#ci-diet-plan-" + id, onClick: () => open("plan", id) }, t("prepare.view") + " · " + id))),
     links.changes.map(({ changeId, state, measuredAt }) => React.createElement("li", { key: changeId },
-      React.createElement("a", { href: "#ci-diet-change-" + changeId }, t("changes.change") + " · " + changeId + " · " + state),
+      React.createElement("a", { href: "#ci-diet-change-" + changeId, onClick: () => open("change", changeId) }, t("changes.change") + " · " + changeId + " · " + state),
       measuredAt === null ? null : [" · ", React.createElement("a", { key: "effect", href: "#ci-diet-effect-" + changeId }, t("measure.title"))])));
 }
 
@@ -547,12 +588,24 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     return () => clearInterval(timer);
   }, []);
 
-  async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality): Promise<void> {
+  async function requestSection(currentSession: string, current: ReviewData, section: Section, id?: string) {
+    const after = section === "plan" || section === "change" ? undefined : current.pages?.[section];
+    const response = await ctx.connection.rpc.call("/api", "ci-diet-review", {
+      action: "load", compact: true, section, sessionId: currentSession, ...(id ? { id } : {}), ...(after ? { after } : {}),
+    });
+    if (!response.ok) throw new Error(response.error.message || t("page.loadFailed"));
+    const next = normalizeReview(response.value);
+    if (!next) throw new Error(t("page.malformed"));
+    return mergePage(current, next, section, id);
+  }
+
+  async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
+    focus?: { section: "plan" | "change"; id: string }): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
       const response = await ctx.connection.rpc.call("/api", "ci-diet-review", {
-        action: "load",
+        action: "load", compact: true,
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
       });
@@ -574,6 +627,14 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       setLoadedSessionId(currentSession);
       setPhase("ready");
       if (!preserveError) setError(null);
+      if (next.pages && focus) {
+        try {
+          const expanded = await requestSection(currentSession, next, focus.section, focus.id);
+          if (generationRef.current === generation) setData(expanded);
+        } catch (cause) {
+          if (generationRef.current === generation) setError(cause instanceof Error ? cause.message : t("page.loadFailed"));
+        }
+      }
     } catch (cause) {
       if (generationRef.current !== generation) return;
       setData(null);
@@ -612,6 +673,21 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     };
   }, [sessionId]);
 
+  async function fetchSection(current: ReviewData, section: Section, id?: string): Promise<void> {
+    if (busy || refreshing || !sessionId || !current.pages) return;
+    const generation = generationRef.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await requestSection(sessionId, current, section, id);
+      if (generationRef.current === generation) setData(updated);
+    } catch (cause) {
+      if (generationRef.current === generation) setError(cause instanceof Error ? cause.message : t("page.loadFailed"));
+    } finally {
+      if (generationRef.current === generation) setBusy(false);
+    }
+  }
+
   async function perform(action: ReviewAction, id?: string, confirmation?: string, details?: MeasureRequest | PrepareRequest | EvaluateRequest): Promise<void> {
     if (busy || sessionId === undefined) return;
     const generation = generationRef.current;
@@ -619,6 +695,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setError(null);
     setFeedback({ state: "running", reasons: [] });
     let preserveError = false;
+    let focus: { section: "plan" | "change"; id: string } | undefined;
     try {
       const payload: Record<string, unknown> = { action, sessionId };
       if (id !== undefined) payload.id = id;
@@ -640,7 +717,11 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         } }));
         setFeedback(null);
       } else {
-        setFeedback(actionFeedback(response.value, t));
+        const feedback = actionFeedback(response.value, t);
+        setFeedback(feedback);
+        if (action === "prepare" && feedback.planId) focus = { section: "plan", id: feedback.planId };
+        if (action === "approve" && id) focus = { section: "plan", id };
+        if (action === "measure" && id) focus = { section: "change", id };
       }
     } catch (cause) {
       if (generationRef.current !== generation) return;
@@ -649,7 +730,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       setError(message);
       setFeedback({ state: "error", reasons: [message] });
     }
-    if (action !== "suggest" && generationRef.current === generation) await load(sessionId, generation, preserveError);
+    if (action !== "suggest" && generationRef.current === generation) await load(sessionId, generation, preserveError, showQuality, focus);
     if (generationRef.current === generation) setBusy(false);
   }
 
@@ -707,6 +788,15 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     bodyChildren.push(React.createElement("div", { key: "failed" }, notice(t("page.noReportTitle"), t("page.noReportBody"))));
   } else {
     const review = visibleData;
+    const requestButton = (section: Section, label: string, id?: string) => React.createElement("button", {
+      type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+      onClick: () => { void fetchSection(review, section, id); },
+    }, label);
+    const more = (section: "plans" | "changes" | "history") =>
+      review.pages?.[section] ? requestButton(section, t("page.more")) : null;
+    const openLink = (section: "plan" | "change", id: string) => {
+      if (review.pages) void fetchSection(review, section, id);
+    };
     bodyChildren.push(React.createElement(
       "div",
       { key: "meta", className: "ci-diet-meta" },
@@ -761,7 +851,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
               t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
             finding.decision === null ? null : React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
             suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-group-desc" }, t("review.suppression." + suppressionStatus(finding))),
-            reviewLinks(finding.lifecycle, t),
+            reviewLinks(finding.lifecycle, t, openLink),
             review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
               busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
             finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy,
@@ -820,17 +910,26 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       ));
     }
 
-    if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", className: "ci-diet-group" },
+    if (review.pages && review.pages.historyCount > 0 && review.reviewHistory.length === 0) {
+      bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
+        requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
+    }
+    if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", open: true, className: "ci-diet-group" },
       React.createElement("summary", { className: "ci-diet-group-title" }, t("review.history")),
       review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
         { key: decision.id, className: "ci-diet-review-finding" },
         React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
         React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
-        reviewLinks(lifecycle, t)))));
+        reviewLinks(lifecycle, t, openLink))), more("history")));
 
     const plans = review.plans.length === 0
       ? React.createElement("p", { className: "ci-diet-group-desc" }, t("page.noPlans"))
       : review.plans.map((plan) => {
+          if (plan.deferred) return React.createElement("article",
+            { key: plan.id, id: "ci-diet-plan-" + plan.id, className: "ci-diet-review-plan" },
+            React.createElement("h3", { className: "ci-diet-group-title" }, plan.ruleId + " · " + plan.workflowPath),
+            React.createElement("p", { className: "ci-diet-group-desc" }, plan.state + " · " + plan.id),
+            requestButton("plan", t("prepare.view"), plan.id));
           const entered = confirmations[plan.id] ?? "";
           const suffix = digestSuffix(plan.digest);
           const digestMatches = suffix.length > 0 && entered.trim() === suffix;
@@ -953,8 +1052,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     bodyChildren.push(React.createElement(
       "section",
       { key: "plans", className: "ci-diet-group" },
-      React.createElement("h2", { className: "ci-diet-group-title" }, t("plans.title")),
-      plans,
+      React.createElement("h2", { className: "ci-diet-group-title" }, t("plans.title"), review.pages ? " (" + review.pages.planCount + ")" : null),
+      plans, more("plans"),
     ));
 
     const changes = review.changes.length === 0
@@ -968,7 +1067,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             { key: change.changeId, id: "ci-diet-change-" + change.changeId, className: "ci-diet-review-change" },
             React.createElement("span", { className: "ci-diet-label ci-diet-review-wrap" }, change.changeId),
             React.createElement("span", { className: "ci-diet-group-desc" }, change.workflowPath + " · " + change.state),
-            React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
+            React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, change.deferred ? requestButton("change", t("measure.title"), change.changeId) : measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
               before: selections[change.changeId]?.before ?? "", after: selections[change.changeId]?.after ?? "",
               busy, networkEnabled: review.networkEnabled, t,
               edit: (phase, text) => setSelections((current) => ({ ...current, [change.changeId]: { before: current[change.changeId]?.before ?? "",
@@ -998,8 +1097,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     bodyChildren.push(React.createElement(
       "section",
       { key: "changes", className: "ci-diet-group" },
-      React.createElement("h2", { className: "ci-diet-group-title" }, t("changes.title")),
-      changes,
+      React.createElement("h2", { className: "ci-diet-group-title" }, t("changes.title"), review.pages ? " (" + review.pages.changeCount + ")" : null),
+      changes, more("changes"),
       React.createElement("h3", { className: "ci-diet-review-subhead" }, t("revert.title")),
       React.createElement("p", { className: "ci-diet-group-desc" }, t("revert.hint")),
       React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-revert-id" }, t("revert.input")),

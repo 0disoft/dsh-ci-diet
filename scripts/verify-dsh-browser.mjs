@@ -102,7 +102,17 @@ try {
   assert.ok(finding?.canPrepare);
   await review("evaluate", { id: finding.id, reportId: report.reportId, verdict: "valid", reason: "Release fixture review" });
   const prepared = await review("prepare", { id: finding.id, reportId: report.reportId });
+  const summary = await review("load", { compact: true });
+  assert.equal(summary.pages.historyCount, 1);
+  assert.deepEqual(summary.reviewHistory, []);
+  assert.deepEqual(summary.plans.map(row => row.id), [prepared.planId]);
+  assert.equal(summary.plans[0].deferred, true);
+  assert.equal(summary.plans[0].diff, undefined);
+  const expanded = await review("load", { compact: true, section: "plan", id: prepared.planId });
+  const history = await review("load", { compact: true, section: "history" });
   const preparedView = await review("load");
+  assert.deepEqual(expanded.plans[0].diff, preparedView.plans[0].diff);
+  assert.equal(history.reviewHistory[0].evaluation.evaluationId, preparedView.reviewHistory[0].evaluation.evaluationId);
   const plan = preparedView.plans.find(({ id }) => id === prepared.planId);
   assert.ok(plan?.diff.some((line) => line.kind === "added" && line.text.includes("cache: npm")));
   assert.equal(preparedView.reviewHistory[0]?.evaluation.source, "human-ui");
@@ -113,6 +123,9 @@ try {
   assert.equal(applied.state, "applied");
   assert.match(readFileSync(workflow, "utf8"), /cache: npm/);
   const id = applied.change.changeId;
+  const detail = await review("load", { compact: true, section: "change", id });
+  assert.equal(detail.changes[0]?.state, "APPLIED");
+  assert.equal(detail.changes[0]?.measurement, null);
   assert.equal((await review("revert", { id, confirmation: id })).state, "REVERTED");
   assert.equal(readFileSync(workflow, "utf8"), source);
   assert.equal((await review("load")).changes.find(({ changeId }) => changeId === id)?.state, "REVERTED");
@@ -120,7 +133,7 @@ try {
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
     checks: ["native plugin install", "installed plugin icon", "native settings", "native review screen", "browser owner finding evaluation and preview",
-      "separate human approval", "local apply and byte-identical revert"] };
+      "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {
     const destination = resolve(values.evidence);

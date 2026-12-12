@@ -789,3 +789,31 @@ test("review hides active findings until requested and links history to measurem
   assert.equal(calls.at(-1)?.quality, true);
   assert.ok(byText("CD005 · 2 candidates · 1 decided · false-positive rate 100.0%"));
 });
+
+test("review loads a compact page, requests the selected plan and appends older rows", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const h = reviewHarness(async payload => {
+    calls.push(payload);
+    const base = { root: "/repo", bindingId: "b_one", localApplyEnabled: true, changes: [],
+      pages: { plans: null, changes: null, history: null, planCount: 2, changeCount: 0, historyCount: 0 } };
+    if (payload.section === "plan") return { ...base, plans: [REVIEW_PLAN] };
+    if (payload.section === "plans") return { ...base, plans: [{ id: "p_old", deferred: true }] };
+    return { ...base, pages: { ...base.pages, plans: "100:p_review" }, plans: [{ id: REVIEW_PLAN.id, deferred: true }] };
+  });
+  h.render(); await h.settle();
+  const button = (label: string) => findElement(h.render(), e => e.type === "button" && e.props.children === label);
+  const click = async (label: string) => {
+    (button(label)!.props.onClick as () => void)();
+    await h.settle();
+  };
+  assert.equal(calls[0]?.compact, true);
+  assert.ok(!button(REVIEW_DICTIONARIES.en["plan.approve"]));
+  await click(REVIEW_DICTIONARIES.en["prepare.view"]);
+  assert.equal(calls[1]?.id, REVIEW_PLAN.id);
+  assert.ok(button(REVIEW_DICTIONARIES.en["plan.approve"]));
+  await click(REVIEW_DICTIONARIES.en["page.more"]);
+  assert.equal(calls[2]?.after, "100:p_review");
+  assert.ok(findElement(h.render(), e => e.props.id === "ci-diet-plan-p_old"));
+  assert.ok(button(REVIEW_DICTIONARIES.en["plan.approve"]));
+  assert.ok(!button(REVIEW_DICTIONARIES.en["page.more"]));
+});

@@ -405,3 +405,80 @@ test("browser measurement is workspace-bound, read-only on load, and independent
   assert.throws(() => new PatchStore(f.stateDir, { storeMaxBytes: 1, warningPercent: 90, cacheMaxBytes: 0, pruneAppliedBackups: false })
     .saveMeasurement(effect, new Date()), /STORAGE_QUOTA_EXCEEDED/);
 });
+
+test("compact review defers source and effect reads and pages tied timestamps across writes", async (t) => {
+  const f = fixture(t);
+  await f.call("approve", { id: f.plan.planId, confirmation: f.plan.planDigest.slice(-12) });
+  const applied = await f.call("apply", { id: f.plan.planId });
+  assert.ok("change" in applied && applied.change);
+  const base = applied.change;
+  const ids = Array.from({ length: 12 }, (_, i) => "c_test_" + String(i).padStart(2, "0"));
+  for (const changeId of ids) f.store.saveChange({ ...base, changeId });
+  const foreign = { ...base, bindingId: "b_other", changeId: "c_foreign" };
+  f.store.saveChange(foreign);
+  f.store.savePlan({ ...f.plan, planId: "p_foreign", payload: { ...f.plan.payload, bindingId: foreign.bindingId } },
+    { coverageWriteAllowed: true, reportId: null });
+  const effects = t.mock.method(PatchStore.prototype, "readMeasurement");
+  const reads: string[] = [];
+  const read = fs.readFileSync;
+  const spy = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
+    reads.push(String(args[0]));
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const compact = (extra = {}) => f.call("load", { compact: true, ...extra });
+    const page = await compact();
+    assert.ok("pages" in page && page.pages);
+    assert.equal(page.pages.changeCount, 13);
+    assert.equal(page.changes.length, 10);
+    assert.equal(page.plans.length, 1);
+    assert.ok(!("diff" in page.plans[0]!));
+    assert.equal(effects.mock.callCount(), 0);
+    assert.ok(!reads.includes(f.file));
+    assert.ok(!reads.some(path => path.includes("foreign")));
+    const firstIds = page.changes.map(row => row.changeId);
+    const expected = [...ids, base.changeId].sort().reverse();
+    assert.deepEqual(firstIds, expected.slice(0, 10));
+    f.store.saveChange({ ...base, changeId: "c_new", updatedAt: new Date(Date.parse(base.updatedAt) + 1000).toISOString() });
+    rmSync(join(f.stateDir, "changes", firstIds.at(-1) + ".json"));
+    const next = await compact({ section: "changes", after: page.pages.changes });
+    assert.ok("pages" in next && next.pages);
+    assert.deepEqual(next.changes.map(row => row.changeId), expected.slice(10));
+    assert.equal(next.pages.changes, null);
+    assert.equal(effects.mock.callCount(), 0);
+    const detail = await compact({ section: "change", id: firstIds[0] });
+    assert.ok("changes" in detail && detail.changes.length === 1);
+    assert.equal(effects.mock.callCount(), 1);
+    const plan = await compact({ section: "plan", id: f.plan.planId });
+    assert.ok("plans" in plan && "diff" in plan.plans[0]!);
+    assert.ok(reads.includes(f.file));
+    await assert.rejects(compact({ section: "plan", id: "p_foreign" }), /PLAN_NOT_FOUND/);
+    await assert.rejects(compact({ section: "change", id: "c_foreign" }), /CHANGE_NOT_FOUND/);
+    await assert.rejects(compact({ section: "changes", after: "not-a-cursor" }), /INVALID_REQUEST/);
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("journal catalogs rebuild from originals without repairing files during review", async (t) => {
+  const f = fixture(t);
+  await f.call("approve", { id: f.plan.planId, confirmation: f.plan.planDigest.slice(-12) });
+  const applied = await f.call("apply", { id: f.plan.planId });
+  assert.ok("change" in applied && applied.change);
+  const plans = join(f.stateDir, "index", "journal-plans-v1.json");
+  const changes = join(f.stateDir, "index", "journal-changes-v1.json");
+  rmSync(plans);
+  writeFileSync(changes, "corrupt");
+  const view = await f.call("load", { compact: true });
+  assert.ok("pages" in view && view.pages);
+  assert.equal(view.changes[0]?.changeId, applied.change.changeId);
+  assert.equal(view.plans[0]?.id, f.plan.planId);
+  assert.equal(existsSync(plans), false);
+  assert.equal(readFileSync(changes, "utf8"), "corrupt");
+  PatchStore.open(f.stateDir).saveChange({ ...applied.change, state: "REVERTED" });
+  const updated = await f.call("load", { compact: true });
+  assert.ok("changes" in updated && updated.changes[0]?.state === "REVERTED");
+  assert.doesNotThrow(() => JSON.parse(readFileSync(changes, "utf8")));
+});

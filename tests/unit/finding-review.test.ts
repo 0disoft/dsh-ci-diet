@@ -105,6 +105,13 @@ test("DSH decisions share CLI history and cannot approve a linked patch", async 
   const args = { id: finding.findingId, reportId: report.reportId };
   const result = await call("evaluate", { ...args, verdict: "false_positive", reason: "Local test of a decision", suppressDays: 2 });
   assert.equal((result as { state: string }).state, "recorded");
+  const summary = await call("load", { compact: true });
+  assert.ok("pages" in summary && summary.pages);
+  assert.equal(summary.pages.historyCount, 1);
+  assert.deepEqual(summary.reviewHistory, []);
+  const details = await call("load", { compact: true, section: "history" });
+  assert.ok("reviewHistory" in details);
+  assert.equal(details.reviewHistory[0]?.evaluation.reason, "Local test of a decision");
   const record = JSON.parse((await first.cli(["review", "history", "--json"])).stdout).records[0];
   assert.equal(record.evaluation.source, "human-ui");
   assert.equal(record.evaluation.verdict, "false_positive");
