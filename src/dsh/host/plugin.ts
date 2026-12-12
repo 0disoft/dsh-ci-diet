@@ -314,6 +314,11 @@ export function apply(ctx: Context, config: Config) {
           findings: { type: "array", items: { type: "object", additionalProperties: true } },
           coverage: coverageSummary,
           truncated: { type: "boolean" },
+          reusedRuns: { type: "number" },
+          requests: { type: "array", items: { type: "object", properties: {
+            family: { type: "string" }, executionMs: { type: "number" }, waitMs: { type: "number" },
+            responseBytes: { type: "number" }, retries: { type: "number" },
+          }, additionalProperties: false } },
           reused: { type: "object", properties: { attempts: { type: "number", required: true }, definitions: { type: "number", required: true },
             commits: { type: "number", required: true } }, additionalProperties: false },
         },
@@ -370,6 +375,8 @@ export function apply(ctx: Context, config: Config) {
         coverage: coverageRows(report.coverage),
         truncated,
         reused: synced.reused,
+        reusedRuns: synced.reusedRuns,
+        ...(process.env.CI_DIET_GITHUB_METRICS === "1" ? { requests: [...synced.requests] } : {}),
       };
     },
   }));

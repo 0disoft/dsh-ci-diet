@@ -150,6 +150,9 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
 
   const lines: string[] = [];
   lines.push(t("cli.sync.root", { name: history.repositoryFullName, root: binding.workspaceRoot }));
+  if (process.env.CI_DIET_GITHUB_METRICS === "1") {
+    io.writeErr(JSON.stringify({ reusedRuns: syncResult.reusedRuns, requests: syncResult.requests }) + "\n");
+  }
   const { attempts, definitions, commits } = syncResult.reused;
   if (attempts + definitions + commits > 0) lines.push(t("cli.sync.reused", { attempts, definitions, commits }));
   lines.push(

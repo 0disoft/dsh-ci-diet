@@ -124,3 +124,56 @@ test("an incomplete attempt, another workspace and a replacement repository cann
   assert.deepEqual(changedRepo.reused, { attempts: 0, definitions: 0, commits: 0 });
   assert.equal(changedRepo.history.repositoryId, "12");
 });
+
+test("rolling discovery replaces the overlap, covers open runs and reconciles older changes daily", async t => {
+  const f = fixture(t);
+  const config = { ...DEFAULT_CONFIG, history: { ...DEFAULT_CONFIG.history, maxRuns: 500, maxRequests: 700,
+    quotas: { ...DEFAULT_CONFIG.history.quotas, jobs: 520 } } };
+  const stamp = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
+  const make = (id: number, minutes: number) => ({ ...workflowRun(id), head_sha: sha(1), created_at: stamp(minutes) });
+  let rows = Array.from({ length: 350 }, (_, n) => make(400 - n, -n));
+  rows[75]!.status = "in_progress";
+  const sync = async (minutes: number, cold = false, fullListing = false) => {
+    const mock = github(rows);
+    const starts: string[] = [];
+    const runner: GhRunner = async args => {
+      const url = new URL(args.at(-1)!, "https://api.github.com");
+      if (!url.pathname.endsWith("/actions/runs")) return mock.runner(args);
+      const [from, to] = url.searchParams.get("created")!.split("..");
+      starts.push(from!);
+      const selected = rows.filter(row => Date.parse(row.created_at) >= Date.parse(from!) && Date.parse(row.created_at) <= Date.parse(to!));
+      const offset = (Number(url.searchParams.get("page")) - 1) * 100;
+      const link = selected.length > offset + 100 ? 'Link: <next>; rel="next"\r\n' : "";
+      return { exitCode: 0, stderr: "", stdout: "HTTP/2 200 OK\r\n" + link + "\r\n" +
+        JSON.stringify({ total_count: selected.length, workflow_runs: selected.slice(offset, offset + 100) }) };
+    };
+    const store = f.checkpoint();
+    const checkpoint = fullListing ? { ...store, read: (id: string, now: Date) =>
+      store.read(id, now).filter(item => item.kind !== "run-index"), merge: () => {} } : store;
+    const result = await syncRepositoryHistory({ ...f.base, config, runner, now: new Date(stamp(minutes)),
+      checkpoint: cold ? undefined : checkpoint });
+    assert.equal(result.history.coverage.history.status, "complete");
+    return { ...result, starts };
+  };
+  const initial = await sync(0);
+  assert.equal(initial.starts.length, 4);
+  rows[75]!.status = "completed";
+  rows[3]!.run_attempt++;
+  rows.splice(5, 1);
+  rows.splice(9, 0, make(700, -9.5));
+  rows.unshift(make(800, 1));
+  const delta = await sync(5);
+  assert.deepEqual(delta.starts, [stamp(-75).replace(".000Z", "Z")]);
+  assert.equal(delta.reusedRuns, 274);
+  assert.deepEqual(delta.history, (await sync(5, true)).history);
+  const warmFull = await sync(10, false, true);
+  const warm = await sync(10);
+  assert.deepEqual(warm.history, warmFull.history);
+  assert.ok(warm.budget.used <= warmFull.budget.used * 0.6);
+  t.diagnostic("warm discovery: " + warmFull.budget.used + " → " + warm.budget.used + " GETs");
+  rows.splice(300, 1);
+  rows[200]!.run_attempt++;
+  const full = await sync(1440);
+  assert.equal(full.reusedRuns, 0);
+  assert.deepEqual(full.history, (await sync(1440, true)).history);
+});

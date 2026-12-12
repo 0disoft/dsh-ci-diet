@@ -8,7 +8,7 @@ import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/t
 import { GitHubClient, MAX_CONTENT_BYTES } from "../../adapters/github/client.ts";
 import type { GitHubRun } from "../../adapters/github/client.ts";
 import { isCommitSha, readLocalWorkflowCalls, resolveWorkflowEvidence, splitWorkflowRef } from "../../adapters/github/workflow-evidence.ts";
-import { SyncObservations, type CheckpointStore } from "./checkpoint.ts";
+import { incrementalWindow, indexRun, SyncObservations, type CheckpointStore } from "./checkpoint.ts";
 import { durationMillisBetween, skuForLabels } from "./model.ts";
 import { DEFAULT_SYNC_DEADLINE_MS } from "../policy/constants.ts";
 import { collectionNeeds, DEFAULT_ENABLED_RULES } from "../rules/registry.ts";
@@ -26,6 +26,8 @@ export interface SyncResult {
   readonly history: HistoryBundle;
   readonly budget: RequestBudget;
   readonly ghVersion: string;
+  readonly requests: GhTransport["measurements"];
+  readonly reusedRuns: number;
   readonly reused: Readonly<SyncObservations["reused"]>;
 }
 
@@ -129,10 +131,11 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   if (options.window !== undefined && !validCollectionWindow(options.window, now)) throw new Error("INVALID_HISTORY_COLLECTION_WINDOW");
   const budget = options.budget ?? new RequestBudget(historyConfig.quotas, historyConfig.maxRequests);
   const concurrency = Math.max(1, Math.min(4, Math.floor(historyConfig.concurrentRequests)));
-  const ghVersion = options.transport === undefined ? await readGhVersion(options.runner, signal, historyConfig.requestTimeoutMs) : null;
-  const versionLabel = ghVersion ?? "unknown";
+  const http = !options.transport && !options.runner && process.env.CI_DIET_GITHUB_TRANSPORT === "https";
+  const ghVersion = options.transport === undefined && !http ? await readGhVersion(options.runner, signal, historyConfig.requestTimeoutMs) : null;
+  const versionLabel = http ? "native-https" : ghVersion ?? "unknown";
   const transport = options.transport ?? new GhTransport({
-    budget,
+    budget, http,
     timeoutMs: historyConfig.requestTimeoutMs,
     retries: historyConfig.additionalRetries,
     cache: true,
@@ -170,6 +173,9 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     }
   }
 
+  const indexKey = options.window === undefined && discoveryKey === null && options.checkpoint && historyConfig.maxRuns > PAGE_SIZE
+    ? JSON.stringify([API_VERSION, "run-index", defaultBranch, historyConfig.lookbackDays, historyConfig.maxRuns]) : null;
+  const delta = indexKey === null ? null : incrementalWindow(observations.cached(indexKey), requestedFrom, requestedTo);
   const runs: GitHubRun[] = savedDiscovery?.kind === "discovery" ? [...savedDiscovery.runs] : [];
   const runIds = new Set<number>();
   let reportedRunCount = 0;
@@ -184,7 +190,7 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
       const result = await effectiveClient.runs({
         page,
         perPage: PAGE_SIZE,
-        createdAfter: isoSeconds(requestedFrom),
+        createdAfter: isoSeconds(delta?.since ?? requestedFrom),
         // Keep every page in the recorded window: new runs must not displace
         // in-window evidence or consume its maxRuns and request budget.
         createdBefore: isoSeconds(requestedTo),
@@ -201,9 +207,9 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
       const previousCount = runs.length;
       let dropped = 0;
       for (const run of result.items) {
-        if (options.window !== undefined) {
+        if (options.window !== undefined || delta !== null) {
           const created = Date.parse(run.created_at);
-          if (!Number.isFinite(created) || created < requestedFrom.getTime() || created > requestedTo.getTime()) {
+          if (!Number.isFinite(created) || created < (delta?.since ?? requestedFrom).getTime() || created > requestedTo.getTime()) {
             runOutsideWindow = true;
             continue;
           }
@@ -240,10 +246,22 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   // collections. Flag otherwise-silent omissions without issuing extra reads.
   const runListingIncomplete = historyError === null && !truncatedByLimit && !runPaginationChanged
     && runs.length < reportedRunCount;
+  const stableListing = inventoryCountsStable && workflowCount === workflows.length && previousRunCount === runs.length
+    && new Set(workflows.map(workflow => workflow.id)).size === workflows.length;
+  let reusedRuns = 0;
+  if (delta !== null) {
+    if (!stableListing) runPaginationChanged = true;
+    for (const older of delta.older) {
+      if (runIds.has(older.id)) { runPaginationChanged = true; continue; }
+      if (runs.length >= historyConfig.maxRuns) { truncatedByLimit = true; break; }
+      runIds.add(older.id);
+      runs.push(older);
+      reusedRuns++;
+    }
+  }
   if (discoveryKey !== null && savedDiscovery === undefined && historyError === null && !truncatedByLimit
     && !runPaginationChanged && !runListingIncomplete && !runOutsideWindow && missingScopes.length === 0
-    && inventoryCountsStable && workflowCount === workflows.length && previousRunCount === runs.length
-    && new Set(workflows.map((workflow) => workflow.id)).size === workflows.length
+    && stableListing
     && runs.every((run) => run.status === "completed" && typeof run.conclusion === "string")) {
     observations.record({ kind: "discovery", key: discoveryKey, at: now.getTime(), runs, workflows });
     observations.flush();
@@ -686,5 +704,15 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     missingScopes,
   };
 
-  return { history, budget, ghVersion: versionLabel, reused: observations.reused };
+  signal.throwIfAborted();
+  if (indexKey !== null && stableListing && historyStatus === "complete" && definitionsStatus !== "partial"
+    && missingScopes.length === 0 && runs.every((run, i) => {
+      const created = Date.parse(run.created_at);
+      return Number.isSafeInteger(run.id) && created <= now.getTime() && created >= Math.floor(requestedFrom.getTime() / 1000) * 1000
+        && (i === 0 || created <= Date.parse(runs[i - 1]!.created_at));
+    })) {
+    observations.record({ kind: "run-index", key: indexKey, at: now.getTime(), fullAt: delta?.fullAt ?? now.getTime(),
+      runs: runs.length > PAGE_SIZE ? runs.map(indexRun) : [] });
+  }
+  return { history, budget, ghVersion: versionLabel, requests: transport.measurements, reusedRuns, reused: observations.reused };
 }
