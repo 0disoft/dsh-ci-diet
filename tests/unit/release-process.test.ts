@@ -100,7 +100,7 @@ test("test:core refuses to report an empty run as passing", () => {
   }
 });
 
-test("the DSH peer range admits the next 0.2 prerelease", (t) => {
+test("DSH engines and tools peers admit verified hosts and reject untested 0.3 releases", (t) => {
   const range = packageJson.peerDependencies["@deepseek-ai/dsh-tools"] ?? "";
   assert.equal(packageJson.engines.dsh, range);
   // A bare upper bound does not admit prereleases, so the range needs an arm
@@ -112,7 +112,8 @@ test("the DSH peer range admits the next 0.2 prerelease", (t) => {
       "-e",
       [
         "const r = " + JSON.stringify(range) + ";",
-        'console.log(Bun.semver.satisfies("0.2.2-rc.1", r) ? "accept" : "reject", Bun.semver.satisfies("0.3.0-rc.1", r) ? "accept" : "reject");',
+        'const hosts = ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1", "0.3.0-alpha.2", "0.3.0-rc.1", "0.3.0"];',
+        'console.log(JSON.stringify(hosts.filter(version => Bun.semver.satisfies(version, r))));',
       ].join(" "),
     ],
     { encoding: "utf8" },
@@ -121,7 +122,7 @@ test("the DSH peer range admits the next 0.2 prerelease", (t) => {
     t.skip("bun is not available to evaluate the semver range");
     return;
   }
-  assert.equal(String(probe.stdout).trim(), "accept reject");
+  assert.deepEqual(JSON.parse(probe.stdout), ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]);
 });
 
 test("CI runs the suite on the declared Node floor", () => {

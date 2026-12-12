@@ -3,6 +3,11 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.19.1 (Unreleased)
+
+- Support DSH 0.3.0-alpha.1 and its per-login browser peers for the review screen.
+- Show the CI Diet icon in the installed plugin list and plugin details.
+
 ## 0.19.0 - 2026-12-11
 
 - Publish an opt-in v1 JSON contract for analysis reports, portfolio reports,

@@ -27,14 +27,16 @@ dsh --profile web
 
 플러그인은 DSH 도구와 **Settings → CI Diet**, **CI Diet 검토** 화면을 등록합니다. 설치만으로 저장소를 스캔하거나 러너 시간을 줄이거나 workflow를 수정하지 않습니다. 전역 CLI를 설치하지 않았다면 `ci-diet` 대신 `npx dsh-ci-diet@0.19.0`를 쓰면 됩니다.
 
-## v0.19.0 소스에서 실행
+## v0.19.1 소스에서 실행
 
-`v0.19.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
+`v0.19.1` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-0.19.1.tgz
 ```
 
 소스에서 빌드한 CLI로 아래 예시를 실행하려면 `ci-diet`를 `node /path/to/dsh-ci-diet/dist/cli/index.js`로 바꿔 실행하세요. 작업 디렉터리는 분석할 저장소로 설정합니다.
@@ -165,7 +167,7 @@ ci-diet revert --cwd . --change CHANGE_ID
 
 새 DSH 프로필은 `preflightEnabled`, `networkEnabled`, `localApplyEnabled`와 CD001, CD002, CD004, CD006, CD008을 켭니다. 일회성 마이그레이션은 `defaultsRevision: 3`를 기록하며, 이후 바꾼 스위치와 규칙 선택은 재시작 뒤에도 유지됩니다. CD003과 CD005는 직접 켜기 전까지 꺼져 있습니다. 상태 경로, 보존 기간, 쿼터, 기존 비용 입력은 보존됩니다.
 
-플러그인은 DSH `>=0.2.1-rc.2 <0.3.0-0`과 `>=0.2.2-rc.1 <0.3.0-0`을 대상으로 합니다. preflight는 지원하는 배포 명령을 로컬에서 검사하고 해석할 수 없는 셸은 건너뜁니다. CLI에서 이력을 수집하거나 실시간 측정을 하려면 `--network`가 필요합니다. 소스 버전의 DSH 네트워크 스위치는 이력 동기화와 검토 화면의 실시간 측정을 제어합니다. 최신 공개판으로 업데이트하려면 설치 명령에 `@latest`를 쓰고 DSH를 다시 시작하세요.
+플러그인은 DSH `>=0.2.1-rc.2 <0.3.0-0`과 `>=0.2.2-rc.1 <0.3.0-0 || 0.3.0-alpha.1` (CI Diet ≥ 0.19.1)을 대상으로 합니다. preflight는 지원하는 배포 명령을 로컬에서 검사하고 해석할 수 없는 셸은 건너뜁니다. CLI에서 이력을 수집하거나 실시간 측정을 하려면 `--network`가 필요합니다. 소스 버전의 DSH 네트워크 스위치는 이력 동기화와 검토 화면의 실시간 측정을 제어합니다. 최신 공개판으로 업데이트하려면 설치 명령에 `@latest`를 쓰고 DSH를 다시 시작하세요.
 
 </details>
 

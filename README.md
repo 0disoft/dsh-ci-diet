@@ -27,14 +27,16 @@ dsh --profile web
 
 The plugin registers DSH tools plus the **Settings → CI Diet** and **CI Diet review** screens. Installation alone does not scan a repository, save runner minutes, or modify a workflow. If you skip the global CLI install, use `npx dsh-ci-diet@0.19.0` in place of `ci-diet`.
 
-## Try v0.19.0 from source
+## Try v0.19.1 from source
 
-Build the `v0.19.0` checkout from the project root with Bun. See the [changelog](CHANGELOG.md) for release details.
+Build the `v0.19.1` checkout from the project root with Bun. See the [changelog](CHANGELOG.md) for release details.
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-0.19.1.tgz
 ```
 
 To run the examples below with the source build, replace `ci-diet` with `node /path/to/dsh-ci-diet/dist/cli/index.js` and use the checkout you want to analyze as your working directory.
@@ -165,7 +167,7 @@ Keeping these values separate prevents modeled minutes from becoming a billing c
 
 New DSH profiles enable `preflightEnabled`, `networkEnabled`, `localApplyEnabled`, and rules CD001, CD002, CD004, CD006, and CD008. The one-time migration records `defaultsRevision: 3`; later switch and rule choices survive restarts. CD003 and CD005 stay off until explicitly enabled. State paths, retention, quotas, and existing billing inputs are preserved.
 
-The plugin targets DSH `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0`. Plugin preflight checks supported deployment commands locally and skips opaque shells. Live CLI history and measurement require `--network`. In the source version, the DSH network switch controls history sync and live measurements from the review screen. To update to the latest published package, use `@latest` in the install commands and restart DSH.
+The plugin targets DSH `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0 || 0.3.0-alpha.1` (CI Diet ≥ 0.19.1). Plugin preflight checks supported deployment commands locally and skips opaque shells. Live CLI history and measurement require `--network`. In the source version, the DSH network switch controls history sync and live measurements from the review screen. To update to the latest published package, use `@latest` in the install commands and restart DSH.
 
 </details>
 

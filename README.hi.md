@@ -27,14 +27,16 @@ dsh --profile web
 
 Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.19.0` इस्तेमाल करें।
 
-## स्रोत से v0.19.0 चलाएँ
+## स्रोत से v0.19.1 चलाएँ
 
-`v0.19.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
+`v0.19.1` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-0.19.1.tgz
 ```
 
 नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।
@@ -165,7 +167,7 @@ Approval केवल उसी plan के लिए है। Apply backup ब
 
 नए DSH profiles `preflightEnabled`, `networkEnabled`, `localApplyEnabled` और CD001, CD002, CD004, CD006, CD008 चालू करते हैं। One-time migration `defaultsRevision: 3` record करता है; बाद में बदले switches और rule choices restart के बाद भी बने रहते हैं। CD003 और CD005 साफ़ रूप से चालू करने तक बंद रहते हैं। State paths, retention, quotas और मौजूदा billing inputs सुरक्षित रहते हैं।
 
-Plugin DSH `>=0.2.1-rc.2 <0.3.0-0` और `>=0.2.2-rc.1 <0.3.0-0` को support करता है। Preflight समर्थित deploy commands की स्थानीय जाँच करता है और जिन्हें समझ नहीं सकता, उन shells को छोड़ देता है। CLI में इतिहास इकट्ठा करने और लाइव माप के लिए `--network` चाहिए। स्रोत से बनाए गए संस्करण में DSH की नेटवर्क सेटिंग इतिहास sync और समीक्षा स्क्रीन से लाइव माप को नियंत्रित करती है। नया प्रकाशित package लगाने के लिए install commands में `@latest` दें, फिर DSH restart करें।
+Plugin DSH `>=0.2.1-rc.2 <0.3.0-0` और `>=0.2.2-rc.1 <0.3.0-0 || 0.3.0-alpha.1` (CI Diet ≥ 0.19.1) को support करता है। Preflight समर्थित deploy commands की स्थानीय जाँच करता है और जिन्हें समझ नहीं सकता, उन shells को छोड़ देता है। CLI में इतिहास इकट्ठा करने और लाइव माप के लिए `--network` चाहिए। स्रोत से बनाए गए संस्करण में DSH की नेटवर्क सेटिंग इतिहास sync और समीक्षा स्क्रीन से लाइव माप को नियंत्रित करती है। नया प्रकाशित package लगाने के लिए install commands में `@latest` दें, फिर DSH restart करें।
 
 </details>
 

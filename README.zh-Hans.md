@@ -27,14 +27,16 @@ dsh --profile web
 
 插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@0.19.0`。
 
-## 从源码试用 v0.19.0
+## 从源码试用 v0.19.1
 
-在项目根目录中使用 Bun 构建`v0.19.0` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
+在项目根目录中使用 Bun 构建`v0.19.1` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-0.19.1.tgz
 ```
 
 若要使用源码构建的 CLI 运行下方示例，请将 `ci-diet` 替换为 `node /path/to/dsh-ci-diet/dist/cli/index.js`，并在要分析的仓库中运行。
@@ -165,7 +167,7 @@ ci-diet revert --cwd . --change CHANGE_ID
 
 新的 DSH 配置会启用 `preflightEnabled`、`networkEnabled`、`localApplyEnabled` 和 CD001、CD002、CD004、CD006、CD008。一次性迁移会记录 `defaultsRevision: 3`；之后选择的开关和规则在重启后仍会保留。CD003 和 CD005 在显式启用前保持关闭。状态路径、保留期、配额和现有费用输入都会保留。
 
-插件支持 DSH `>=0.2.1-rc.2 <0.3.0-0` 和 `>=0.2.2-rc.1 <0.3.0-0`。预检会在本地检查受支持的部署命令，并跳过无法识别的 shell。CLI 采集历史和实时测量都需要 `--network`。源码版本中的 DSH 网络开关控制历史同步和审查页面的实时测量。要安装最新公开版，请在安装命令中使用 `@latest`，然后重启 DSH。
+插件支持 DSH `>=0.2.1-rc.2 <0.3.0-0` 和 `>=0.2.2-rc.1 <0.3.0-0 || 0.3.0-alpha.1` (CI Diet ≥ 0.19.1)。预检会在本地检查受支持的部署命令，并跳过无法识别的 shell。CLI 采集历史和实时测量都需要 `--network`。源码版本中的 DSH 网络开关控制历史同步和审查页面的实时测量。要安装最新公开版，请在安装命令中使用 `@latest`，然后重启 DSH。
 
 </details>
 

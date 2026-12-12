@@ -27,14 +27,16 @@ dsh --profile web
 
 El plugin registra las herramientas de DSH y las pantallas **Settings → CI Diet** y **Revisión de CI Diet**. Instalarlo por sí solo no analiza un repositorio, no ahorra minutos de runner ni modifica un workflow. Si no instalas la CLI global, usa `npx dsh-ci-diet@0.19.0` en lugar de `ci-diet`.
 
-## Probar v0.19.0 desde el código fuente
+## Probar v0.19.1 desde el código fuente
 
-Compila la versión `v0.19.0` con Bun desde la raíz del proyecto. Consulta el [registro de cambios](CHANGELOG.md).
+Compila la versión `v0.19.1` con Bun desde la raíz del proyecto. Consulta el [registro de cambios](CHANGELOG.md).
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-0.19.1.tgz
 ```
 
 Para usar el código compilado en los ejemplos siguientes, sustituye `ci-diet` por `node /ruta/a/dsh-ci-diet/dist/cli/index.js` y ejecuta los comandos desde el repositorio que quieras analizar.
@@ -165,7 +167,7 @@ Mantener estos valores separados evita que los minutos modelados se conviertan e
 
 Los perfiles nuevos de DSH activan `preflightEnabled`, `networkEnabled`, `localApplyEnabled` y las reglas CD001, CD002, CD004, CD006 y CD008. La migración única registra `defaultsRevision: 3`; los cambios posteriores de switches y reglas sobreviven a los reinicios. CD003 y CD005 siguen desactivadas hasta activarlas de forma explícita. Las rutas de estado, la retención, las cuotas y las entradas de facturación existentes se conservan.
 
-El plugin admite DSH `>=0.2.1-rc.2 <0.3.0-0` y `>=0.2.2-rc.1 <0.3.0-0`. La comprobación previa revisa localmente los comandos de despliegue compatibles y omite los shells que no puede interpretar. La recopilación de historial y las mediciones en vivo de la CLI requieren `--network`. En la versión del código fuente, el interruptor de red de DSH controla la sincronización y las mediciones en vivo desde la pantalla de revisión. Para actualizar al último paquete publicado, usa `@latest` en los comandos de instalación y reinicia DSH.
+El plugin admite DSH `>=0.2.1-rc.2 <0.3.0-0` y `>=0.2.2-rc.1 <0.3.0-0 || 0.3.0-alpha.1` (CI Diet ≥ 0.19.1). La comprobación previa revisa localmente los comandos de despliegue compatibles y omite los shells que no puede interpretar. La recopilación de historial y las mediciones en vivo de la CLI requieren `--network`. En la versión del código fuente, el interruptor de red de DSH controla la sincronización y las mediciones en vivo desde la pantalla de revisión. Para actualizar al último paquete publicado, usa `@latest` en los comandos de instalación y reinicia DSH.
 
 </details>
 

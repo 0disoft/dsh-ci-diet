@@ -45,7 +45,10 @@ try {
   }));
   npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", ...(values.offline ? ["--offline"] : []), archive], installation);
   const pkg = join(installation, "node_modules", "dsh-ci-diet");
-  assert.equal(readJson(join(pkg, "package.json")).version, version);
+  const manifest = readJson(join(pkg, "package.json"));
+  assert.equal(manifest.version, version);
+  assert.equal(manifest.icon, "./icon.svg");
+  assert.equal(readFileSync(join(pkg, manifest.icon), "utf8"), readFileSync(join(repository, "icon.svg"), "utf8"));
   const installedRequire = createRequire(join(installation, "package.json"));
   assert.ok(existsSync(installedRequire.resolve("dsh-ci-diet/client")));
   assert.ok(existsSync(installedRequire.resolve("dsh-ci-diet")));
