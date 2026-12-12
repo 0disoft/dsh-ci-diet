@@ -10,7 +10,8 @@ import { scanDiscoveredWorkflows, type StaticScanResult } from "../scan/scan.ts"
 import { ENGINE_VERSION } from "../version.ts";
 import type { ByteRange } from "../workflow/model.ts";
 
-export const PR_CHECK_RULES = ["CD004", "CD006", "CD008"] as const satisfies readonly RuleId[];
+import { PR_CHECK_RULES } from "../rules/registry.ts";
+export { PR_CHECK_RULES };
 
 type Side = "base" | "head";
 type StaticRule = typeof PR_CHECK_RULES[number];

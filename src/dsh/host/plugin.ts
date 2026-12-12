@@ -11,7 +11,7 @@ import { DEFAULT_ENABLED_RULES } from "../../core/rules/index.ts";
 import type { RuleId } from "../../core/model/domain.ts";
 import type { Coverage, Dimension } from "../../core/contracts/schema.ts";
 import { PatchStore } from "../../core/patch/store.ts";
-import { claimsFromTokens } from "../../core/patch/eligibility.ts";
+import { claimsFromTokens, PATCH_RULES } from "../../core/patch/eligibility.ts";
 import type { PatchRule } from "../../core/patch/eligibility.ts";
 import { prepareWorkspacePlan, savePreparedPlan } from "../../core/patch/workspace-plan.ts";
 import { lookupGithubRemote } from "../../core/scan/binding.ts";
@@ -476,7 +476,7 @@ export function apply(ctx: Context, config: Config) {
     name: "ci_diet_plan",
     description: t("dsh.plan.description"),
     parameters: {
-      rule: { type: "string", enum: ["CD001", "CD005", "CD006", "CD008"], required: true, description: t("dsh.param.rule") },
+      rule: { type: "string", enum: [...PATCH_RULES], required: true, description: t("dsh.param.rule") },
       workflow: { type: "string", description: t("dsh.param.workflow") },
       job: { type: "string", description: t("dsh.param.job") },
       step: { type: "number", description: t("dsh.param.step") },

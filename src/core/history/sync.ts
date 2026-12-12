@@ -11,7 +11,7 @@ import { isCommitSha, readLocalWorkflowCalls, resolveWorkflowEvidence, splitWork
 import { SyncObservations, type CheckpointStore } from "./checkpoint.ts";
 import { durationMillisBetween, skuForLabels } from "./model.ts";
 import { DEFAULT_SYNC_DEADLINE_MS } from "../policy/constants.ts";
-import { DEFAULT_ENABLED_RULES } from "../rules/index.ts";
+import { collectionNeeds, DEFAULT_ENABLED_RULES } from "../rules/registry.ts";
 import { withDeadline } from "../support/deadline.ts";
 import { mapWithConcurrency } from "../support/concurrency.ts";
 import { validCollectionWindow, type HistoryWindow } from "./window.ts";
@@ -142,10 +142,7 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   const effectiveClient = new GitHubClient(transport, options.owner, options.repo);
   const missingScopes: MissingScope[] = [];
   let jobsPageTruncated = false;
-  const enabledRules = new Set(options.enabledRules ?? DEFAULT_ENABLED_RULES);
-  const wantsChangedFiles = enabledRules.has("CD003");
-  const wantsProtection = enabledRules.has("CD001") || wantsChangedFiles;
-  const wantsRetention = enabledRules.has("CD008");
+  const { wantsChangedFiles, wantsProtection, wantsRetention } = collectionNeeds(options.enabledRules ?? DEFAULT_ENABLED_RULES);
 
   const repository = await effectiveClient.repository();
   if (!Number.isSafeInteger(repository.id) || repository.id < 1 || typeof repository.full_name !== "string"

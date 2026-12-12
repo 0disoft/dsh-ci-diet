@@ -5,21 +5,14 @@ import { composeCoverage } from "../analysis/coverage.ts";
 import { CONSUMER_MIN_DAYS_MAX, CONSUMER_MIN_DAYS_MIN, POLICY_MAX_AGE_SECONDS, PROPOSED_RETENTION_DAYS } from "../policy/constants.ts";
 import { isStale } from "../support/clock.ts";
 
-export { POLICY_MAX_AGE_SECONDS } from "../policy/constants.ts";
+import { PATCH_RULES, RULE_METADATA } from "../rules/registry.ts";
 
-/** Rules whose findings can ever produce a patch plan in v0.1. */
-export const PATCH_RULES = ["CD001", "CD005", "CD006", "CD008"] as const;
+export { POLICY_MAX_AGE_SECONDS } from "../policy/constants.ts";
+export { PATCH_RULES };
 export type PatchRule = (typeof PATCH_RULES)[number];
 
-const REQUIRED_POLICY: Readonly<Record<PatchRule, PolicySnapshot["kind"] | null>> = {
-  CD001: "protection",
-  CD005: null,
-  CD006: null,
-  CD008: "retention",
-};
-
 export function policyKindForRule(rule: PatchRule): PolicySnapshot["kind"] | null {
-  return REQUIRED_POLICY[rule];
+  return RULE_METADATA[rule].patch.policy;
 }
 
 export function isPatchRule(value: string): value is PatchRule {

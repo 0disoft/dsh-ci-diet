@@ -9,20 +9,13 @@ import { cd006 } from "./cd006.ts";
 import { cd008 } from "./cd008.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 
-/**
- * Rules enabled by default.
- *
- * CD003 and CD005 await representative manual quality evidence. The optional
- * rule-quality review can inspect them without changing the default set.
- * CD004 is a static, review-only candidate.
- */
-export const DEFAULT_ENABLED_RULES: readonly RuleId[] = ["CD001", "CD002", "CD004", "CD006", "CD008"];
+import { DEFAULT_ENABLED_RULES } from "./registry.ts";
+export { DEFAULT_ENABLED_RULES, HISTORY_RULES } from "./registry.ts";
 
-/** Rules whose evidence is GitHub run history rather than workflow text. */
-export const HISTORY_RULES: readonly RuleId[] = ["CD001", "CD002", "CD003", "CD005"];
-
-/** Every implemented rule, keyed by its contract id. */
-export const RULES: readonly DetectionRule[] = [cd001, cd002, cd003, cd004, cd005, cd006, cd008];
+const implementations = {
+  CD001: cd001, CD002: cd002, CD003: cd003, CD004: cd004, CD005: cd005, CD006: cd006, CD008: cd008,
+} satisfies Record<RuleId, DetectionRule>;
+export const RULES: readonly DetectionRule[] = RULE_IDS.map(id => implementations[id]);
 
 export function evaluateRules(context: RuleContext, enabledRules: readonly RuleId[] = DEFAULT_ENABLED_RULES): RuleEvaluation[] {
   const enabled = new Set(enabledRules);
