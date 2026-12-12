@@ -5,7 +5,7 @@ import type { AppliedChange, Attestation, PatchPlan, PolicySnapshot } from "../c
 import type { RepositoryBinding } from "../contracts/schema.ts";
 import { checkApply } from "./verify.ts";
 import type { ApplyReasonCode } from "./verify.ts";
-import { PatchStore, textHash } from "./store.ts";
+import { type PatchStore, textHash } from "./store.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import type { ApprovalNonce, StoredPlan } from "./store.ts";
 import { buildPolicySnapshots } from "./plan.ts";
@@ -21,11 +21,15 @@ import type { Clock, IdSource } from "../support/clock.ts";
 import { DEFAULT_APPROVAL_TTL_SECONDS, STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
 import { acquireStoreLock, withWriterLease } from "./locks.ts";
 
+type ApplyJournal = Pick<PatchStore, "root" | "appendSummaryEvent" | "changeIdFor" | "consumeNonce" |
+  "listChanges" | "readAttestation" | "readBackup" | "readBinding" | "readChange" | "readLatestHistory" |
+  "readNonce" | "readPlan" | "removeBackup" | "saveChange" | "writeBackup">;
+
 export { acquireStoreLock, takeOverWriterLease } from "./locks.ts";
 export type { LeaseObservation, StoreLock } from "./locks.ts";
 
 export interface ApplyOptions {
-  readonly store: PatchStore;
+  readonly store: ApplyJournal;
   readonly planId: string;
   readonly now: Date;
   /** Present when the caller acts as a specific human; the approval must name the same subject. */
@@ -207,7 +211,7 @@ function changeRecord(
   };
 }
 
-function currentAttestations(store: PatchStore, plan: PatchPlan): Attestation[] {
+function currentAttestations(store: ApplyJournal, plan: PatchPlan): Attestation[] {
   // Embedded premises bind the reviewed plan; only live records can authorize
   // a new write. Absence must not revive a deleted or withdrawn premise.
   const current: Attestation[] = [];
@@ -218,14 +222,14 @@ function currentAttestations(store: PatchStore, plan: PatchPlan): Attestation[] 
   return current;
 }
 
-function currentPolicies(store: PatchStore, binding: RepositoryBinding, now: Date): PolicySnapshot[] {
+function currentPolicies(store: ApplyJournal, binding: RepositoryBinding, now: Date): PolicySnapshot[] {
   const history = store.readLatestHistory(binding.bindingId);
   // Missing evidence must reach checkApply as an empty set, never skip its check.
   if (history === null) return [];
   return buildPolicySnapshots({ binding, protection: history.protection, retention: history.retention, now });
 }
 
-function changeForPlan(store: PatchStore, planId: string): AppliedChange | null {
+function changeForPlan(store: ApplyJournal, planId: string): AppliedChange | null {
   return store.listChanges().find((change) => change.planId === planId) ?? null;
 }
 
@@ -234,7 +238,7 @@ function changeForPlan(store: PatchStore, planId: string): AppliedChange | null 
  * that survived a failed cleanup would otherwise authorize a second apply of
  * an already applied or reverted change.
  */
-function journalBlocksApply(store: PatchStore, planId: string): boolean {
+function journalBlocksApply(store: ApplyJournal, planId: string): boolean {
   const change = changeForPlan(store, planId);
   if (change === null) return false;
   return change.state === "APPLIED" || change.state === "APPLYING"
@@ -297,7 +301,7 @@ function convergeInterruptedApply(
 }
 
 /** Cleanup must not replace the error that explains why the transaction stopped. */
-function discardBackup(store: PatchStore, changeId: string): void {
+function discardBackup(store: ApplyJournal, changeId: string): void {
   try {
     store.removeBackup(changeId);
   } catch {
@@ -543,7 +547,7 @@ function canRevert(change: AppliedChange): boolean {
 }
 
 export async function revertChange(options: {
-  readonly store: PatchStore;
+  readonly store: ApplyJournal;
   readonly changeId: string;
   readonly now: Date;
   /** Optional time source for lease bookkeeping; defaults to the system clock. */

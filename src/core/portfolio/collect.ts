@@ -42,13 +42,22 @@ function generationId(collection: PortfolioCollection, index: number): string {
   return "g_" + digestOf([collection.id, index]).slice(7, 39);
 }
 
-function retained(store: PatchStore, row: PortfolioRow, window: HistoryWindow): PortfolioInput["snapshot"] {
+type ReviewReader = { reviews: Pick<PatchStore["reviews"], "list"> };
+type PortfolioReader = Pick<PatchStore, "readRetainedHistoryEvidence"> & ReviewReader & {
+  portfolio: Pick<PatchStore["portfolio"], "read">;
+};
+type PortfolioWriter = PortfolioReader & Pick<PatchStore, "root" | "syncCheckpoint"> & {
+  portfolio: Pick<PatchStore["portfolio"], "read" | "save">;
+  reports: Pick<PatchStore["reports"], "historyGeneration" | "publishHistorySnapshot">;
+};
+
+function retained(store: Pick<PatchStore, "readRetainedHistoryEvidence">, row: PortfolioRow, window: HistoryWindow): PortfolioInput["snapshot"] {
   if (row.bindingId === undefined || row.candidate === undefined || !sameHistoryWindow(row.candidate.window, window)) return undefined;
   try { return store.readRetainedHistoryEvidence(row.bindingId, row.candidate) ?? undefined; }
   catch (error) { if (error instanceof StoreCorruptionError) return undefined; throw error; }
 }
 
-function reviewCounts(store: PatchStore, snapshot: NonNullable<PortfolioInput["snapshot"]>) {
+function reviewCounts(store: ReviewReader, snapshot: NonNullable<PortfolioInput["snapshot"]>) {
   const counts = { valid: 0, false_positive: 0, deferred: 0, unreviewed: 0 };
   try {
     const decisions = latestEvaluations(store.reviews.list(snapshot.binding.bindingId));
@@ -62,7 +71,7 @@ function reviewCounts(store: PatchStore, snapshot: NonNullable<PortfolioInput["s
   }
 }
 
-function reportFor(store: PatchStore, collection: PortfolioCollection, now: Date,
+function reportFor(store: PortfolioReader, collection: PortfolioCollection, now: Date,
   requests: ReturnType<PortfolioRequestBudget["snapshot"]> | null, reused: number): PortfolioCollectionReport {
   const inputs: PortfolioInput[] = collection.rows.map((row) => {
     const snapshot = retained(store, row, collection.window);
@@ -92,7 +101,7 @@ function reportFor(store: PatchStore, collection: PortfolioCollection, now: Date
   } };
 }
 
-export function readPortfolioCollection(store: PatchStore, id: string, now: Date) {
+export function readPortfolioCollection(store: PortfolioReader, id: string, now: Date) {
   const collection = store.portfolio.read(id);
   if (collection === null) throw new Error("PORTFOLIO_COLLECTION_NOT_FOUND");
   return { collection, report: reportFor(store, collection, now, collection.lastAttempt?.requests ?? null,
@@ -121,7 +130,7 @@ export async function runPortfolioCollection(options: CollectionOptions & (
   const window = prior?.window ?? options.window!;
   if (!validCollectionWindow(window, options.now)) throw new Error("INVALID_HISTORY_COLLECTION_WINDOW");
   const id = prior?.id ?? collectionId(profile, window);
-  const writer = PatchStore.open(options.stateDir, profile.config.storage);
+  const writer: PortfolioWriter = PatchStore.open(options.stateDir, profile.config.storage);
   const lock = acquireStoreLock(writer, id, 0);
   try {
     const existing = writer.portfolio.read(id);

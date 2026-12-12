@@ -42,7 +42,7 @@ type WorkspacePlanResult =
     })
   | (Omit<WorkspacePlanFailure, "blocker"> & { readonly blocker: WorkspacePlanBlocker; readonly workflowPath: string });
 
-export function prepareWorkspacePlan(store: PatchStore, input: WorkspacePlanInput): WorkspacePlanResult {
+export function prepareWorkspacePlan(store: Pick<PatchStore, "findBindingByRoot" | "readHistoryEvidence" | "latestStaticReportForBinding">, input: WorkspacePlanInput): WorkspacePlanResult {
   const path = input.workflowPath?.replace(/\\/g, "/") ?? null;
   const rejected = (blocker: WorkspacePlanBlocker, workflowPath = path ?? "", reasons: readonly string[] = [blocker]): WorkspacePlanResult =>
     ({ ok: false, blocker, workflowPath, reasons, edits: [] });
@@ -95,7 +95,7 @@ export function prepareWorkspacePlan(store: PatchStore, input: WorkspacePlanInpu
     finding: { bindingId: binding.bindingId, findingId: finding.findingId, fingerprint: finding.fingerprint } };
 }
 
-export function savePreparedPlan(store: PatchStore, prepared: Extract<WorkspacePlanResult, { ok: true }>) {
+export function savePreparedPlan(store: Pick<PatchStore, "saveBinding" | "saveAttestation" | "savePlanIfAbsent">, prepared: Extract<WorkspacePlanResult, { ok: true }>) {
   if (prepared.reportId === null) store.saveBinding(prepared.binding);
   store.saveAttestation(prepared.attestation);
   return store.savePlanIfAbsent(prepared.plan, { coverageWriteAllowed: true, reportId: prepared.reportId, finding: prepared.finding });

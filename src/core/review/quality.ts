@@ -8,7 +8,7 @@ import type { FindingReviewRecord } from "./store.ts";
 
 export const RULE_QUALITY_GATE = { repositories: 5, decidedCandidates: 30, maxFalsePositiveRate: 0.1 } as const;
 
-export function reviewRuleQuality(store: PatchStore, binding: RepositoryBinding, config: Config,
+export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">, binding: RepositoryBinding, config: Config,
   latest: ReadonlyMap<string, FindingReviewRecord>) {
   const evidence = store.readHistoryEvidence(binding.bindingId);
   if (evidence === null || evidence.report.bindingId !== binding.bindingId) return null;

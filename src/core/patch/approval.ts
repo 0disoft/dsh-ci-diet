@@ -6,7 +6,8 @@ import type { Clock, IdSource } from "../support/clock.ts";
 import { APPROVE_LOCK_WAIT_MS, DEFAULT_APPROVAL_TTL_SECONDS } from "../policy/constants.ts";
 
 export interface ApproveInput {
-  readonly store: PatchStore;
+  readonly store: Pick<PatchStore, "root" | "readPlan" | "readNonce" | "listChanges" | "saveNonce" |
+    "updatePlanStatus" | "consumeNonce" | "appendSummaryEvent">;
   readonly planId: string;
   readonly confirmation: string;
   readonly subjectId: string;

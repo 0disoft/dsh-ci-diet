@@ -29,7 +29,9 @@ export function workflowSourceReader(binding: RepositoryBinding, maxBytes: numbe
   };
 }
 
-export function currentFindingReports(store: PatchStore, bindingId: string): AnalysisReport[] {
+export function currentFindingReports(store: Pick<PatchStore, "latestStaticReportForBinding"> & {
+  reports: Pick<PatchStore["reports"], "currentHistoryReportForBinding">;
+}, bindingId: string): AnalysisReport[] {
   return [store.reports.currentHistoryReportForBinding(bindingId), store.latestStaticReportForBinding(bindingId)]
     .filter((report): report is AnalysisReport => report !== null && report.bindingId === bindingId);
 }
@@ -51,7 +53,7 @@ export function findingReview(finding: Finding, latest: ReadonlyMap<string, Find
   return { record, suppression: status };
 }
 
-export function findingLifecycle(store: PatchStore, bindingId: string, plans: readonly StoredPlan[], changes: readonly AppliedChange[],
+export function findingLifecycle(store: Pick<PatchStore, "readMeasurement" | "readPlanFinding">, bindingId: string, plans: readonly StoredPlan[], changes: readonly AppliedChange[],
   measuredAt = (changeId: string) => store.readMeasurement(changeId)?.measuredAt ?? null) {
   const links = new Map<string, { planIds: string[]; changes: { changeId: string; state: string; measuredAt: string | null }[] }>();
   const origins = new Map<string, FindingOrigin | null>();
@@ -76,7 +78,7 @@ export function findingLifecycle(store: PatchStore, bindingId: string, plans: re
   return links;
 }
 
-export function recordFindingReview(store: PatchStore, binding: RepositoryBinding,
+export function recordFindingReview(store: { reviews: Pick<PatchStore["reviews"], "record"> }, binding: RepositoryBinding,
   report: Pick<AnalysisReport, "reportId" | "bindingId" | "provenance" | "findings"> | undefined,
   input: Pick<Parameters<PatchStore["reviews"]["record"]>[0], "source" | "verdict" | "reason" | "suppressDays" | "now"> & {
     readonly reportId: string; readonly findingId: string; readonly maxWorkflowBytes: number;
