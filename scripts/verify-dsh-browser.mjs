@@ -67,8 +67,9 @@ try {
   browser = await chromium.launch({ executablePath: values.browser, headless: true, args: ["--no-sandbox", "--disable-background-networking"] });
   const page = await browser.newPage({ locale: "en-US" });
   await page.goto(url).catch(() => { throw new Error("Native DSH browser navigation failed"); });
-  await page.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 2000 }).catch(() => {});
-  await page.getByRole("button", { name: "Close", exact: true }).click({ timeout: 2000 }).catch(() => {});
+  // On a fresh profile onboarding can appear after the plugin list is ready.
+  const onboarding = ["Continue", "Close"].map(name => page.getByRole("button", { name, exact: true }));
+  for (const button of onboarding) await page.addLocatorHandler(button, () => button.click(), { times: 1 });
   await page.getByText("Plugins", { exact: true }).first().click();
   const plugin = page.getByText("dsh-ci-diet", { exact: true }).first();
   await plugin.waitFor();
@@ -77,6 +78,7 @@ try {
   await image.waitFor({ state: "visible" });
   await image.evaluate(element => element.decode());
   await page.getByRole("button", { name: "Account menu", exact: true }).click();
+  for (const button of onboarding) await page.removeLocatorHandler(button);
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "CI Diet", exact: true }).click();
   await page.getByText("Allow approved local changes", { exact: true }).waitFor();
@@ -100,6 +102,8 @@ try {
   assert.equal(initial.report.reportId, report.reportId);
   const finding = initial.report.findings.find((row) => row.ruleId === "CD006");
   assert.ok(finding?.canPrepare);
+  assert.equal(finding.priority.reason, "unquantified");
+  assert.equal(finding.priority.score, null);
   await review("evaluate", { id: finding.id, reportId: report.reportId, verdict: "valid", reason: "Release fixture review" });
   const prepared = await review("prepare", { id: finding.id, reportId: report.reportId });
   const summary = await review("load", { compact: true });
