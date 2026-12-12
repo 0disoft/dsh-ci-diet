@@ -20,6 +20,7 @@ import { reportCommand, diagnoseCommand } from "./report.ts";
 import { pruneCommand } from "./prune.ts";
 import { portfolioCommand } from "./portfolio-command.ts";
 import { prCheckCommand } from "./pr-check.ts";
+import { doctorCommand } from "./doctor.ts";
 
 /** Time a cancelled command gets to finish its journal or kill its child before a forced exit. */
 const CANCEL_GRACE_MS = 5_000;
@@ -49,6 +50,7 @@ const commands = new Map<string, Command>([
   ["changes", { help: "cli.list.help", run: showChanged }],
   ["plans", { help: "cli.list.help", run: plansList }],
   ["report", { help: "cli.report.help", run: reportCommand }],
+  ["doctor", { help: "cli.doctor.help", run: doctorCommand }],
   ["diagnose", { help: "cli.diagnose.help", run: diagnoseCommand }],
   ["prune", { help: "cli.prune.help", run: pruneCommand }],
 ]);

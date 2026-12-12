@@ -109,7 +109,12 @@ try {
   git(["add", workflowPath]);
   commit("Candidate workflow");
 
+  const doctor = json(["doctor", "--json"]);
+  assert.equal(doctor.checks.find(check => check.name === "auth")?.status, "unchecked");
+  assert.equal(doctor.checks.find(check => check.name === "reports")?.detail, "none");
   const scanned = validateOutput(json(["scan", "--rules", "CD006", "--contract", "v1"]), "report", "full");
+  assert.equal(json(["doctor", "--json"]).checks.find(check => check.name === "reports")?.detail, "static");
+  assert.equal(json(["review", "list", "--json"]).reports[0].findings[0].priority.reason, "unquantified");
   assert.ok(scanned.findings.some(({ workflowPath: file }) => file === workflowPath));
   const reportSummary = json(["report", "--report", "static", "--contract", "summary-v1"]);
   assert.equal(validateOutput(reportSummary, "report", "summary").findings.CD006, 1);
