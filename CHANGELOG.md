@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.27.0 (Unreleased)
+## 0.27.0 - 2026-12-12
 
 - Generate weekly and rolling 30-day digests from adjacent portfolio collections
   with Markdown, HTML and JSON output and a scheduled Actions example.
