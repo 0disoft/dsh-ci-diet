@@ -27,16 +27,16 @@ dsh --profile web
 
 Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.19.0` इस्तेमाल करें।
 
-## स्रोत से v0.25.0 चलाएँ
+## स्रोत से v0.26.0 चलाएँ
 
-`v0.25.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
+`v0.26.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.25.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.26.0.tgz
 ```
 
 नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।

@@ -3,7 +3,16 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.25.0 (Unreleased)
+## 0.26.0 (Unreleased)
+
+- Read PR severity levels and dated workflow exceptions from the base commit.
+- Export reviewable baselines and track new, maintained, resolved and recurrent
+  findings. A rule version change requires a fresh decision.
+- Aggregate CD003 and CD005 review decisions by rule version across saved
+  portfolio collections. Show sample concentration and blockers without
+  changing the enabled rules.
+
+### Included from 0.25.0
 
 - Measure up to 20 runs per phase. Show quartiles, outlier IDs, comparable
   pairs and a conditional 95% interval for the difference in median runner time.

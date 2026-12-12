@@ -18,7 +18,7 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.25.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.25.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.26.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.26.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
@@ -292,7 +292,7 @@ evidence. Missing saved data gives exit `3` and a diagnostic on stderr.
 | `1` | Usage, missing input, or other command error |
 | `2` | Invalid configuration, contract violation, or corrupt state |
 | `3` | Incomplete or unavailable evidence. Also used for authentication, request-budget, and rate-limit failures in history collection or measurement |
-| `4` | Policy or recovery failure. For PR checks, `--fail-on-new` found a verified new candidate |
+| `4` | Policy or recovery failure. PR checks found a blocking new or recurrent candidate |
 | `5` | Approval refused or nonce invalid |
 | `6` | Backup unavailable |
 | `7` | Store quota exceeded |
@@ -603,6 +603,12 @@ to 3 and accepts 1–8. `totalMaxRequests` caps requests across all repositories
 in one invocation, including retry attempts. Its default is the per-repository
 limit multiplied by the checkout count, up to 100,000. An optional
 `quality: true` collects PR file evidence for CD003/CD005 review.
+Saved collection reports combine pinned evidence with the latest local verdicts.
+Each rule needs at least 30 distinct decisions across at least five repositories
+and at most 10% false positives among decisions. Deferred, unreviewed, duplicate
+and other-version candidates do not count. Inspect the largest repository share
+and the JSON distribution before acting on a recommendation. Incomplete evidence
+holds the recommendation. Neither rule is enabled automatically.
 
 ```json
 {
@@ -720,11 +726,49 @@ content changes. A finding remains unverified when baseline evidence is missing.
 | 0 | The check ran and passed the selected gates. |
 | 1 | The invocation has invalid arguments or could not run. |
 | 3 | A commit is unavailable, or `--require-complete` found evidence gaps. |
-| 4 | `--fail-on-new` found verified new candidates. |
+| 4 | A verified new or recurrent candidate triggered an error level or the fallback `--fail-on-new` gate. |
 
 Exit 3 takes precedence over exit 4. The example requires complete evidence
 and emits warnings for new candidates. Add `--fail-on-new` to make those
 candidates fail the check.
+
+### PR policy and approved baselines
+
+Pass a trusted base commit to `--base`. CI Diet reads both files from that
+commit. Edits on the PR head take effect only once merged into the base.
+For example, commit this as `.github/ci-diet-policy.json`.
+
+```json
+{
+  "version": 1,
+  "rules": { "CD004": "notice", "CD006": "error", "CD008": "off" },
+  "exceptions": [{
+    "ruleId": "CD006", "file": ".github/workflows/ci.yml",
+    "expires": "2027-01-31", "reason": "Cache migration in progress"
+  }]
+}
+```
+
+An exception matches one exact workflow path through the end of its UTC
+expiry date. Explicit levels override `--fail-on-new` and rule selection.
+`off` disables the rule, `notice` and `warning` annotate, and `error` blocks.
+Unspecified rules retain the existing CLI behavior. Invalid files fail the check.
+
+On a trusted checkout, create a proposal with the full rule selection.
+
+```sh
+ci-diet pr-check --base HEAD --head HEAD --export-baseline proposed.json
+```
+
+Review the proposal before committing it as `.github/ci-diet-baseline.json`.
+Export requires complete evidence, refuses `--rules` and never overwrites a file.
+Each settings file is limited to 1 MiB. Without an approved baseline the base
+commit supplies the comparison counts. With one, only occurrences present in
+both the approved counts and the base are maintained. Excess occurrences within
+a recorded peak are recurrent. Beyond that peak they are new. Both face the
+same policy. Review and refresh the baseline after fixes to preserve resolved
+targets at count zero. A changed rule version invalidates its previous approval.
+See `tracking` in JSON for maintained, resolved, exempt and stale entries.
 
 ## Rolling history and GitHub transport
 
