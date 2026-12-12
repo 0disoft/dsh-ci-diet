@@ -19,7 +19,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** At most 20 selected runs. All requests use the existing read-only allowlist. */
+/** At most 40 selected runs. All requests use the existing read-only allowlist. */
 export async function collectChangeEffect(repository: string, change: AppliedChange,
   beforeIds: readonly number[], afterIds: readonly number[], options: { runner?: GhRunner; signal?: AbortSignal; selection?: MeasurementSelection;
     expectedAttempts?: ReadonlyMap<number, number>; verified?: VerifiedSelection } = {}) {
@@ -34,7 +34,7 @@ export async function collectChangeEffect(repository: string, change: AppliedCha
     throw new Error("MEASUREMENT_SUGGESTION_CHANGED");
   }
   const base = ownerRepoPath(parts[0]!, parts[1]!);
-  const transport = new GhTransport({ budget: new RequestBudget({ discovery: 60, definitions: 40, jobs: 200, policyAndFiles: 0 }),
+  const transport = new GhTransport({ budget: new RequestBudget({ discovery: 6 * MAX_PHASE_SAMPLES, definitions: 4 * MAX_PHASE_SAMPLES, jobs: 20 * MAX_PHASE_SAMPLES, policyAndFiles: 0 }),
     retries: 0, timeoutMs: 15_000, maxRetryWaitMs: 0, ...options });
   const definitions = new Map<string, Promise<WorkflowDefinition>>();
   const readDefinition = (workflowPath: string, ref: string): Promise<WorkflowDefinition> => {

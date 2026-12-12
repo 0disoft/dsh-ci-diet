@@ -680,6 +680,8 @@ test("review displays observed spans, the modeled bottleneck switch and matched 
         transition: { lastBefore: { createdAt: "2026-10-24T23:00:00Z" }, firstAfter: { createdAt: "2026-10-25T00:20:00Z" },
           historyThrough: "2026-10-25T01:00:00Z" },
         observedReductionSeconds: 55, observedMedianReductionSeconds: 55, before: phase(1, 220, 190), after: phase(2, 165, 160),
+        confidence: { environmentMatchRate: 1, medianReductionInterval: null, reason: "SEVEN_TIMINGS_PER_PHASE_REQUIRED",
+          before: { q1Seconds: 220, q3Seconds: 220, outlierRunIds: [] }, after: { q1Seconds: 165, q3Seconds: 165, outlierRunIds: [] } },
         criticalPathScenario: { status: "known", baselineSeconds: 130, scenarioSeconds: 100, reductionSeconds: 30,
           beforeSamples: 1, afterSamples: 1, pathChanged: true, baselineJobs: ["build"], scenarioJobs: ["lint"],
           baselineJobCount: 1, scenarioJobCount: 1 },
@@ -691,7 +693,7 @@ test("review displays observed spans, the modeled bottleneck switch and matched 
   }));
   h.render(); await h.settle();
   const rendered = JSON.stringify(h.render());
-  for (const text of ["Observed execution span 190.0 s", "Observed execution span 160.0 s", "Observed runner time reduction",
+  for (const text of ["Comparable run pairs 100.0%", "Need 7 timings per phase", "Q1–Q3 220.0–220.0 s", "Observed execution span 190.0 s", "Observed execution span 160.0 s", "Observed runner time reduction",
     "130.0 s → 100.0 s", "Critical path changed", "build → lint", "Restore step 4.0 s", "Save step 5.0 s"]) {
     assert.ok(rendered.includes(text), text);
   }

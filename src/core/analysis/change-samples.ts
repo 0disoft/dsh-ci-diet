@@ -47,7 +47,7 @@ interface Cohort {
   readonly after: SuggestedRun[];
 }
 
-export const MAX_PHASE_SAMPLES = 10;
+export const MAX_PHASE_SAMPLES = 20;
 const MAX_EXCLUSIONS = 30;
 
 export function isVerifiedTimingSample(run: { readonly conclusion: string; readonly attempt: number }): boolean {

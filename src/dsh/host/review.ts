@@ -77,6 +77,7 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
     transition: effect.verified?.transition ?? null,
     observedReductionSeconds: effect.observedReductionSeconds,
     observedMedianReductionSeconds: effect.observedMedianReductionSeconds,
+    confidence: effect.confidence,
     criticalPathScenario: displayScenario,
     cache: effect.cache.slice(0, 12), cacheCount: effect.cache.length,
     before: phase(effect.before), after: phase(effect.after),

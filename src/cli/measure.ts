@@ -20,7 +20,7 @@ const HELP = [
   "       Add --contract v1 or --contract summary-v1 to any mode.",
 ].join("\n") + "\n";
 function runIds(value: string): number[] {
-  if (!/^[1-9]\d*(,[1-9]\d*){0,9}$/.test(value)) throw new Error("INVALID_RUN_SELECTION");
+  if (!/^[1-9]\d*(,[1-9]\d*){0,19}$/.test(value)) throw new Error("INVALID_RUN_SELECTION");
   return value.split(",").map(Number);
 }
 

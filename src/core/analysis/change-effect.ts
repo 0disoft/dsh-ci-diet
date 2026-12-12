@@ -1,3 +1,4 @@
+import { measurementConfidence } from "./measurement-confidence.ts";
 import type { AppliedChange } from "../contracts/schema.ts";
 import { createRunSummaryComparator, verifiedJobDigest, type JobObservation, type RunObservation } from "./run-comparison.ts";
 import { parseHistoryInstant } from "../history/window.ts";
@@ -224,7 +225,7 @@ export function measureChangeEffect(change: AppliedChange, before: readonly Chan
   };
   const criticalPathScenario = measureCriticalScenario(timingRuns(effect.before), timingRuns(effect.after),
     effect.comparable, effect.comparisonStatus === "verified-transition");
-  return { ...effect, schemaVersion: 5, criticalPathScenario,
+  return { ...effect, schemaVersion: 5, criticalPathScenario, confidence: measurementConfidence(effect),
     before: { ...effect.before, observedExecutionSpan: observedExecutionSpan(before, change.workflowPath, change.before.hash) },
     after: { ...effect.after, observedExecutionSpan: observedExecutionSpan(after, change.workflowPath, change.after.hash) },
   };

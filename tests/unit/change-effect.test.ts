@@ -322,6 +322,10 @@ test("legacy measurement caches normalize from samples without mutating cached d
   assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v3 })?.effect, effect);
   const v4 = legacyV4ChangeEffect(change, effect.before.runs, effect.after.runs, "manual", null);
   assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v4 })?.effect, effect);
+  const { confidence, ...v5 } = effect;
+  assert.deepEqual(savedMeasurementOf(change, { ...saved, effect: v5 })?.effect, effect);
+  assert.equal(confidence.reason, "TRANSITION_REQUIRED");
+  assert.equal(savedMeasurementOf(change, { ...saved, effect: { ...effect, confidence: { ...confidence, pairs: 99 } } }), null);
   const current = { ...saved, effect };
   assert.deepEqual(savedMeasurementOf(change, current)?.effect, effect);
   assert.equal(savedMeasurementOf(change, { ...current, effect: { ...effect, comparisons: [] } }), null);
@@ -592,4 +596,38 @@ test("manual measurements preserve exploration and block known reversed time ord
   assert.equal(reversed.comparisonStatus, "blocked");
   assert.ok(reversed.blockers.includes("CHANGE_RUN_ORDER_UNVERIFIABLE"));
   assert.equal(reversed.observedMedianReductionSeconds, null);
+});
+
+test("median confidence uses independent run counts, retains outliers and withholds duplicate-commit intervals", () => {
+  const scope = { event: "push" as const, branch: "main", pullRequest: null };
+  const jobs = [{ workflowIdentity: "check", name: "check", labels: ["ubuntu-latest"], seconds: 0, steps: [] }];
+  const compute = (n: number, duplicate = false) => {
+    const phase = (before: boolean) => Array.from({ length: n }, (_, i) => {
+      const id = (before ? 1 : 101) + i;
+      const headSha = (duplicate ? "1" : id.toString(16)).padStart(40, "0");
+      const createdAt = new Date(Date.parse(change.updatedAt) + 60000 * (before ? i - n : i + 1)).toISOString();
+      const seconds = before ? (i === n - 1 ? 200 : 60) : 40;
+      return { id, attempt: 1, conclusion: "success", createdAt, headSha, scope,
+        workflowHash: before ? change.before.hash : change.after.hash,
+        observation: { id, attempt: 1, repository: "owner/repo", workflow, ...scope, sha: headSha, jobs: [{ ...jobs[0]!, seconds }] } };
+    });
+    const before = phase(true), after = phase(false);
+    const witness = ({ id, attempt, conclusion, createdAt, headSha }: typeof before[number]) => ({ id, attempt, conclusion, createdAt, headSha });
+    const selection = { before: before.map(witness), after: after.map(witness), jobDigest: verifiedJobDigest(jobs)!,
+      transition: { changeId: change.changeId, planDigest: change.planDigest, appliedAt: new Date(change.updatedAt).toISOString(),
+        historyReportId: null, scope, historyFrom: before[0]!.createdAt, historyThrough: after[n - 1]!.createdAt,
+        beforeFrom: before[0]!.createdAt, lastBefore: { id: String(n), createdAt: before[n - 1]!.createdAt },
+        firstAfter: { id: "101", createdAt: after[0]!.createdAt } } };
+    return measureChangeEffect(change, before, after, "recommended", { ...selection, proposalId: sampleProposalId(selection) });
+  };
+  assert.equal(compute(6).confidence.reason, "SEVEN_TIMINGS_PER_PHASE_REQUIRED");
+  assert.equal(compute(7, true).confidence.reason, "DISTINCT_COMMITS_REQUIRED");
+  const seven = compute(7).confidence;
+  assert.equal(seven.matchingPairs, 49);
+  assert.deepEqual(seven.before?.outlierRunIds, [7]);
+  assert.equal(seven.medianReductionInterval?.lowerSeconds, 20);
+  assert.equal(seven.medianReductionInterval?.upperSeconds, 160);
+  const full = compute(20);
+  assert.equal(full.confidence.medianReductionInterval?.upperSeconds, 20);
+  assert.deepEqual(savedMeasurementOf(change, { measuredAt: change.updatedAt, bindingId: change.bindingId, effect: full })?.effect, full);
 });

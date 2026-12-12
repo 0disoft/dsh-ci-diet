@@ -51,6 +51,15 @@ type Scenario = { status: "unavailable"; reason: string } | {
   baselineJobCount: number; scenarioJobCount: number;
 };
 
+interface Spread { q1Seconds: number; q3Seconds: number; outlierRunIds: number[] }
+interface Confidence {
+  before: Spread | null;
+  after: Spread | null;
+  environmentMatchRate: number | null;
+  medianReductionInterval: { confidence: number; lowerSeconds: number; upperSeconds: number } | null;
+  reason: string | null;
+}
+
 interface SampleSummary {
   selectedRuns: number; timingSamples: number; reliabilitySamples: number; successes: number; medianSuccessfulRunnerSeconds: number | null; meanSuccessfulRunnerSeconds: number | null; successRate: number | null; rerunRate: number | null;
   observedExecutionSpan?: { samples: number; medianSeconds: number | null };
@@ -60,6 +69,7 @@ interface SavedMeasurement {
   measuredAt: string;
   effect: { changeId: string; comparable: boolean; comparisonStatus: "verified-transition" | "exploratory" | "blocked";
     transition: TransitionDisplay | null; observedReductionSeconds: number | null; observedMedianReductionSeconds: number | null;
+    confidence?: Confidence;
     criticalPathScenario?: Scenario;
     cache: CacheRow[]; cacheCount: number; before: SampleSummary; after: SampleSummary; blockers: string[]; warnings: string[] };
 }
@@ -76,6 +86,19 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
     const stateSummary = (row: StateCacheMedians) => cacheSummary(row)
       && component(row.restoreSamples, row.medianRestoreSeconds, row.samples)
       && component(row.saveSamples, row.medianSaveSeconds, row.samples);
+    const confidence = e.confidence;
+    if (confidence !== undefined) {
+      const interval = confidence.medianReductionInterval;
+      const rate = confidence.environmentMatchRate;
+      if (rate !== null && (!finite(rate) || rate < 0 || rate > 1)) return false;
+      if (interval !== null && (e.comparisonStatus !== "verified-transition" || interval.confidence !== 0.95
+        || !finite(interval.lowerSeconds) || !finite(interval.upperSeconds) || interval.lowerSeconds > interval.upperSeconds)) return false;
+      if (interval === null && typeof confidence.reason !== "string") return false;
+      for (const row of [confidence.before, confidence.after]) {
+        if (row !== null && (!finite(row.q1Seconds) || !finite(row.q3Seconds) || !Array.isArray(row.outlierRunIds)
+          || row.outlierRunIds.length > 20 || !row.outlierRunIds.every(Number.isSafeInteger))) return false;
+      }
+    }
     const scenario = e.criticalPathScenario;
     const graphNames = (names: string[], count: number) => Array.isArray(names) && names.length <= 12
       && Number.isSafeInteger(count) && count >= names.length && names.every((name) => typeof name === "string");
@@ -87,7 +110,7 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
       && (scenario === undefined || (scenario.status === "unavailable" && typeof scenario.reason === "string")
         || (scenario.status === "known" && [scenario.baselineSeconds, scenario.scenarioSeconds, scenario.reductionSeconds].every(finite)
           && typeof scenario.pathChanged === "boolean" && [scenario.beforeSamples, scenario.afterSamples]
-            .every((n) => Number.isSafeInteger(n) && n > 0 && n <= 10)
+            .every((n) => Number.isSafeInteger(n) && n > 0 && n <= 20)
           && graphNames(scenario.baselineJobs, scenario.baselineJobCount) && graphNames(scenario.scenarioJobs, scenario.scenarioJobCount)))
       && Array.isArray(e.cache) && e.cache.length <= 12 && Number.isSafeInteger(e.cacheCount) && e.cacheCount >= e.cache.length
       && e.cache.every((row) => [row.jobIdentity, row.jobName, row.manager, row.directory].every((field) => typeof field === "string")
@@ -96,13 +119,13 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
           && row.states.every((state, i) => state.state === ["warm", "cold", "unknown"][i] && stateSummary(state.before)
             && stateSummary(state.after) && (state.reductionSeconds === null || (state.state !== "unknown" && finite(state.reductionSeconds)))))))
       && [e.blockers, e.warnings].every((xs) => Array.isArray(xs) && xs.every((x) => typeof x === "string"))
-      && [e.before, e.after].every((s) => Number.isSafeInteger(s.selectedRuns) && s.selectedRuns >= 1 && s.selectedRuns <= 10
+      && [e.before, e.after].every((s) => Number.isSafeInteger(s.selectedRuns) && s.selectedRuns >= 1 && s.selectedRuns <= 20
         && Number.isSafeInteger(s.successes) && s.successes >= 0 && s.successes <= s.selectedRuns
         && s.reliabilitySamples === s.selectedRuns && Number.isSafeInteger(s.timingSamples)
         && s.timingSamples >= 0 && s.timingSamples <= s.successes
         && [s.meanSuccessfulRunnerSeconds, s.medianSuccessfulRunnerSeconds, s.successRate, s.rerunRate].every((n) => n === null || finite(n))
         && (s.observedExecutionSpan === undefined || component(s.observedExecutionSpan.samples, s.observedExecutionSpan.medianSeconds, s.successes))
-        && Array.isArray(s.runs) && s.runs.length <= 10 && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
+        && Array.isArray(s.runs) && s.runs.length <= 20 && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
           && (r.observation === null || (Array.isArray(r.observation.jobs) && r.observation.jobs.length <= 1000
             && r.observation.jobs.every((j) => finite(j.seconds) && j.seconds >= 0)))));
   } catch { return false; }
@@ -115,7 +138,7 @@ export function isSampleSuggestion(value: unknown): value is SampleSuggestion {
   try {
     const group = value as SampleSuggestion;
     return ["ready", "history-required", "no-comparable-samples"].includes(group.state)
-      && [group.before, group.after].every((runs) => Array.isArray(runs) && runs.length <= 10 && runs.every((r) =>
+      && [group.before, group.after].every((runs) => Array.isArray(runs) && runs.length <= 20 && runs.every((r) =>
         Number.isSafeInteger(r.id) && r.id > 0 && Number.isSafeInteger(r.attempt) && r.attempt > 0 && typeof r.conclusion === "string"))
       && (group.state === "ready" ? group.before.length > 0 && group.after.length > 0 && group.scope !== null
         && group.verified !== null && /^sha256:[0-9a-f]{64}$/.test(group.verified.proposalId)
@@ -130,7 +153,7 @@ export function isSampleSuggestion(value: unknown): value is SampleSuggestion {
 }
 
 export function selectedRunIds(text: string): number[] | null {
-  if (!/^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*){0,9}\s*$/.test(text)) return null;
+  if (!/^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*){0,19}\s*$/.test(text)) return null;
   const ids = text.split(",").map(Number);
   return ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length ? ids : null;
 }
@@ -192,7 +215,7 @@ export function measurementView(props: {
   const before = selectedRunIds(props.before), after = selectedRunIds(props.after);
   const saved = validMeasurement(props.measurement, props.id) ? props.measurement : null;
   const fields = (["before", "after"] as const).map((phase) => h("label", { key: phase, className: "ci-diet-label" },
-    t("measure." + phase), h("input", { type: "text", maxLength: 220, value: props[phase], disabled: props.busy,
+    t("measure." + phase), h("input", { type: "text", maxLength: 420, value: props[phase], disabled: props.busy,
       "aria-label": t("measure." + phase) + " " + props.id, placeholder: "100,101", className: "ci-diet-input",
       onChange: (event: { target: { value: string } }) => props.edit(phase, event.target.value) })));
   const suggestion = props.suggestion;
@@ -219,7 +242,20 @@ export function measurementView(props: {
     if (!effect.comparable) details.push(h("p", { key: "blocked", role: "status" }, t("measure.blocked") + ": " + effect.blockers.join(", ")));
     else details.push(h("strong", { key: "delta" }, t("measure.delta") + ": " + effect.observedReductionSeconds?.toFixed(1) + " s · "
       + t("measure.medianDelta") + " " + effect.observedMedianReductionSeconds?.toFixed(1) + " s"));
+    const confidence = effect.confidence;
+    if (confidence) {
+      const interval = confidence.medianReductionInterval;
+      const rate = confidence.environmentMatchRate;
+      details.push(h("p", { key: "confidence", className: "ci-diet-group-desc" },
+        t("measure.match") + " " + (rate === null ? "—" : (100 * rate).toFixed(1) + "%") + " · "
+        + t("measure.interval") + " " + (interval === null ? t("measure.hold." + confidence.reason)
+          : "[" + interval.lowerSeconds.toFixed(1) + ", " + interval.upperSeconds.toFixed(1) + "] s")));
+    }
     for (const phase of ["before", "after"] as const) {
+      const spread = confidence?.[phase];
+      if (spread) details.push(h("p", { key: phase + "-spread", className: "ci-diet-group-desc" },
+        t("measure." + phase) + " · Q1–Q3 " + spread.q1Seconds.toFixed(1) + "–" + spread.q3Seconds.toFixed(1)
+        + " s · " + t("measure.outliers") + " " + (spread.outlierRunIds.map(id => "#" + id).join(", ") || "0")));
       const summary = effect[phase];
       const span = summary.observedExecutionSpan;
       if (span !== undefined) details.push(h("p", { key: phase + "-span", className: "ci-diet-group-desc" },
