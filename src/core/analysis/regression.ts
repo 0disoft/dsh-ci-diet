@@ -4,6 +4,7 @@ import type { AppliedChange, ByteEdit } from "../contracts/schema.ts";
 import { allowedPaths } from "../patch/semantic.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { createLocalBinding } from "../scan/binding.ts";
+import { StoreCorruptionError } from "../support/store-files.ts";
 import { discoverWorkflows } from "../scan/discover.ts";
 import { isAnalyzable } from "../workflow/model.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
@@ -110,8 +111,14 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
     if (!file) return files.skipped.some(row => row.path === change.workflowPath || row.path === ".github/workflows")
       ? "unknown" : "removed";
     if (parseWorkflow(file.path, file.text).sha256 === change.after.hash) return "maintained";
-    const backup = store.readBackup(change.changeId);
-    const plan = store.readPlan(change.planId)?.plan;
+    let backup, plan;
+    try {
+      backup = store.readBackup(change.changeId);
+      plan = store.readPlan(change.planId)?.plan;
+    } catch (error) {
+      if (error instanceof StoreCorruptionError || (error instanceof Error && "syscall" in error)) return "unknown";
+      throw error;
+    }
     if (!backup || !plan || plan.planDigest !== change.planDigest
       || parseWorkflow(file.path, backup.afterText).sha256 !== change.after.hash) return "unknown";
     return targetState(backup.afterText, file.text, plan.payload.edits);

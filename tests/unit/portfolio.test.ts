@@ -1,3 +1,4 @@
+import { buildDigest } from "../../src/core/report/digest.ts";
 import { digestWindow } from "../../src/cli/digest.ts";
 import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
 import assert from "node:assert/strict";
@@ -511,4 +512,31 @@ test("digest compares closed UTC windows, requires evidence and replays offline 
   assert.equal(complete.newFindings[0].ruleId, "CD004");
   assert.match(await cli("html", 0), /<h1>CI Diet · weekly/);
   assert.match(await cli("markdown", 0), /Runner seconds · 45 → 30 · Δ -15/);
+});
+
+test("a corrupt backup leaves the other changes in the same digest available for review", async t => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: [env.checkout("one")], config: env.options.config, rules: ["CD004"] });
+  const window = digestWindow("weekly", NOW, null);
+  const prior = await runPortfolioCollection({ ...env.options, profile, window: previousPortfolioWindow(window),
+    runner: github(undefined, REPOS, s => stamp(s - 604800)).runner });
+  const current = await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  const store = PatchStore.open(env.options.stateDir);
+  const bindingId = current.collection.rows[0]!.bindingId!;
+  const manifest = store.writeBackup("change_bad", "before", "after", FILENAME, NOW);
+  for (const [id, file] of [["bad", FILENAME], ["gone", ".github/workflows/gone.yml"]] as const) {
+    store.saveChange({ schemaVersion: 2, provenance: "observed", changeId: "change_" + id,
+      bindingId, planId: "plan_" + id, planDigest: "sha256:" + "a".repeat(64), workflowPath: file, state: "APPLIED",
+      before: { path: file, hash: manifest.beforeHash, bytes: manifest.beforeBytes },
+      after: { path: file, hash: manifest.afterHash, bytes: manifest.afterBytes },
+      approvalChannel: "human-cli", approvalReference: "nonce_" + id, updatedAt: stamp(0) });
+  }
+  writeFileSync(join(store.root, "backups", "change_bad", "manifest.json"), "{");
+  const digest = buildDigest(store, "weekly", current, prior);
+  assert.equal(digest.complete, false);
+  assert.deepEqual(digest.gaps, ["owner/one UNVERIFIED_TARGET change_bad"]);
+  assert.equal(digest.changes.find(row => row.changeId === "change_bad")?.state, "unknown");
+  const other = digest.changes.find(row => row.changeId === "change_gone");
+  assert.equal(other?.state, "removed");
+  assert.equal(other?.review, true);
 });
