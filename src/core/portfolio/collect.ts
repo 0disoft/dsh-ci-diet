@@ -1,3 +1,4 @@
+import { emptyVerdicts } from "../review/quality-policy.ts";
 import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../review/portfolio-quality.ts";
 import { gitWorktreeRoot } from "../../adapters/git/local.ts";
 import { PortfolioRequestBudget, RequestBudget } from "../../adapters/github/budget.ts";
@@ -61,7 +62,7 @@ export function retained(store: Pick<PatchStore, "readRetainedHistoryEvidence">,
 
 function reviewCounts(store: ReviewReader, snapshot: NonNullable<PortfolioInput["snapshot"]>,
   profile: PortfolioProfile, candidates: QualityCandidate[]) {
-  const counts = { valid: 0, false_positive: 0, deferred: 0, unreviewed: 0 };
+  const counts = emptyVerdicts();
   try {
     const decisions = latestEvaluations(store.reviews.list(snapshot.binding.bindingId));
     if (profile.quality) candidates.push(...qualityCandidates(snapshot, profile.config, decisions));

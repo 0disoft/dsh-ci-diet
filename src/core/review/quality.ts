@@ -1,12 +1,12 @@
 import { digestOf } from "../../shared/cdj1.ts";
 import type { AnalysisReport, Config, Finding, RepositoryBinding } from "../contracts/schema.ts";
 import type { PatchStore } from "../patch/store.ts";
-import { cd003, cd005 } from "../rules/index.ts";
+import { decisionStats, emptyVerdicts, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
 import { discoverWorkflows } from "../scan/discover.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
 import type { FindingReviewRecord } from "./store.ts";
 
-export const RULE_QUALITY_GATE = { repositories: 5, decidedCandidates: 30, maxFalsePositiveRate: 0.1 } as const;
+export { RULE_QUALITY_GATE };
 
 export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">, binding: RepositoryBinding, config: Config,
   latest: ReadonlyMap<string, FindingReviewRecord>) {
@@ -15,7 +15,7 @@ export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">
   const { report, history } = evidence;
   const workflows = discoverWorkflows(binding.workspaceRoot, { maxBytes: config.storage.workflowMaxBytes }).workflows
     .map((file) => parseWorkflow(file.path, file.text));
-  const results = [cd003, cd005].map((rule) => {
+  const results = QUALITY_RULES.map((rule) => {
     const samples: Record<string, number> = {};
     const reasons: Record<string, number> = {};
     const evaluation = rule.evaluate({
@@ -27,15 +27,14 @@ export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">
       },
     });
     const findings = [...new Map(evaluation.findings.map((finding) => [finding.fingerprint, finding])).values()];
-    const verdicts = { valid: 0, false_positive: 0, deferred: 0, unreviewed: 0 };
+    const verdicts = emptyVerdicts();
     for (const finding of findings) {
       const record = latest.get(finding.fingerprint);
       verdicts[record?.evaluation.verdict ?? "unreviewed"]++;
     }
-    const decided = verdicts.valid + verdicts.false_positive;
     return {
       findings, ruleId: rule.id, samples, reasons, outcomes: evaluation.results.flatMap((result) => result.reasons),
-      candidates: findings.length, verdicts, decided, falsePositiveRate: decided === 0 ? null : verdicts.false_positive / decided,
+      candidates: findings.length, verdicts, ...decisionStats(verdicts),
     };
   });
   const findings: Finding[] = results.flatMap((result) => result.findings);

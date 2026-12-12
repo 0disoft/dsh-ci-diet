@@ -1,11 +1,8 @@
 import type { Config, Finding } from "../contracts/schema.ts";
 import type { HistoryEvidence } from "../report/store.ts";
-import { cd003, cd005 } from "../rules/index.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
-import { RULE_QUALITY_GATE } from "./quality.ts";
+import { decisionStats, emptyVerdicts, isDecision, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
 import type { FindingReviewRecord, ReviewVerdict } from "./store.ts";
-
-const reviewedRules = [cd003, cd005];
 
 export interface QualityCandidate {
   repositoryId: string;
@@ -28,7 +25,7 @@ export function qualityCandidates(snapshot: HistoryEvidence, config: Config,
       if (refs.has("workflow:" + workflow.path + "@" + workflow.sha256)) pinned.set(workflow.path, workflow);
     }
   }
-  const findings: Finding[] = reviewedRules.flatMap(rule => {
+  const findings: Finding[] = QUALITY_RULES.flatMap(rule => {
     if (report.ruleResults.some(row => row.ruleId === rule.id)) return report.findings.filter(row => row.ruleId === rule.id);
     return rule.evaluate({ mode: "history", identity: binding, coverage: report.coverage, history, config,
       generatedAt: report.generatedAt, workflows: [...pinned.values()] }).findings;
@@ -45,8 +42,8 @@ export function qualityCandidates(snapshot: HistoryEvidence, config: Config,
 
 export function portfolioQuality(candidates: readonly QualityCandidate[], unavailable: number, duplicateCheckouts: number) {
   const gate = RULE_QUALITY_GATE;
-  const rules = reviewedRules.map(rule => {
-    const verdicts = { valid: 0, false_positive: 0, deferred: 0, unreviewed: 0 };
+  const rules = QUALITY_RULES.map(rule => {
+    const verdicts = emptyVerdicts();
     const seen = new Set<string>();
     const repositories = new Map<string, { repository: string; decided: number; candidates: number; falsePositives: number }>();
     let duplicates = 0, differentVersion = 0;
@@ -59,12 +56,11 @@ export function portfolioQuality(candidates: readonly QualityCandidate[], unavai
       const repo = repositories.get(row.repositoryId) ?? { repository: row.repository, decided: 0, candidates: 0, falsePositives: 0 };
       repo.candidates++;
       verdicts[row.verdict]++;
-      if (row.verdict === "valid" || row.verdict === "false_positive") repo.decided++;
+      if (isDecision(row.verdict)) repo.decided++;
       if (row.verdict === "false_positive") repo.falsePositives++;
       repositories.set(row.repositoryId, repo);
     }
-    const decided = verdicts.valid + verdicts.false_positive;
-    const falsePositiveRate = decided ? verdicts.false_positive / decided : null;
+    const { decided, falsePositiveRate } = decisionStats(verdicts);
     const distribution = [...repositories.values()].sort((a, b) => b.decided - a.decided || a.repository.localeCompare(b.repository));
     const decidedRepositories = distribution.filter(row => row.decided > 0).length;
     const largestShare = decided ? distribution[0]!.decided / decided : null;
