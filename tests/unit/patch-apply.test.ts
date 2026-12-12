@@ -1,3 +1,4 @@
+import { auditChanges, targetState } from "../../src/core/analysis/regression.ts";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -1590,4 +1591,39 @@ test("revert rereads the journal after another writer completes the revert", asy
   assert.equal(f.store.readChange(changeId)?.state, "REVERTED");
   assert.equal(f.store.readChange(changeId)?.updatedAt, firstRevert.toISOString().replace(".000Z", "Z"));
   assert.equal(readFileSync(f.file, "utf8"), otherEdit);
+});
+
+test("digest rechecks the applied target independently of unrelated workflow changes", async t => {
+  const f = setup(WORKFLOW, "CD005");
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  approvePlan({ store: f.store, planId: f.plan.planId,
+    confirmation: approvalConfirmation(f.plan), subjectId: "tester", channel: "human-cli", now: f.now });
+  const result = await applyPlan({ store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" });
+  assert.equal(result.change?.state, "APPLIED");
+  const check = () => auditChanges(f.store, f.binding.bindingId, f.root, 524288)[0]!;
+  const after = fs.readFileSync(f.file, "utf8");
+  assert.equal(check().state, "maintained");
+  writeFileSync(f.file, "# note\n" + after);
+  assert.equal(check().state, "maintained");
+  writeFileSync(f.file, after.replace("timeout-minutes: 15", "timeout-minutes: 30"));
+  assert.equal(check().state, "modified");
+  assert.equal(check().review, true);
+  writeFileSync(f.file, WORKFLOW);
+  assert.equal(check().state, "removed");
+  writeFileSync(f.file, "jobs: [");
+  assert.equal(check().state, "unknown");
+  rmSync(f.file);
+  assert.equal(check().state, "removed");
+});
+
+test("digest follows a moved cache step and declines ambiguous matches", () => {
+  const edit = { kind: "insertMapping" as const, ruleId: "CD006" as const, semanticPath: "jobs.build.steps[0].with.cache",
+    startByte: 0, endByte: 0, replacementUtf8: "" };
+  const source = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n";
+  const setup = "      - uses: actions/setup-node@v4\n        with:\n          cache: npm\n";
+  const check = (steps: string) => targetState(source + setup, source + steps, [edit]);
+  assert.equal(check("      - run: echo ok\n" + setup), "maintained");
+  assert.equal(check(setup.replace("npm", "pnpm")), "modified");
+  assert.equal(check("      - run: npm ci\n"), "removed");
+  assert.equal(check(setup + setup), "unknown");
 });
