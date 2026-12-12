@@ -1,4 +1,4 @@
-import { buildDigest } from "../../src/core/report/digest.ts";
+import { buildDigest, renderDigest } from "../../src/core/report/digest.ts";
 import { digestWindow } from "../../src/cli/digest.ts";
 import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
 import assert from "node:assert/strict";
@@ -539,4 +539,44 @@ test("a corrupt backup leaves the other changes in the same digest available for
   const other = digest.changes.find(row => row.changeId === "change_gone");
   assert.equal(other?.state, "removed");
   assert.equal(other?.review, true);
+});
+
+test("digest credits only maintained applications inside the inclusive collection seconds", async t => {
+  const env = testCheckouts(t);
+  const root = env.checkout("one");
+  const profile = portfolioProfile({ paths: [root], config: env.options.config, rules: ["CD004"] });
+  const window = digestWindow("weekly", NOW, null);
+  const prior = await runPortfolioCollection({ ...env.options, profile, window: previousPortfolioWindow(window),
+    runner: github(undefined, REPOS, s => stamp(s - 604800)).runner });
+  const current = await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  const store = PatchStore.open(env.options.stateDir);
+  const bindingId = current.collection.rows[0]!.bindingId!;
+  const after = WORKFLOW.replace("    runs-on:", "    timeout-minutes: 15\n    runs-on:");
+  for (const [id, updatedAt] of [
+    ["before", "2026-12-02T23:59:59.999Z"], ["start", "2026-12-03T00:00:00.000Z"],
+    ["last", "2026-12-09T23:59:59.999Z"], ["after", "2026-12-10T00:00:00.000Z"],
+    ["reverted", stamp(0)], ["removed", stamp(1)],
+  ] as const) {
+    const path = ".github/workflows/" + id + ".yml";
+    const manifest = store.writeBackup(id, WORKFLOW, after, path, new Date(updatedAt));
+    if (id !== "removed") writeFileSync(join(root, path), id === "reverted" ? WORKFLOW : after);
+    store.saveChange({ schemaVersion: 2, provenance: "observed", changeId: id, bindingId, workflowPath: path,
+      planId: "plan_" + id, planDigest: "sha256:" + "a".repeat(64), state: id === "reverted" ? "REVERTED" : "APPLIED",
+      before: { path, hash: manifest.beforeHash, bytes: manifest.beforeBytes },
+      after: { path, hash: manifest.afterHash, bytes: manifest.afterBytes },
+      approvalChannel: "human-cli", approvalReference: "nonce_" + id, updatedAt });
+  }
+  const report = buildDigest(store, "weekly", current, prior);
+  assert.equal(report.complete, true);
+  assert.deepEqual(Object.fromEntries(report.changes.map(row => [row.changeId, [row.state, row.completed]])), {
+    before: ["maintained", false], start: ["maintained", true], last: ["maintained", true],
+    after: ["maintained", false], removed: ["removed", false],
+  });
+  const markdown = renderDigest(report, false);
+  const section = markdown.split("## Applied this period and still maintained (2)\n")[1]?.split("## Current checkout audit")[0];
+  assert.ok(section);
+  assert.deepEqual(section.trim().split("\n").sort(), [
+    "- owner/one · .github/workflows/last.yml · last",
+    "- owner/one · .github/workflows/start.yml · start",
+  ]);
 });
