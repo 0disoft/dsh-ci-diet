@@ -18,7 +18,7 @@ npm install --global dsh-ci-diet@0.19.0
 dsh plugin --profile web add dsh-ci-diet@0.19.0
 ```
 
-CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.24.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.24.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+CI Diet 0.19.1 adds DSH `0.3.0-alpha.1` to the existing `>=0.2.1-rc.2 <0.3.0-0` and `>=0.2.2-rc.1 <0.3.0-0` ranges. If DSH marks 0.19.0 as incompatible, install the 0.25.0 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.25.0.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
@@ -437,7 +437,7 @@ version blocks a verified recommendation for that scope. Sync a narrower
 window around the application if the run limit left coverage incomplete.
 
 Within that observed transition, the selector checks workflow hashes, stable
-job and matrix leg identities, and runner labels. It keeps up to ten recent
+job and matrix leg identities, and runner labels. It keeps up to twenty recent
 runs per phase with at least one successful first attempt in each phase.
 Compatible failures and reruns contribute to the selected-sample reliability
 rates. GitHub fixes the original commit and ref for reruns, so their latest
@@ -447,7 +447,7 @@ An explicit selection can use the same verified interval when its runs are
 in the saved evidence. Other comparable hand-picked runs produce an
 `exploratory` comparison with their observed successful-attempt times.
 Known reversed or overlapping creation times block the comparison. Select
-at most ten runs per phase. Live collection rechecks the selected run's
+at most twenty runs per phase. Live collection rechecks the selected run's
 attempt, creation time, workflow hash, and job scope against the recommendation.
 If the proposal has changed, refresh the suggestion before measuring.
 
@@ -457,6 +457,21 @@ its base and head SHAs. A merge SHA must have those two parents. A head-only
 SHA requires identical workflow bytes at both parents. Comparisons are scoped
 to a single PR and base branch when recorded. All collection uses the
 read-only GitHub API with a two-minute deadline. [GitHub pull request workflow semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+
+The full measurement and DSH review show Q1–Q3 and flag runs outside the
+1.5 IQR fences without dropping them. The match rate counts comparable pairs
+among the timing candidates. It checks observed scope, job identities and
+runner labels. Exact runner images and cache state can still differ.
+
+A verified transition with at least seven successful first attempts per phase
+and distinct commits can show a 95% interval for the before median minus the
+after median, in runner seconds. It uses binomial order statistics with a
+1.25% allowance per tail across the two medians. Coverage assumes independent,
+representative observations within each phase. A range crossing zero allows
+both faster and slower runs. The interval cannot establish causation.
+Other comparisons include a reason for withholding the interval. Reading
+a saved measurement validates its original calculation and derives these
+fields in memory without rewriting older generations.
 
 The JSON links the change ID, plan digest, source history report, transition
 bounds and run attempts. It reports mean and median successful-run runner
@@ -493,8 +508,8 @@ both samples belong to the same confirmed state.
 Collection reads each selected run's metadata once before collecting its
 workflow definition and jobs, then once afterward to reject changed attempts,
 SHAs, scope or PR snapshots. Successful runs use at most ten attempt-specific
-job pages each. All measurement requests share one bounded ledger: 60 metadata
-and merge-commit reads, 40 workflow-definition reads and 200 job-page reads.
+job pages each. All measurement requests share one bounded ledger: 120 metadata
+and merge-commit reads, 80 workflow-definition reads and 400 job-page reads.
 Repeated immutable workflow SHAs reuse their definition hash within the request.
 
 CD006 Bun cache plans use the setup-bun step index, require a tracked text `bun.lock`, and preserve frozen installation and tests. Custom Bun configuration stays review-only; see the [rule specification](../spec/rules.md#bun-dependency-cache-variant). Cache restore/save overhead can exceed its benefit.
@@ -513,11 +528,29 @@ ci-diet billing reconcile --cwd . --usage usage.csv --account organization:examp
 ci-diet billing report --id <reconciliation-id>
 ```
 
+For multiple repositories, supply a saved portfolio collection ID and
+optionally an earlier collection ID. Use a single CSV covering both periods.
+
+```bash
+ci-diet billing portfolio --collection CURRENT_ID --previous PREVIOUS_ID --usage usage.csv --account organization:example --state-dir .ci-diet
+```
+
+Only full UTC days inside each collection are included. Each period has
+its own exclusions. The comparison subtracts previous from current for
+supported runner usage. It requires non-overlapping periods of equal length,
+matching repository identities and source rows for each repository.
+Unsupported units or SKUs in scope and inconsistent amounts block the delta.
+The CSV alone cannot prove that the export includes every charge.
+The result lists matched model costs separately from net usage and shows
+local measurements recorded in each period by measurement date. No net
+charge is attributed to an individual workflow edit. Use `billing report`
+to reopen the immutable result.
+
 Account prefixes are `organization:`, `user:`, and `enterprise:`. Use the
 account that produced the export. For an organization or user export, a bare
 repository name uses the declared account when the row has no organization.
 Enterprise reconciliation requires organization attribution in the source row.
-Both commands run offline and emit JSON. Use `--state-dir` to select the store
+All billing commands run offline and emit JSON. Use `--state-dir` to select the store
 or `--out` to write to a new file. A reconciliation can use up to 366 UTC days
 and a CSV up to 16 MiB with 100,000 data rows.
 
@@ -530,7 +563,7 @@ list-price estimate. See the [cost model](../spec/cost-model.md#offline-usage-re
 
 In **CI Diet Review**, choose **Find candidate runs** to fill the before and
 after fields from saved history and review exclusions. You can also enter
-1–10 comma-separated IDs per phase. Choose **Measure selected runs** with
+1–20 comma-separated IDs per phase. Choose **Measure selected runs** with
 network access enabled. A saved CLI measurement appears on refresh.
 The panel shows the verified transition bounds or an exploratory label,
 signed runner-time differences, observed execution spans and the modeled

@@ -3,7 +3,16 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.24.0 (Unreleased)
+## 0.25.0 (Unreleased)
+
+- Measure up to 20 runs per phase. Show quartiles, outlier IDs, comparable
+  pairs and a conditional 95% interval for the difference in median runner time.
+- Reconcile saved portfolio collections against GitHub metered usage offline.
+  Compare net costs and discounts separately from modeled and observed effects.
+- Validate v1–v5 measurements before normalizing them in memory. Original cache
+  files remain unchanged on replay.
+
+### Included from 0.24.0
 
 - Refresh multi-page rolling run lists with an overlap and daily reconciliation.
   Use CI_DIET_FULL_SYNC=1 to refresh the whole run list immediately.
