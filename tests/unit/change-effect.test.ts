@@ -602,12 +602,12 @@ test("manual measurements preserve exploration and block known reversed time ord
 test("median confidence uses independent run counts, retains outliers and withholds duplicate-commit intervals", () => {
   const scope = { event: "push" as const, branch: "main", pullRequest: null };
   const jobs = [{ workflowIdentity: "check", name: "check", labels: ["ubuntu-latest"], seconds: 0, steps: [] }];
-  const compute = (n: number, duplicate = false, recent = 40) => {
+  const compute = (n: number, duplicate = false, recent = 40, initial = 40) => {
     const phase = (before: boolean) => Array.from({ length: n }, (_, i) => {
       const id = (before ? 1 : 101) + i;
       const headSha = (duplicate ? "1" : id.toString(16)).padStart(40, "0");
       const createdAt = new Date(Date.parse(change.updatedAt) + 60000 * (before ? i - n : i + 1)).toISOString();
-      const seconds = before ? (i === n - 1 ? 200 : 60) : i < n / 2 ? 40 : recent;
+      const seconds = before ? (i === n - 1 ? 200 : 60) : i < n / 2 ? initial : recent;
       return { id, attempt: 1, conclusion: "success", createdAt, headSha, scope,
         workflowHash: before ? change.before.hash : change.after.hash,
         observation: { id, attempt: 1, repository: "owner/repo", workflow, ...scope, sha: headSha, jobs: [{ ...jobs[0]!, seconds }] } };
@@ -628,6 +628,9 @@ test("median confidence uses independent run counts, retains outliers and withho
   assert.equal(timingDrift(compute(7, false, 49))?.degraded, false);
   assert.deepEqual(timingDrift(compute(7, false, 50)), { before: 60, initial: 40, recent: 50,
     earlyIds: [101,102,103], recentIds: [105,106,107], degraded: true });
+  assert.equal(timingDrift(compute(7, false, 62.399, 52))?.degraded, false);
+  assert.equal(timingDrift(compute(7, false, 62.4, 52))?.degraded, true);
+  assert.equal(timingDrift(compute(7, false, 49.999, 40))?.degraded, false);
   const seven = compute(7).confidence;
   assert.equal(seven.matchingPairs, 49);
   assert.deepEqual(seven.before?.outlierRunIds, [7]);

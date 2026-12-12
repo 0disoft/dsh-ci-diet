@@ -89,8 +89,13 @@ export function timingDrift(effect: ChangeEffect) {
     run.observation!.jobs.reduce((sum, job) => sum + job.seconds, 0)))!;
   const before = effect.before.medianSuccessfulRunnerSeconds!;
   const initial = seconds(early), recent = seconds(late);
+  // Job durations are millisecond-based. Even-sized medians can land on half milliseconds.
+  const ticksPerSecond = 2000;
+  const initialTicks = Math.round(initial * ticksPerSecond);
+  const increaseTicks = Math.round(recent * ticksPerSecond) - initialTicks;
   return { before, initial, recent, earlyIds: early.map(run => run.id), recentIds: late.map(run => run.id),
-    degraded: initial < before && recent - initial >= Math.max(10, initial * 0.2) };
+    degraded: initialTicks < Math.round(before * ticksPerSecond)
+      && increaseTicks >= 10 * ticksPerSecond && increaseTicks * 5 >= initialTicks };
 }
 
 export function auditChanges(store: PatchStore, bindingId: string, root: string, maxBytes: number, checkBinding = false) {
