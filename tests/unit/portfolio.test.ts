@@ -1,3 +1,4 @@
+import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -399,4 +400,63 @@ test("adjacent history sizes schedule the smaller repository first and reserve t
   assert.equal(next.calls[0]?.pathname, "/repos/owner/one");
   assert.deepEqual(second.collection.rows.map(row => row.budget?.limit), [7, 5]);
   assert.equal(second.report.collection.completed, 2);
+});
+
+test("billing portfolio compares exact net USD across pinned collections without counting aliases or missing rows", async t => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: [env.checkout("one"), env.checkout("alias", "one"), env.checkout("two")],
+    config: env.options.config, rules: ["CD004"] });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: "2026-12-09T23:59:59.000Z" };
+  const before = await runPortfolioCollection({ ...env.options, profile, window: previousPortfolioWindow(window),
+    runner: github(undefined, REPOS, s => stamp(s - 86400)).runner });
+  const after = await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  const store = PatchStore.open(env.options.stateDir);
+  const change = { schemaVersion: 2 as const, provenance: "observed" as const, changeId: "change_billing",
+    bindingId: after.collection.rows[0]!.bindingId!, planId: "plan_billing", planDigest: "sha256:" + "a".repeat(64),
+    workflowPath: FILENAME, state: "APPLIED" as const, before: { path: FILENAME, hash: "sha256:" + "a".repeat(64), bytes: 1 },
+    after: { path: FILENAME, hash: "sha256:" + "b".repeat(64), bytes: 1 },
+    approvalChannel: "human-cli" as const, approvalReference: "nonce_billing", updatedAt: stamp(0) };
+  store.saveChange(change);
+  const sample = (id: number, workflowHash: string, seconds: number) => ({ id, attempt: 1, conclusion: "success", workflowHash,
+    observation: { id, attempt: 1, repository: "owner/one", workflow: FILENAME, branch: "main", event: "push",
+      sha: "a".repeat(40), jobs: [{ name: "check", labels: ["ubuntu-latest"], seconds, steps: [] }] } });
+  store.saveMeasurement(measureChangeEffect(change, [sample(1, change.before.hash, 10.5)], [sample(2, change.after.hash, 8)]),
+    new Date(stamp(1)));
+  const usage = join(env.root, "meter.csv");
+  const lines = [
+    "date,product,sku,quantity,unit_type,gross_amount,discount_amount,net_amount,organization,repository",
+    "2026-12-08,Actions,actions_linux,1,minutes,.01,0,.01,owner,one",
+    "2026-12-08,Actions,actions_linux,3,minutes,.03,0,.03,owner,two",
+    "2026-12-09,Actions,actions_linux,1,minutes,.01,.01,0,owner,one",
+    "2026-12-09,Actions,actions_linux,3,minutes,.03,.001,.029,owner,two",
+  ];
+  const cli = async (...args: string[]) => {
+    let stdout = "", stderr = "";
+    const exit = await executeCli(["billing", ...args, "--state-dir", env.options.stateDir], {
+      cwd: env.root, stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } },
+    });
+    assert.equal(exit, 0, stderr);
+    return JSON.parse(stdout);
+  };
+  const compare = () => cli("portfolio", "--usage", usage, "--account", "organization:owner",
+    "--collection", after.collection.id, "--previous", before.collection.id);
+  writeFileSync(usage, lines.join("\n"));
+  const result = await compare();
+  assert.deepEqual(result.comparison, { blockers: [], netChangeUsd: "-0.011", discountChangeUsd: "0.011" });
+  assert.equal(result.after.billed.matchedNetUsd, "0.029");
+  assert.equal(result.after.billed.rows, 2);
+  assert.equal(result.after.repositories[0].measurements[0].observedMedianReductionSeconds, "2.5");
+  assert.equal(result.after.repositories[0].measurements[0].attributableNetUsd, null);
+  assert.deepEqual(result.before.repositories[0].measurements, []);
+  assert.equal(result.after.comparedModel.pricedBuckets, 2);
+  assert.equal(result.verifiedCausalSavings, false);
+  writeFileSync(usage, lines.slice(0, -1).join("\n"));
+  const missing = await compare();
+  assert.equal(missing.comparison.netChangeUsd, null);
+  assert.deepEqual(missing.comparison.blockers, ["SOURCE_USAGE_MISSING"]);
+  writeFileSync(usage, [...lines, "2026-12-09,Actions,storage,1,GB,.01,0,.01,owner,two"].join("\n"));
+  const unsupported = await compare();
+  assert.equal(unsupported.comparison.netChangeUsd, null);
+  assert.ok(unsupported.after.excluded.some((item: { reason: string }) => item.reason === "UNIT_UNSUPPORTED"));
+  assert.deepEqual(await cli("report", "--id", result.reconciliationId), result);
 });

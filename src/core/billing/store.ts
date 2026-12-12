@@ -1,7 +1,10 @@
+import type { reconcilePortfolio } from "./portfolio.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { StoreCorruptionError } from "../support/store-files.ts";
 import { billingReconciliationId, type BillingReconciliation } from "./reconcile.ts";
+
+type BillingRecord = BillingReconciliation | ReturnType<typeof reconcilePortfolio>;
 
 interface BillingStoreIO {
   readonly root: string;
@@ -33,9 +36,9 @@ export class BillingStore {
     return path;
   }
 
-  read(id: string): BillingReconciliation | null {
+  read(id: string): BillingRecord | null {
     const path = this.path(id);
-    const record = this.io.readJson<BillingReconciliation>(path);
+    const record = this.io.readJson<BillingRecord>(path);
     if (record === null) return null;
     const { reconciliationId, ...body } = record;
     try {
@@ -46,7 +49,7 @@ export class BillingStore {
     throw new StoreCorruptionError(path, "billing reconciliation content mismatch");
   }
 
-  save(record: BillingReconciliation): BillingReconciliation {
+  save(record: BillingRecord): BillingRecord {
     return this.io.withWriteLock(() => {
       const id = record.reconciliationId;
       const path = this.path(id);

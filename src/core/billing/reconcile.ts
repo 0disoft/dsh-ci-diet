@@ -77,7 +77,7 @@ function runnerSku(value: string): string | undefined {
 }
 
 /** A repo slug or its organization must corroborate the declared account scope. */
-function usageScope(row: UsageRow, scope: BillingScope): ScopeKey | string {
+export function usageRepository(row: UsageRow, scope: Omit<BillingScope, "repository">): { slug: string } | string {
   if (!["actions", "github_actions"].includes(normalizedName(row.product))) return "OTHER_PRODUCT";
   if (row.date < scope.from || row.date > scope.to) return "OUTSIDE_DATE_RANGE";
   if (row.repository === "") return "REPOSITORY_MISSING";
@@ -88,7 +88,13 @@ function usageScope(row: UsageRow, scope: BillingScope): ScopeKey | string {
   const owner = slug.split("/")[0]!;
   if (organization !== "" && organization !== owner) return "REPOSITORY_OWNER_MISMATCH";
   if (scope.account.kind === "enterprise" ? organization === "" : owner !== scope.account.name) return "ACCOUNT_SCOPE_UNVERIFIED";
-  if (slug !== scope.repository) return "OTHER_REPOSITORY";
+  return { slug };
+}
+
+function usageScope(row: UsageRow, scope: BillingScope): ScopeKey | string {
+  const target = usageRepository(row, scope);
+  if (typeof target === "string") return target;
+  if (target.slug !== scope.repository) return "OTHER_REPOSITORY";
   if (!["minute", "minutes", "machine_minute", "machine_minutes"].includes(normalizedName(row.unit))) return "UNIT_UNSUPPORTED";
   const sku = runnerSku(row.sku);
   if (sku === undefined) return "SKU_UNSUPPORTED";
@@ -127,7 +133,7 @@ function modelUsage(model: ReturnType<typeof modelEvidence>, scope: BillingScope
     if (model === null) return "MODEL_EVIDENCE_UNAVAILABLE";
     if (!model.complete) return "MODEL_COLLECTION_UNVERIFIED";
     const start = utcStart(date);
-    if (start < Date.parse(model.history.requestedFrom) || start + DAY > Date.parse(model.history.requestedTo)) return "MODEL_DAY_NOT_FULLY_COVERED";
+    if (start < Date.parse(model.history.requestedFrom) || start + DAY - 1000 > Date.parse(model.history.requestedTo)) return "MODEL_DAY_NOT_FULLY_COVERED";
     return null;
   };
   if (model === null || !model.complete) return { modeled, blockedDays, excluded, dayStatus };
