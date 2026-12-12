@@ -11,6 +11,7 @@ import { outputContract, type OutputContract } from "./output.ts";
 import { type CliContext } from "./context.ts";
 
 export interface Options {
+  readonly period: "weekly" | "monthly";
   readonly command: string;
   readonly contract: OutputContract | null;
   readonly reviewQuality: boolean;
@@ -39,7 +40,7 @@ export interface Options {
   readonly subject: string;
   readonly claims: readonly string[];
   readonly report: string | null;
-  readonly format: "text" | "json" | "html" | "github";
+  readonly format: "text" | "json" | "html" | "github" | "markdown";
   readonly checkouts: readonly string[];
   readonly portfolioFrom: string | null;
   readonly portfolioTo: string | null;
@@ -98,6 +99,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let subject = "local-user";
   let claims: readonly string[] = [];
   let report: string | null = null;
+  let period: Options["period"] | undefined;
   let format: Options["format"] = "text";
   const checkouts: string[] = [];
   let portfolioFrom: string | null = null, portfolioTo: string | null = null, portfolioMaxAgeHours: number | null = null;
@@ -137,6 +139,10 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       exportBaseline = takeValue(index++, arg);
     } else if (arg === "--fail-on-new") {
       failOnNew = true;
+    } else if (arg === "--period") {
+      const value = takeValue(index++, arg);
+      if (value !== "weekly" && value !== "monthly") throw new UsageError("INVALID_VALUE:--period");
+      period = value;
     } else if (arg === "--profile") {
       portfolioProfilePath = takeValue(index, arg);
       index += 1;
@@ -268,7 +274,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     } else if (arg === "--format") {
       const value = takeValue(index, "--format");
       index += 1;
-      if (value !== "text" && value !== "json" && value !== "html" && value !== "github") throw new UsageError("INVALID_VALUE:--format");
+      if (value !== "text" && value !== "json" && value !== "html" && value !== "github" && value !== "markdown") throw new UsageError("INVALID_VALUE:--format");
       format = value;
     } else if (arg.startsWith("-")) {
       throw new UsageError("UNKNOWN_FLAG:" + arg);
@@ -279,8 +285,9 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
+  if (command !== "digest" && (period !== undefined || format === "markdown")) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || exportBaseline !== null || base !== null || head !== null || prCheckJsonOutPath !== null))
-    || (command !== "portfolio" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
+    || (command !== "portfolio" && command !== "digest" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
       || portfolioProfilePath !== null || portfolioResumeId !== null || portfolioCollectionId !== null || portfolioComparePrevious
       || portfolioRequestLimit !== null))) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (contract !== null && (!["scan", "sync", "report", "portfolio", "pr-check"].includes(command) || format === "html")) {
@@ -290,7 +297,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   const out = outPath === null ? null : resolve(effectiveCwd, outPath);
   const stateDir = stateDirPath === null ? null : resolve(effectiveCwd, stateDirPath);
   return {
-    command,
+    command, period: period ?? "weekly",
     contract,
     reviewQuality,
     cwd: effectiveCwd,

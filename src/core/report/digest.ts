@@ -1,0 +1,102 @@
+import { auditChanges } from "../analysis/regression.ts";
+import type { PatchStore } from "../patch/store.ts";
+import { retained, type readPortfolioCollection } from "../portfolio/collect.ts";
+import { comparePortfolioPeriods } from "../portfolio/comparison.ts";
+import { collectionId, previousPortfolioWindow } from "../portfolio/profile.ts";
+import { ENGINE_VERSION } from "../version.ts";
+import { escapeHtml } from "./html.ts";
+
+type Period = ReturnType<typeof readPortfolioCollection>;
+
+export function buildDigest(store: PatchStore, period: "weekly" | "monthly", current: Period, previous: Period | null) {
+  const { profile, window } = current.collection;
+  const prior = previousPortfolioWindow(window);
+  const comparison = comparePortfolioPeriods(current.report, previous?.report ?? null, prior, collectionId(profile, prior));
+  const gaps: string[] = [];
+  const newFindings: { repository: string; ruleId: string; file: string; title: string; fingerprint: string }[] = [];
+  type HistoryIndex = Map<string, { scope: string | null; fingerprints: Set<string> }>;
+  const sameScope = JSON.stringify(current.report.comparison.collectionScope) === JSON.stringify(previous?.report.comparison.collectionScope);
+  function inventory(source: Period, label: string, old?: HistoryIndex) {
+    const entries: HistoryIndex = new Map();
+    const results = new Map(source.report.repositories.filter(row => row.collectionState !== "duplicate").map(row => [row.checkout, row]));
+    for (const row of source.collection.rows) {
+      if (row.state === "duplicate") continue;
+      const result = results.get(row.checkout)!;
+      const snapshot = retained(store, row, source.collection.window);
+      if (!snapshot || row.state !== "complete" || result.comparisonBlockers.length || result.coverageGaps.length) {
+        gaps.push([label, result.repository, row.error ?? row.state, ...result.comparisonBlockers, ...result.coverageGaps, ...result.warnings].join(" "));
+        continue;
+      }
+      const id = result.repositoryId!;
+      if (!old) {
+        entries.set(id, { scope: result.analysisScope, fingerprints: new Set(snapshot.report.findings.map(item => item.fingerprint)) });
+        continue;
+      }
+      const before = old.get(id);
+      if (!before || before.scope !== result.analysisScope || !sameScope) {
+        gaps.push(result.repository + " FINDINGS_NOT_COMPARABLE");
+        continue;
+      }
+      const seen = new Set(before.fingerprints);
+      for (const { fingerprint, ruleId, workflowPath, title } of snapshot.report.findings) {
+        if (seen.has(fingerprint)) continue;
+        seen.add(fingerprint);
+        newFindings.push({ repository: result.repository, ruleId, file: workflowPath, title, fingerprint });
+      }
+    }
+    return entries;
+  }
+  const old = previous ? inventory(previous, "previous") : undefined;
+  if (!old) gaps.push("PREVIOUS_COLLECTION_UNAVAILABLE");
+  inventory(current, "current", old);
+  const changes = current.collection.rows.flatMap(row => {
+    if (row.state === "duplicate" || !row.bindingId) return [];
+    const repository = row.repository ?? row.checkout;
+    try {
+      return auditChanges(store, row.bindingId, row.checkout, profile.config.storage.workflowMaxBytes, true).map(change => {
+        if (change.state === "unknown") gaps.push(repository + " UNVERIFIED_TARGET " + change.changeId);
+        const applied = Date.parse(change.appliedAt);
+        return { repository, ...change, completed: change.state === "maintained" &&
+          applied >= Date.parse(window.from) && applied < Date.parse(window.to) + 1000 };
+      });
+    } catch {
+      gaps.push(repository + " CHANGE_AUDIT_UNAVAILABLE");
+      return [];
+    }
+  });
+  return { schemaVersion: 1, engineVersion: ENGINE_VERSION, period, window, collectionId: current.collection.id,
+    complete: current.report.complete && comparison.previousComplete && !gaps.length, comparison, gaps, newFindings, changes };
+}
+
+export function renderDigest(report: ReturnType<typeof buildDigest>, html: boolean) {
+  const lines: string[] = html ? ['<!doctype html><html lang="en"><meta charset="utf-8"><title>CI Diet digest</title>',
+    "<style>body{font:16px/1.6 system-ui;max-width:60rem;margin:3rem auto;padding:0 1rem;overflow-wrap:anywhere}h2{border-bottom:1px solid #789}</style><body>"] : [];
+  function line(text: string, level = 0) {
+    const tag = level ? "h" + level : "p";
+    const clean = text.replaceAll(/\p{Cc}/gu, " ");
+    lines.push(html ? "<" + tag + ">" + escapeHtml(clean) + "</" + tag + ">"
+      : (level ? "#".repeat(level) + " " : "- ") + escapeHtml(clean).replaceAll(/([\\`*_[\]~|])/g, "\\$1"));
+  }
+  line("CI Diet · " + report.period + (report.complete ? "" : " · incomplete"), 1);
+  line(report.window.from + " → " + report.window.to);
+  const { metrics } = report.comparison;
+  for (const [name, metric] of [["Runner seconds", metrics.observedRunnerSeconds],
+    ["Candidate removable seconds", metrics.candidateRemovableSeconds], ["List price USD (modeled)", metrics.listPriceUsd]] as const) {
+    line(name + " · " + (metric.previous ?? "n/a") + " → " + (metric.current ?? "n/a") + " · Δ " + (metric.change ?? metric.reason));
+  }
+  line("New finding fingerprints in comparable repositories (" + report.newFindings.length + ")", 2);
+  for (const row of report.newFindings) line([row.repository, row.file, row.ruleId, row.title].join(" · "));
+  line("Applied this period and still maintained (" + report.changes.filter(row => row.completed).length + ")", 2);
+  for (const row of report.changes.filter(item => item.completed)) line([row.repository, row.file, row.changeId].join(" · "));
+  line("Current checkout audit (" + report.changes.length + ")", 2);
+  for (const row of report.changes) {
+    const drift = row.timing;
+    line([row.review ? "Review" : "Status", row.repository, row.file, row.changeId, row.state, drift
+      ? "Verified sample medians (s) " + [drift.before, drift.initial, drift.recent].join(" → ") + " at " + row.measuredAt
+        + (drift.degraded ? " · possible degradation" : "") : "Insufficient verified timing"].join(" · "));
+  }
+  line("Evidence gaps (" + report.gaps.length + ")", 2);
+  for (const gap of report.gaps) line(gap);
+  if (html) lines.push("</body></html>");
+  return lines.join("\n") + "\n";
+}

@@ -1,3 +1,4 @@
+import { digestWindow } from "../../src/cli/digest.ts";
 import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -475,4 +476,39 @@ test("quality profiles render pinned recommendations offline and skip duplicate 
   assert.match(renderPortfolio(result.report, "text"), /CD005.*hold/);
   const saved = readPortfolioCollection(new PatchStore(env.options.stateDir), result.collection.id, NOW);
   assert.deepEqual(saved.report.quality, result.report.quality);
+});
+
+test("digest compares closed UTC windows, requires evidence and replays offline in all formats", async t => {
+  const env = testCheckouts(t);
+  const file = join(env.root, "profile.json");
+  const checkout = env.checkout("one");
+  writeFileSync(join(checkout, FILENAME), WORKFLOW.replace("    runs-on:", "    strategy:\n      matrix:\n        os: [a,b,c,d,e,f]\n    runs-on:"));
+  writeFileSync(file, JSON.stringify({ version: 1, checkouts: ["one"], rules: ["CD004"] }));
+  const profile = loadPortfolioProfile(file, DEFAULT_CONFIG);
+  const window = digestWindow("weekly", NOW, null);
+  assert.deepEqual(window, { from: "2026-12-03T00:00:00.000Z", to: "2026-12-09T23:59:59.000Z" });
+  assert.equal(digestWindow("monthly", NOW, null).from, "2026-11-10T00:00:00.000Z");
+  const cli = async (format: string, code: number) => {
+    let stdout = "", stderr = "";
+    const exit = await executeCli(["digest", "--profile", file, "--state-dir", env.options.stateDir,
+      "--require-complete", "--format", format], { clock: { now: () => NOW },
+      stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } } });
+    assert.equal(exit, code, stderr + stdout);
+    return stdout;
+  };
+  await cli("json", 3);
+  await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  const partial = JSON.parse(await cli("json", 3));
+  assert.deepEqual(partial.gaps, ["PREVIOUS_COLLECTION_UNAVAILABLE"]);
+  assert.equal(partial.comparison.metrics.observedRunnerSeconds.change, null);
+  assert.deepEqual(partial.newFindings, []);
+  writeFileSync(join(checkout, FILENAME), WORKFLOW);
+  await runPortfolioCollection({ ...env.options, profile, window: previousPortfolioWindow(window),
+    runner: github(undefined, { one: { id: 1, runs: [{ id: 71, work: 45, queue: 3 }] } }, s => stamp(s - 604800)).runner });
+  const complete = JSON.parse(await cli("json", 0));
+  assert.equal(complete.comparison.metrics.observedRunnerSeconds.change, -15);
+  assert.equal(complete.newFindings.length, 1);
+  assert.equal(complete.newFindings[0].ruleId, "CD004");
+  assert.match(await cli("html", 0), /<h1>CI Diet · weekly/);
+  assert.match(await cli("markdown", 0), /Runner seconds · 45 → 30 · Δ -15/);
 });

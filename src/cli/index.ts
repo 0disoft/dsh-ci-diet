@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { digestCommand } from "./digest.ts";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ConfigFileError } from "../core/config/load.ts";
@@ -41,6 +42,7 @@ interface Command {
 const commands = new Map<string, Command>([
   ["scan", { help: "cli.usage", run: scan }],
   ["sync", { help: "cli.sync.help", run: sync }],
+  ["digest", { help: "cli.digest.help", run: digestCommand }],
   ["portfolio", { help: "cli.portfolio.help", run: portfolioCommand }],
   ["pr-check", { help: "cli.prCheck.help", run: prCheckCommand }],
   ["plan", { help: "cli.plan.help", run: planCommand }],
@@ -124,7 +126,7 @@ if (invokedDirectly(process.argv[1])) {
   const argv = process.argv.slice(2);
   // Mutating commands finish their journal and network commands kill their gh
   // child before leaving. Everything else stops once the signal is forwarded.
-  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "sync" || arg === "compare" || arg === "measure" || arg === "portfolio");
+  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "sync" || arg === "compare" || arg === "measure" || arg === "portfolio" || arg === "digest");
   const controller = new AbortController();
   let interrupted = false;
   let graceTimer: NodeJS.Timeout | null = null;

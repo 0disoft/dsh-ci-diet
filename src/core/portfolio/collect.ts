@@ -53,7 +53,7 @@ type PortfolioWriter = PortfolioReader & Pick<PatchStore, "root" | "syncCheckpoi
   reports: Pick<PatchStore["reports"], "historyGeneration" | "publishHistorySnapshot">;
 };
 
-function retained(store: Pick<PatchStore, "readRetainedHistoryEvidence">, row: PortfolioRow, window: HistoryWindow): PortfolioInput["snapshot"] {
+export function retained(store: Pick<PatchStore, "readRetainedHistoryEvidence">, row: PortfolioRow, window: HistoryWindow): PortfolioInput["snapshot"] {
   if (row.bindingId === undefined || row.candidate === undefined || !sameHistoryWindow(row.candidate.window, window)) return undefined;
   try { return store.readRetainedHistoryEvidence(row.bindingId, row.candidate) ?? undefined; }
   catch (error) { if (error instanceof StoreCorruptionError) return undefined; throw error; }
