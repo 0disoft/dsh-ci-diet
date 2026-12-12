@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
 import { latestEvaluations } from "../../src/core/review/findings.ts";
+import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../../src/core/review/portfolio-quality.ts";
+import { RULE_VERSION } from "../../src/core/version.ts";
 import { reviewRuleQuality } from "../../src/core/review/quality.ts";
 import { createLocalBinding } from "../../src/core/scan/binding.ts";
 import { ReviewService } from "../../src/dsh/host/review.ts";
@@ -753,6 +755,10 @@ test("quality review counts reachable CD003 and CD005 samples without enabling e
   await assert.rejects(call("prepare", ids), /REPORT_CHANGED/);
   await call("evaluate", { ...ids, verdict: "false_positive", reason: "Sampled manually" });
   const judged = reviewRuleQuality(store, binding, DEFAULT_CONFIG, latestEvaluations(store.reviews.list(binding.bindingId)))!;
+  const pinned = qualityCandidates({ binding, report, history }, DEFAULT_CONFIG, latestEvaluations(store.reviews.list(binding.bindingId)));
+  const gates = portfolioQuality(pinned, 0, 0);
+  assert.equal(gates.rules[0]?.verdicts.unreviewed, 20);
+  assert.equal(gates.rules[1]?.verdicts.false_positive, 1);
   assert.equal(judged.view.reportId, initial.view.reportId);
   assert.equal(judged.rules[1]?.falsePositiveRate, 1);
   assert.equal(judged.rules[1]?.decided, 1);
@@ -788,4 +794,26 @@ test("CD002 measures successful repeats separately from savings and splits disti
       assert.equal(evaluate([{ ...runs[0]!, ...change }, ...runs.slice(1)]).findings.length, 0);
     }
   }
+});
+
+test("portfolio gates count distinct decisions within a single rule version", () => {
+  const rows = Array.from({ length: 30 }, (_, i): QualityCandidate => ({
+    repositoryId: String(i % 5), repository: "owner/repo" + (i % 5), fingerprint: String(i),
+    ruleId: "CD003", ruleVersion: RULE_VERSION, verdict: i < 3 ? "false_positive" : "valid",
+  }));
+  const first = rows[0]!;
+  const result = portfolioQuality([...rows, first, { ...first, ruleVersion: "old" },
+    { ...first, fingerprint: "x", verdict: "unreviewed" }, { ...first, fingerprint: "y", verdict: "deferred" }], 0, 0);
+  const rule = result.rules[0]!;
+  assert.equal(rule.recommendation, "consider-enabling");
+  assert.equal(rule.decided, 30);
+  assert.equal(rule.duplicates, 1);
+  assert.equal(rule.differentVersion, 1);
+  assert.equal(rule.largestShare, 0.2);
+  assert.equal(rule.falsePositiveRate, 0.1);
+  assert.equal(result.rules[1]?.recommendation, "hold");
+  assert.equal(portfolioQuality(rows, 1, 0).rules[0]?.recommendation, "hold");
+  assert.equal(portfolioQuality(rows.slice(1), 0, 0).rules[0]?.recommendation, "hold");
+  assert.equal(portfolioQuality(rows.map(row => ({ ...row, repositoryId: "1" })), 0, 0).rules[0]?.recommendation, "hold");
+  assert.equal(portfolioQuality([...rows, { ...first, fingerprint: "extra" }], 0, 0).rules[0]?.recommendation, "hold");
 });

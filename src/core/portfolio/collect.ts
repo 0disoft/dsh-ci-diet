@@ -1,3 +1,4 @@
+import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../review/portfolio-quality.ts";
 import { gitWorktreeRoot } from "../../adapters/git/local.ts";
 import { PortfolioRequestBudget, RequestBudget } from "../../adapters/github/budget.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
@@ -27,6 +28,7 @@ interface CollectionOptions {
 }
 
 export type PortfolioCollectionReport = PortfolioReport & {
+  readonly quality?: ReturnType<typeof portfolioQuality>;
   readonly collection: {
     readonly id: string;
     readonly repositories: number;
@@ -57,10 +59,12 @@ function retained(store: Pick<PatchStore, "readRetainedHistoryEvidence">, row: P
   catch (error) { if (error instanceof StoreCorruptionError) return undefined; throw error; }
 }
 
-function reviewCounts(store: ReviewReader, snapshot: NonNullable<PortfolioInput["snapshot"]>) {
+function reviewCounts(store: ReviewReader, snapshot: NonNullable<PortfolioInput["snapshot"]>,
+  profile: PortfolioProfile, candidates: QualityCandidate[]) {
   const counts = { valid: 0, false_positive: 0, deferred: 0, unreviewed: 0 };
   try {
     const decisions = latestEvaluations(store.reviews.list(snapshot.binding.bindingId));
+    if (profile.quality) candidates.push(...qualityCandidates(snapshot, profile.config, decisions));
     for (const fingerprint of new Set(snapshot.report.findings.map((finding) => finding.fingerprint))) {
       counts[decisions.get(fingerprint)?.evaluation.verdict ?? "unreviewed"]++;
     }
@@ -73,6 +77,7 @@ function reviewCounts(store: ReviewReader, snapshot: NonNullable<PortfolioInput[
 
 function reportFor(store: PortfolioReader, collection: PortfolioCollection, now: Date,
   requests: ReturnType<PortfolioRequestBudget["snapshot"]> | null, reused: number): PortfolioCollectionReport {
+  const candidates: QualityCandidate[] = [];
   const inputs: PortfolioInput[] = collection.rows.map((row) => {
     const snapshot = retained(store, row, collection.window);
     const error = row.state === "duplicate" ? "DUPLICATE_REPOSITORY"
@@ -85,7 +90,7 @@ function reportFor(store: PortfolioReader, collection: PortfolioCollection, now:
     ])];
     return { checkout: row.checkout, repository: row.repository, snapshot, error, requestBudget: row.budget, warnings,
       collectionState: row.candidate !== undefined && snapshot === undefined ? "failed" : row.state,
-      reviews: snapshot === undefined ? undefined : reviewCounts(store, snapshot) };
+      reviews: snapshot === undefined ? undefined : reviewCounts(store, snapshot, collection.profile, candidates) };
   });
   const observations = inputs.flatMap(({ snapshot }) => snapshot === undefined ? [] : [{
     repositoryKey: snapshot.history.repositoryId, window: historyWindowOf(snapshot.history),
@@ -95,7 +100,11 @@ function reportFor(store: PortfolioReader, collection: PortfolioCollection, now:
   const report = buildPortfolio(inputs, collection.startedAt, collection.window, selection);
   const completed = inputs.filter(({ snapshot }, index) => snapshot !== undefined && collection.rows[index]?.state === "complete").length;
   const remaining = collection.rows.length - completed - collection.rows.filter((row) => row.state === "duplicate").length;
-  return { ...report, complete: report.complete && remaining === 0, collection: {
+  const unavailable = inputs.filter(input => input.collectionState !== "duplicate"
+    && (input.collectionState !== "complete" || !input.reviews)).length;
+  const duplicates = collection.rows.filter(row => row.state === "duplicate").length;
+  return { ...report, complete: report.complete && remaining === 0,
+    ...(collection.profile.quality ? { quality: portfolioQuality(candidates, unavailable, duplicates) } : {}), collection: {
     id: collection.id, repositories: collection.rows.length, completed, remaining, reusedRepositories: reused,
     repositoryConcurrency: collection.profile.repositoryConcurrency, requests,
   } };

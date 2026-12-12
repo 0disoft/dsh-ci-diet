@@ -56,6 +56,8 @@ function github(unknownSkuFor?: string, catalog: Readonly<Record<string,
     if (repository === undefined) return { exitCode: 1, stdout: 'HTTP/2 404 Not Found\r\n\r\n{"message":"Not Found"}', stderr: "" };
     let response: unknown;
     if (url.pathname === "/repos/" + owner + "/" + name) response = { id: repository.id, full_name: "owner/" + name, default_branch: "main" };
+    else if (url.pathname.endsWith("/rules/branches/main")) response = [];
+    else if (url.pathname.endsWith("/branches/main/protection")) response = { required_status_checks: null };
     else if (url.pathname.endsWith("/actions/workflows")) {
       response = { total_count: 1, workflows: [{ id: 1, name: "CI", path: FILENAME, state: "active" }] };
     } else if (url.pathname.endsWith("/actions/runs")) {
@@ -459,4 +461,18 @@ test("billing portfolio compares exact net USD across pinned collections without
   assert.equal(unsupported.comparison.netChangeUsd, null);
   assert.ok(unsupported.after.excluded.some((item: { reason: string }) => item.reason === "UNIT_UNSUPPORTED"));
   assert.deepEqual(await cli("report", "--id", result.reconciliationId), result);
+});
+
+test("quality profiles render pinned recommendations offline and skip duplicate checkouts", async (t) => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: [env.checkout("one"), env.checkout("alias", "one")],
+    config: env.options.config, rules: ["CD004"], quality: true });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const result = await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  assert.equal(result.report.quality?.duplicateCheckouts, 1);
+  assert.equal(result.report.quality?.unavailable, 0);
+  assert.match(renderPortfolio(result.report, "html"), /INSUFFICIENT_DECISIONS/);
+  assert.match(renderPortfolio(result.report, "text"), /CD005.*hold/);
+  const saved = readPortfolioCollection(new PatchStore(env.options.stateDir), result.collection.id, NOW);
+  assert.deepEqual(saved.report.quality, result.report.quality);
 });

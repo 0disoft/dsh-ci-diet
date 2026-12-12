@@ -57,6 +57,7 @@ function selectionSummary(report: PortfolioReport): string {
 }
 
 type PortfolioPresentation = PortfolioReport & {
+  readonly quality?: PortfolioCollectionReport["quality"];
   readonly collection?: PortfolioCollectionReport["collection"];
   readonly periodComparison?: ReturnType<typeof comparePortfolioPeriods>;
 };
@@ -68,7 +69,13 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     window.from, window.to, completeRepositories + "/" + repositories, fresh ? "Fresh" : "Stale",
   ]);
   const alternativesHeader = ["From", "To", "Complete repositories", "Freshness"];
-  const { collection, periodComparison } = report;
+  const { collection, periodComparison, quality } = report;
+  const qualityHeader = ["Rule", "Version", "Decided repos", "Decided", "False positive rate", "Unreviewed", "Deferred",
+    "Duplicates", "Other versions", "Largest repo share", "Recommendation", "Reasons"];
+  const percent = (rate: number | null) => rate === null ? "—" : (100 * rate).toFixed(1) + "%";
+  const qualityRows = quality?.rules.map(row => [row.ruleId, row.ruleVersion, String(row.decidedRepositories), String(row.decided),
+    percent(row.falsePositiveRate), String(row.verdicts.unreviewed), String(row.verdicts.deferred), String(row.duplicates),
+    String(row.differentVersion), percent(row.largestShare), row.recommendation, row.blockers.join(", ")]) ?? [];
   const progress = collection === undefined ? null : [
     "Collection " + collection.id,
     collection.completed + " complete, " + collection.remaining + " remaining, " + collection.reusedRepositories + " reused",
@@ -84,6 +91,7 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
   if (format === "text") return [title, window, selectionSummary(report), ...(progress === null ? [] : [progress]), "", SUMMARY_HEADER.join("\t"),
     ...summaryRows(report).map((row) => row.join("\t")),
     ...(period === null ? [] : ["", "Previous period", period, periodHeader.join("\t"), ...periodRows.map((row) => row.join("\t"))]),
+    ...(quality ? ["", "Rule quality", qualityHeader.join("\t"), ...qualityRows.map(row => row.join("\t"))] : []),
     "", REPOSITORY_HEADER.join("\t"),
     ...repositoryRows(report).map((row) => row.join("\t")),
     ...(alternatives.length === 0 ? [] : ["", "Other recorded windows", alternativesHeader.join("\t"), ...alternatives.map((row) => row.join("\t"))]),
@@ -97,6 +105,7 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     ...(progress === null ? [] : ["<p>" + escapeHtml(progress) + "</p>"]),
     "<h2>Comparable observations</h2>", table(SUMMARY_HEADER, summaryRows(report)),
     ...(period === null ? [] : ["<h2>Previous period</h2>", "<p>" + escapeHtml(period) + "</p>", table(periodHeader, periodRows)]),
+    ...(quality ? ["<h2>Rule quality</h2>", table(qualityHeader, qualityRows)] : []),
     "<h2>Repositories</h2>", table(REPOSITORY_HEADER, repositoryRows(report)),
     ...(alternatives.length === 0 ? [] : ["<h2>Other recorded windows</h2>", table(alternativesHeader, alternatives)]),
   ], "en");
