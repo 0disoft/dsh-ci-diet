@@ -1,3 +1,4 @@
+import { MAX_CALL_DEPTH, MAX_EXPANDED_JOBS } from "../workflow/reusable.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import type { WorkflowGraph } from "../workflow/attribution.ts";
 
@@ -52,13 +53,13 @@ interface GroupWork {
   readonly legs: readonly LegWork[];
 }
 
-function evaluateGraph(graph: TimingGraph, durations: ReadonlyMap<string, number>, seen: Set<string>, depth: number): CriticalWork | null {
-  if (depth > 1 || !Array.isArray(graph?.ordered) || graph.ordered.length === 0 || graph.ordered.length > durations.size) return null;
+function evaluateGraph(graph: TimingGraph, durations: ReadonlyMap<string, number>, seen: Set<string>, depth: number, budget: { remaining: number }): CriticalWork | null {
+  if (depth > MAX_CALL_DEPTH || !Array.isArray(graph?.ordered) || graph.ordered.length === 0 || graph.ordered.length > durations.size) return null;
   const completed = new Map<string, GroupWork>();
   let longest = 0;
   for (const { key, needs, legs } of graph.ordered) {
     if (typeof key !== "string" || completed.has(key) || !Array.isArray(needs) || !Array.isArray(legs)
-      || legs.length === 0 || legs.length > durations.size || new Set(needs).size !== needs.length
+      || (budget.remaining -= 1 + legs.length) < 0 || legs.length === 0 || legs.length > durations.size || new Set(needs).size !== needs.length
       || needs.some((parent) => !completed.has(parent))) return null;
     const start = needs.reduce((latest, parent) => Math.max(latest, completed.get(parent)!.finish), 0);
     const work: LegWork[] = [];
@@ -71,7 +72,7 @@ function evaluateGraph(graph: TimingGraph, durations: ReadonlyMap<string, number
         work.push({ duration: time, jobs: [leg], pathKey: leg });
         duration = Math.max(duration, time);
       } else {
-        const called = evaluateGraph(leg, durations, seen, depth + 1);
+        const called = evaluateGraph(leg, durations, seen, depth + 1, budget);
         if (called === null) return null;
         work.push(called);
         duration = Math.max(duration, called.duration);
@@ -106,6 +107,6 @@ function evaluateGraph(graph: TimingGraph, durations: ReadonlyMap<string, number
 /** Calculate a critical path only when every duration belongs to one graph leaf. */
 export function criticalWork(graph: TimingGraph, durations: ReadonlyMap<string, number>): CriticalWork | null {
   const seen = new Set<string>();
-  const result = evaluateGraph(graph, durations, seen, 0);
+  const result = evaluateGraph(graph, durations, seen, 0, { remaining: MAX_EXPANDED_JOBS });
   return seen.size === durations.size ? result : null;
 }

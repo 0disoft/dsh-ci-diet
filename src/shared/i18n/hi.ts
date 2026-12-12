@@ -35,6 +35,7 @@ export const hi: Record<MessageKey, string> = {
   "cli.error.prefix": "त्रुटि:",
   "cli.cancelled": "रद्द किया गया; बाहर निकलने से पहले लेन-देन की स्थिति दर्ज की गई।",
   "rule.CD001.title": "बदले गए PR रन",
+  "cli.diagnose.observed": "    केवल देखे गए नाम: {names}",
   "rule.CD002.title": "डुप्लिकेट ट्रिगर",
   "rule.CD003.title": "केवल-दस्तावेज़ बदलावों पर भारी जाँच",
   "rule.CD004.title": "बहुत बड़ा मैट्रिक्स",

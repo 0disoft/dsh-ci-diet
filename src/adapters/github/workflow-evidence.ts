@@ -1,6 +1,6 @@
 import type { WorkflowDefinitionEvidence } from "../../core/history/model.ts";
 import { isAnalyzable, type WorkflowDefinition } from "../../core/workflow/model.ts";
-import { localWorkflowCallPath } from "../../core/workflow/reusable.ts";
+import { localWorkflowCallPath, MAX_CALLED_FILES, MAX_CALL_DEPTH } from "../../core/workflow/reusable.ts";
 
 export function isCommitSha(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{40}$/i.test(value);
@@ -62,17 +62,27 @@ export async function resolveWorkflowEvidence(
   return { kind: "merge-commit", refs: [run.headSha], pull };
 }
 
-/** Read direct local callees at every ref that proves the root definition. */
+/** Read reachable local callees at every ref that proves the root definition. */
 export async function readLocalWorkflowCalls(definition: WorkflowDefinition, evidence: WorkflowDefinitionEvidence,
   readDefinition: (path: string, ref: string) => Promise<WorkflowDefinition>,
   onUnavailable: (path: string, error: unknown) => void): Promise<WorkflowDefinition> {
   if (!isAnalyzable(definition)) return definition;
-  const paths = new Set(definition.jobs.flatMap((job) => {
-    const path = localWorkflowCallPath(job.reusableWorkflow);
-    return job.graphBlocker === "REUSABLE_JOB" && path !== null && path !== definition.path ? [path] : [];
-  }));
+  // Breadth first so a shared file is always discovered via its shortest path.
+  const visited = new Set([definition.path]);
+  const queue: { path: string; depth: number }[] = [];
+  function enqueue(parent: WorkflowDefinition, depth: number) {
+    if (depth > MAX_CALL_DEPTH) return;
+    for (const job of parent.jobs) {
+      if (queue.length >= MAX_CALLED_FILES) return;
+      const path = localWorkflowCallPath(job.reusableWorkflow);
+      if (job.graphBlocker !== "REUSABLE_JOB" || path === null || visited.has(path)) continue;
+      visited.add(path);
+      queue.push({ path, depth });
+    }
+  }
+  enqueue(definition, 1);
   const calledWorkflows: WorkflowDefinition[] = [];
-  for (const path of paths) {
+  for (const { path, depth } of queue) {
     try {
       let child: WorkflowDefinition | undefined;
       for (const ref of evidence.refs) {
@@ -83,7 +93,10 @@ export async function readLocalWorkflowCalls(definition: WorkflowDefinition, evi
         if (child !== undefined && child.sha256 !== parsed.sha256) throw new Error("CALLED_WORKFLOW_REF_MISMATCH");
         child = parsed;
       }
-      if (child !== undefined) calledWorkflows.push(child);
+      if (child !== undefined) {
+        calledWorkflows.push(child);
+        enqueue(child, depth + 1);
+      }
     } catch (error) {
       onUnavailable(path, error);
     }

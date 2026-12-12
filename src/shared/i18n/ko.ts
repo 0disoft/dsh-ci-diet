@@ -35,6 +35,7 @@ export const ko: Record<MessageKey, string> = {
   "cli.error.prefix": "오류:",
   "cli.cancelled": "취소했어요. 종료 전에 트랜잭션 상태를 기록했어요.",
   "rule.CD001.title": "교체된 PR 실행",
+  "cli.diagnose.observed": "    관측된 이름만 표시: {names}",
   "rule.CD002.title": "중복 트리거",
   "rule.CD003.title": "문서만 바뀐 변경의 무거운 검사",
   "rule.CD004.title": "과대한 매트릭스",

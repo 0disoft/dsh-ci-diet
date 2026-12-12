@@ -4,7 +4,7 @@ import type { MatrixPlan } from "./model.ts";
 /** Upper bound on rows we are willing to materialize for one job matrix. */
 export const MAX_MATRIX_COMBINATIONS = 256;
 
-const MATRIX_EXPRESSION_ALL = /\$\{\{\s*matrix\.([A-Za-z0-9_.-]+)\s*\}\}/g;
+const MATRIX_EXPRESSION_ALL = /\$\{\{\s*matrix(?:\.([A-Za-z0-9_.-]+)|\['([A-Za-z0-9_-]+)'\])\s*\}\}/g;
 
 export function normalizeName(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -184,15 +184,15 @@ export function renderMatrixTemplate(
   values: Readonly<Record<string, CanonicalJsonValue>>,
 ): string | null {
   let unresolved = false;
-  const text = template.replace(MATRIX_EXPRESSION_ALL, (_, axis: string) => {
-    const value = lookupMatrixValue(values, axis);
+  const text = template.replace(MATRIX_EXPRESSION_ALL, (_, axis: string | undefined, bracket: string) => {
+    const value = lookupMatrixValue(values, axis ?? bracket);
     if (value === undefined || typeof value === "object") {
       unresolved = true;
       return "";
     }
     return String(value);
   });
-  return unresolved ? null : normalizeName(text);
+  return unresolved || text.includes("${{") ? null : normalizeName(text);
 }
 
 /** Human-readable axis summary such as "os (3 values), node (2 values)". */

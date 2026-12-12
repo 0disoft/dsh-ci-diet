@@ -2,13 +2,14 @@ import { digestOf } from "../../shared/cdj1.ts";
 import { jobInstanceKey, observedJobName, type JobKeyMatch } from "./jobkey.ts";
 import { expandMatrix, normalizeName } from "./matrix.ts";
 import { isAnalyzable, type WorkflowDefinition, type WorkflowJob } from "./model.ts";
-import { localWorkflowCallPath } from "./reusable.ts";
+import { localWorkflowCallPath, MAX_CALL_DEPTH, MAX_EXPANDED_JOBS } from "./reusable.ts";
 
 type MatrixValues = JobKeyMatch["matrix"];
 type Location = { readonly workflowPath: string; readonly jobKey?: string; readonly callerKey?: string };
 export type AttributionIssue = Location & { readonly reason: string };
 
 interface CallSite {
+  readonly parent?: CallSite;
   readonly workflowPath: string;
   readonly jobKey: string;
   readonly matrix: MatrixValues;
@@ -46,13 +47,14 @@ interface WorkflowStructure {
 }
 
 interface Scope {
+  readonly ancestry: readonly string[];
   readonly definition: WorkflowDefinition;
   readonly prefix: string;
   readonly call: CallSite | null;
 }
 
 const STRUCTURES = new WeakMap<WorkflowDefinition, WorkflowStructure>();
-const MAX_EXPANDED_JOBS = 4096;
+
 
 function schedule(groups: ReadonlyMap<string, JobGroup>, report: (key: string | undefined, reason: string) => void): WorkflowGraph {
   const ordered: JobGroup[] = [];
@@ -90,7 +92,7 @@ function buildStructure(root: WorkflowDefinition): WorkflowStructure {
   let expanded = 0;
   let limited = false;
 
-  function graphOf({ definition, prefix, call }: Scope): WorkflowGraph {
+  function graphOf({ definition, prefix, call, ancestry }: Scope): WorkflowGraph {
     const location = { workflowPath: definition.path, ...(call === null ? {} : { callerKey: call.jobKey }) };
     const report = (jobKey: string | undefined, reason: string): AttributionIssue => {
       const issue = { ...location, ...(jobKey === undefined ? {} : { jobKey }), reason };
@@ -153,14 +155,15 @@ function buildStructure(root: WorkflowDefinition): WorkflowStructure {
         }
         if (isCall) {
           const path = localWorkflowCallPath(job.reusableWorkflow);
-          const child = path === null || call !== null ? undefined : definitions.get(path);
-          if (path === null || child === undefined || child.path === root.path || !child.triggers.includes("workflow_call")) {
-            unresolved(job, path === null ? "REUSABLE_JOB" : call !== null || path === root.path
-              ? "NESTED_REUSABLE_WORKFLOW" : "UNVERIFIED_CALLED_WORKFLOW", name);
+          const child = path === null ? undefined : definitions.get(path);
+          if (path === null || ancestry.includes(path) || ancestry.length > MAX_CALL_DEPTH
+            || child === undefined || !child.triggers.includes("workflow_call")) {
+            unresolved(job, path === null ? "REUSABLE_JOB" : ancestry.includes(path) ? "REUSABLE_WORKFLOW_CYCLE"
+              : ancestry.length > MAX_CALL_DEPTH ? "REUSABLE_WORKFLOW_DEPTH_LIMIT" : "UNVERIFIED_CALLED_WORKFLOW", name);
             continue;
           }
-          work.push({ called: graphOf({ definition: child, prefix: prefix + name + " / ",
-            call: { workflowPath: definition.path, jobKey: job.key, matrix } }) });
+          work.push({ called: graphOf({ ancestry: [...ancestry, path], definition: child, prefix: prefix + name + " / ",
+            call: { workflowPath: definition.path, jobKey: job.key, matrix, ...(call === null ? {} : { parent: call }) } }) });
           continue;
         }
         const key = call === null ? jobInstanceKey(job.key, matrix)
@@ -180,7 +183,7 @@ function buildStructure(root: WorkflowDefinition): WorkflowStructure {
     });
   }
 
-  const graph = graphOf({ definition: root, prefix: "", call: null });
+  const graph = graphOf({ ancestry: [root.path], definition: root, prefix: "", call: null });
   if (limited) names.clear();
   return { graph, names, issues, unresolvedNames, ambiguousKeys, instanceCount: keys.size };
 }

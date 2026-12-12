@@ -1,3 +1,4 @@
+import { unresolvedMatrix } from "../workflow/jobkey.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import type { Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
@@ -80,7 +81,9 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
         if (maximumAllowedDays === null) blockers.push("EFFECTIVE_RETENTION_MAX_UNKNOWN");
         else if (maximumAllowedDays < PROPOSED_RETENTION_DAYS) blockers.push("RETENTION_MAX_BELOW_PROPOSAL");
         if (state.kind === "expression") blockers.push("EXPRESSION_RETENTION_REPORT_ONLY");
-        const patchable = state.kind !== "expression" && (maximumAllowedDays === null || maximumAllowedDays >= PROPOSED_RETENTION_DAYS);
+        const unresolved = unresolvedMatrix(job);
+        if (unresolved) blockers.push("UNRESOLVED_MATRIX");
+        const patchable = !unresolved && state.kind !== "expression" && (maximumAllowedDays === null || maximumAllowedDays >= PROPOSED_RETENTION_DAYS);
 
         findings.push(
           buildFinding({

@@ -147,6 +147,7 @@ export function diagnoseCommand(io: CliRuntime, options: Options, locale: Locale
     }));
     for (const matrix of workflow.matrixJobs) {
       lines.push(t("cli.diagnose.matrix", { job: matrix.template ?? matrix.key, legs: matrix.legs === null ? "unknown" : matrix.legs }));
+      if (matrix.observedNames) lines.push(t("cli.diagnose.observed", { names: matrix.observedNames.join(", ") }));
     }
     for (const miss of workflow.misses.slice(0, 5)) {
       lines.push(t("cli.diagnose.miss", { name: miss.jobName, count: miss.occurrences }));

@@ -1,3 +1,4 @@
+import { unresolvedMatrix } from "../workflow/jobkey.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { unknownSeconds } from "../savings/metrics.ts";
@@ -17,21 +18,21 @@ export const cd006: DetectionRule = {
       const workspace = source?.files ?? context.workspaceRoot;
       if (workspace === undefined) return [];
       return downloadCacheTargets(workflow, workspace, source?.text).map((target) => ({
-        workflow, ...target, dependencies: npmCacheDependencies(workspace, target),
+        workflow, ...target, unresolved: unresolvedMatrix(target.job), dependencies: npmCacheDependencies(workspace, target),
       }));
     });
     const dependencies = candidates.map((target) => target.dependencies);
     const inputHash = digestOf({ workflows: context.workflows.map((w) => w.sha256), dependencies });
-    const findings = composition.level === "skip" ? [] : candidates.flatMap(({ workflow, job, step, manager, lockfile }, index) => dependencies[index] === null ? [] : [buildFinding({
+    const findings = composition.level === "skip" ? [] : candidates.flatMap(({ workflow, job, step, manager, lockfile, unresolved }, index) => dependencies[index] === null ? [] : [buildFinding({
         ruleId: "CD006", ruleVersion: RULE_VERSION, workflowPath: workflow.path, workflowHash: workflow.sha256,
         title: "Cache " + manager + " downloads in job \"" + job.key + "\"",
         renderedText: (manager === "bun" ? "Add an explicit Bun dependency cache; restoring and saving it add overhead. Cache " : "Enable setup-node's ") + manager + " download cache keyed by " + lockfile + ". Installation and every test still run. No time or money saving has been measured.",
         message: { titleKey: "finding.CD006.title", textKey: manager === "bun" ? "finding.CD006.bunText" : "finding.CD006.text", params: { job: job.key, manager, lockfile, install: manager === "npm" ? "npm ci" : manager + " install --frozen-lockfile" } },
-        evidenceLevel: "static", patchability: composition.writeAllowed ? "eligible" : "review-only",
+        evidenceLevel: "static", patchability: unresolved ? "blocked" : composition.writeAllowed ? "eligible" : "review-only",
         target: { ruleId: "CD006", jobKey: job.key, stepIndex: step.index, range: step.usesRange ?? step.range ?? job.keyRange, manager, lockfile },
         evidenceRefs: ["workflow:" + workflow.path + "#jobs." + job.key + ".steps[" + step.index + "]", ...dependencies[index]!.map((d) => "file:" + d.ref + "@" + d.sha256)],
         assumptions: ["The selected package.json and lockfile are Git-tracked and checked out before runtime setup.", "Cache contents are dependency downloads, never credentials or test results."],
-        blockers: [], standaloneRunnerSeconds: unknownSeconds("cache benefit needs comparable cold and warm runs", "CACHE_BENEFIT_UNMEASURED"),
+        blockers: unresolved ? ["UNRESOLVED_MATRIX"] : [], standaloneRunnerSeconds: unknownSeconds("cache benefit needs comparable cold and warm runs", "CACHE_BENEFIT_UNMEASURED"),
         identity: { workflowPath: workflow.path, jobKey: job.key, stepIndex: step.index, dependencies: dependencies[index] },
       })]);
     return { findings, removals: [], results: [ruleResult({ ruleId: "CD006", ruleVersion: RULE_VERSION, inputHash,

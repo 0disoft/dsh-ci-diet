@@ -117,8 +117,9 @@ History reports expose the median of observed first-attempt queue, execution
 span, and critical-path samples, with the number of eligible observations
 and total synced runs in each metric's basis. Execution spans require a
 completed attempt and a complete set of timed jobs. Skipped jobs contribute
-no execution time. Critical-path work expands static matrices and one level
-of repository-local reusable workflows. A dependent job waits for every leg
+no execution time. Critical-path work expands static matrices and up to nine levels
+of repository-local calls (64 distinct callees, 4096 groups and legs combined).
+Cycles and unresolved calls prevent a complete path estimate. A dependent job waits for every leg
 of each needed job or call. The metric includes each execution job once and
 uses its verified definition and call context. When attribution is ambiguous
 or a node has an unsupported condition, matrix, or call, the unknown result

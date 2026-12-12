@@ -1,6 +1,7 @@
 /** Read-only explanation of job attribution and collection coverage. */
 import type { Dimension, MissingScope } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
+import { attributeWorkflowJobs } from "../workflow/attribution.ts";
 import { recoverJobKey } from "../workflow/jobkey.ts";
 import { expandMatrix } from "../workflow/matrix.ts";
 import { isAnalyzable } from "../workflow/model.ts";
@@ -20,6 +21,7 @@ export interface MatrixJobDiagnostics {
   /** Expanded leg count, or null when the matrix is computed or unsupported. */
   readonly legs: number | null;
   readonly dynamic: boolean;
+  readonly observedNames?: readonly string[];
 }
 
 export type CacheHintCode = "CACHE_MISSING" | "CACHE_KEY_UNPINNED";
@@ -175,11 +177,21 @@ export function buildDiagnostics(history: HistoryBundle): DiagnosticsReport {
     }
     accumulator.analyzableRuns += 1;
     collectMatrixJobs(definition.jobs, accumulator.matrixJobs);
-    for (const job of run.jobs) {
+    const strict = definition.jobs.some(job => job.reusableWorkflow !== null);
+    const matches = strict ? attributeWorkflowJobs(definition, run.jobs).attributions : null;
+    for (const [index, job] of run.jobs.entries()) {
       jobs += 1;
       accumulator.jobs += 1;
-      const match = recoverJobKey(job.name, definition.jobs);
-      if (match === null) {
+      const matched = matches === null ? recoverJobKey(job.name, definition.jobs) !== null : matches[index]?.ok;
+      if (!matched) {
+        // The default label is observational only. Never infer axis values from its text.
+        const key = job.name.split(" (", 1)[0]!;
+        const matrix = accumulator.matrixJobs.get(key);
+        if (matrix?.dynamic && matrix.template === null && job.name.startsWith(key + " (") && job.name.endsWith(")")
+          && definition.jobs.some(row => row.key === key && row.matrix?.dynamic && row.displayName === null)) {
+          const observedNames = [...new Set([...(matrix.observedNames ?? []), job.name])].sort().slice(0, 5);
+          accumulator.matrixJobs.set(key, { ...matrix, observedNames });
+        }
         accumulator.misses.set(job.name, (accumulator.misses.get(job.name) ?? 0) + 1);
       } else {
         matchedJobs += 1;

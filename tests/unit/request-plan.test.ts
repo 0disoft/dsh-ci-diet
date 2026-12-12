@@ -108,6 +108,26 @@ describe("requested plan builder", () => {
     assert.equal(result.coverageLevel, "full");
   });
 
+  it("refuses job-wide edits on runtime-only and ambiguous matrices before preview", (t) => {
+    const { root, binding } = workspace();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const strategy of ["matrix: ${{ fromJSON(inputs.plan) }}", "matrix: { os: [linux, mac] }"]) {
+      const text = WORKFLOW.replace("    runs-on:", "    name: shared\n    strategy:\n      " + strategy + "\n    runs-on:");
+      const workflow = parseWorkflow(PATH, text);
+      assert.ok(workflow.jobs[0]?.matrix);
+      for (const rule of ["CD005", "CD006", "CD008"] as const) {
+        const result = buildRequestedPlan({
+          binding, workflow, text, rule, allowedRules: [rule], jobKey: "build", stepIndex: 1, minutes: 5,
+          finding: finding(rule, workflow.sha256), coverage: coverage(), claims: claimsFromTokens([]),
+          history: history(), evidenceRef: "test:request", issuedBy: { channel: "human-cli", subjectId: "tester" }, now: NOW,
+        });
+        assert.ok(!result.ok);
+        assert.deepEqual(result.reasons, ["UNRESOLVED_MATRIX"]);
+        assert.deepEqual(result.edits, []);
+      }
+    }
+  });
+
   it("refuses a rule the configuration does not allow", () => {
     const { binding } = workspace();
     const workflow = parseWorkflow(PATH, WORKFLOW);

@@ -35,6 +35,7 @@ export const fr: Record<MessageKey, string> = {
   "cli.error.prefix": "erreur :",
   "cli.cancelled": "Annulé ; l'état de la transaction a été enregistré avant la sortie.",
   "rule.CD001.title": "Exécutions de PR remplacées",
+  "cli.diagnose.observed": "    Noms observés uniquement : {names}",
   "rule.CD002.title": "Déclencheurs en double",
   "rule.CD003.title": "Vérifications lourdes sur des changements documentaires",
   "rule.CD004.title": "Matrice surdimensionnée",

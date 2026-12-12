@@ -1,3 +1,4 @@
+import { unresolvedMatrix } from "../workflow/jobkey.ts";
 import type { Attestation, ByteEdit, Coverage, Finding, PatchPlan, RepositoryBinding } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import type { WorkflowDefinition, WorkflowJob } from "../workflow/model.ts";
@@ -82,6 +83,7 @@ function requestedEdit(input: RequestedPlanInput): { edits: readonly ByteEdit[];
     return { edits: [result.edit], scope: "workflow", jobKey: null, stepKey: null, expected: { group } };
   }
   const job = findJob(input.workflow, input.jobKey);
+  if (job && unresolvedMatrix(job)) return failed("EDIT_NOT_APPLICABLE", ["UNRESOLVED_MATRIX"]);
   if (input.rule === "CD005") {
     if (job === undefined || input.minutes === null) return failed("JOB_REQUIRED", ["JOB_AND_MINUTES_REQUIRED"]);
     const result = planTimeoutEdit(input.text, input.workflow, job, input.minutes);

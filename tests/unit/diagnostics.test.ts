@@ -229,3 +229,11 @@ test("accepts setup action built-in caching instead of actions/cache", () => {
 
   assert.deepEqual(report.cacheHints, []);
 });
+
+test("dynamic matrix labels remain observations, never inferred legs", () => {
+  const definition = parseWorkflow(PATH, "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(inputs.plan) }}");
+  const report = buildDiagnostics(bundle([run("1", [job("test (mac)", "1"), job("test (linux)", "1")], definition)]));
+  assert.equal(report.matchedJobs, 0);
+  assert.deepEqual(report.workflows[0]!.matrixJobs[0], { key: "test", template: null, legs: null,
+    dynamic: true, observedNames: ["test (linux)", "test (mac)"] });
+});

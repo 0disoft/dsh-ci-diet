@@ -1,3 +1,4 @@
+import { readLocalWorkflowCalls } from "../../src/adapters/github/workflow-evidence.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyseHistoryTimings, workflowTimingKey } from "../../src/core/analysis/history-timings.ts";
@@ -176,4 +177,61 @@ jobs:
 `)] };
   assert.match(analyseHistoryTimings(evidence([{ ...run, definition: conditional }])).metrics.criticalPathWorkSeconds.reason ?? "",
     /CONDITIONAL_JOB.*jobs.check.*shared.yml#jobs.setup/);
+});
+
+test("nested local calls fetch shared definitions once and preserve both paths through fan-in", async () => {
+  const child = parseWorkflow(".github/workflows/mid.yml", "on: workflow_call\njobs:\n  nested:\n    uses: ./.github/workflows/leaf.yml");
+  const leaf = parseWorkflow(".github/workflows/leaf.yml", "on: workflow_call\njobs:\n  test:\n    runs-on: ubuntu-latest");
+  const parent = parseWorkflow(path, `on: push
+jobs:
+  a:
+    uses: ./.github/workflows/mid.yml
+  b:
+    uses: ./.github/workflows/mid.yml
+  finish:
+    needs: [a, b]
+    runs-on: ubuntu-latest`);
+  const reads: string[] = [];
+  const definition = await readLocalWorkflowCalls(parent, baseline.definitionEvidence, async (file, ref) => {
+    assert.equal(ref, baseline.headSha);
+    reads.push(file);
+    return file === child.path ? child : leaf;
+  }, () => assert.fail("unexpected fetch failure"));
+  assert.deepEqual(reads, [child.path, leaf.path]);
+  const jobs = [job("a / nested / test", 10, 15, 1), job("b / nested / test", 10, 20, 2), job("finish", 20, 22, 3)];
+  const { attributions } = attributeWorkflowJobs(definition, jobs);
+  assert.equal(new Set(attributions.map(row => row.ok && row.instance.key)).size, 3);
+  assert.equal(analyseHistoryTimings(evidence([{ ...baseline, definition, jobs }])).metrics.criticalPathWorkSeconds.value, 12);
+  const cycle = parseWorkflow(leaf.path, "on: workflow_call\njobs:\n  again:\n    uses: ./.github/workflows/mid.yml");
+  const cyclic = { ...parent, calledWorkflows: [child, cycle] };
+  assert.equal(attributeWorkflowJobs(cyclic, jobs).issues[0]?.reason, "REUSABLE_WORKFLOW_CYCLE");
+});
+
+test("local call collection and attribution enforce the same depth limit", async () => {
+  const chain = Array.from({ length: 11 }, (_, i) => parseWorkflow(".github/workflows/" + i + ".yml",
+    "on: workflow_call\njobs:\n  call:\n    uses: ./.github/workflows/" + (i + 1) + ".yml"));
+  let reads = 0;
+  const definition = await readLocalWorkflowCalls(chain[0]!, baseline.definitionEvidence, async () => chain[++reads]!,
+    () => assert.fail("unexpected fetch failure"));
+  assert.equal(reads, 9);
+  assert.equal(attributeWorkflowJobs(definition, []).issues[0]?.reason, "REUSABLE_WORKFLOW_DEPTH_LIMIT");
+});
+
+test("literal JSON matrices support excludes, includes, and bracket names without evaluating contexts", () => {
+  for (const matrix of [
+    `\${{ fromJSON('{"os":["mac","linux"],"exclude":[{"os":"mac"}],"include":[{"os":"win"}]}') }}`,
+    `\n        os: \${{ fromJSON('["linux","win"]') }}`,
+  ]) {
+    const definition = parseWorkflow(path, `on: push
+jobs:
+  check:
+    name: test \${{ matrix['os'] }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${matrix}`);
+    const result = attributeWorkflowJobs(definition, [{ name: "test linux" }, { name: "test win" }]);
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.instanceCount, 2);
+    assert.deepEqual(result.attributions.map(row => row.ok && row.instance.matrix), [{ os: "linux" }, { os: "win" }]);
+  }
 });

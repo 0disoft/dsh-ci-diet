@@ -34,6 +34,7 @@ export const en = {
   "cli.error.prefix": "error:",
   "cli.cancelled": "Cancelled; the transaction state was recorded before exit.",
   "rule.CD001.title": "Superseded PR runs",
+  "cli.diagnose.observed": "    Observed names only: {names}",
   "rule.CD002.title": "Duplicate triggers",
   "rule.CD003.title": "Heavy checks on docs-only changes",
   "rule.CD004.title": "Oversized matrix",

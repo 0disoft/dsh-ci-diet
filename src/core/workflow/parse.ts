@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
-import { isAlias, isMap, isScalar, isSeq, parseAllDocuments } from "yaml";
-import type { Document, Node, YAMLMap } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, parseAllDocuments } from "yaml";
+import type { Node, YAMLMap } from "yaml";
 import { sha256Hex } from "../../shared/cdj1.ts";
 import type { CanonicalJsonValue } from "../../shared/cdj1.ts";
 import type {
@@ -110,8 +110,23 @@ function scalarText(node: Node | null | undefined): string | null {
   return null;
 }
 
+/** Only fold a single quoted JSON literal. Never evaluate a context or a nested expression. */
+function matrixLiteral(node: Node | null | undefined): Node | null | undefined {
+  if (!isScalar(node) || typeof node.value !== "string" || node.value.length > 65536) return node;
+  const match = /^\$\{\{\s*fromJSON\(\s*'((?:[^']|'')*)'\s*\)\s*\}\}$/i.exec(node.value);
+  if (!match) return node;
+  try {
+    const value: unknown = JSON.parse(match[1]!.replaceAll("''", "'"));
+    if (!Array.isArray(value) && !isPlainObject(value)) return node;
+    return new Document().createNode(value);
+  } catch {
+    return node;
+  }
+}
+
 function readMatrix(matrixNode: Node | null | undefined): MatrixPlan | null {
   if (matrixNode === null || matrixNode === undefined) return null;
+  matrixNode = matrixLiteral(matrixNode);
   if (!isMap(matrixNode)) return { axes: [], include: [], exclude: [], dynamic: true };
   const axes: MatrixAxis[] = [];
   const include: Record<string, CanonicalJsonValue>[] = [];
@@ -123,7 +138,7 @@ function readMatrix(matrixNode: Node | null | undefined): MatrixPlan | null {
       dynamic = true;
       continue;
     }
-    const value = pair.value;
+    const value = matrixLiteral(pair.value as Node | null);
     if (name === "include" || name === "exclude") {
       if (!isSeq(value)) {
         dynamic = true;

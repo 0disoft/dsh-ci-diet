@@ -32,7 +32,7 @@ interface Cohort {
   readonly event: string;
   readonly matrixKey: string;
   readonly declaredMatrix: MatrixPlan | null;
-  readonly caller: string | null;
+  readonly callers: readonly string[];
   readonly samples: Map<string, Sample>;
 }
 
@@ -108,9 +108,13 @@ function collectCohorts(history: HistoryBundle, quality?: RuleContext["quality"]
         const runnerKey = [...job.labels].map((label) => label.toLowerCase()).sort().join(",");
         const matrixKey = matrix === null ? "" : JSON.stringify(matrix);
         const key = JSON.stringify([source.path, source.sha256, instance.key, runnerKey, run.event]);
+        const callers: string[] = [];
+        for (let site = call; site !== null; site = site.parent ?? null) {
+          callers.push("workflow:" + site.workflowPath + "#jobs." + site.jobKey);
+        }
         const cohort = cohorts.get(key) ?? {
           workflowPath: source.path, workflowHash: source.sha256, jobKey: declaredJob.key, runnerKey, event: run.event, matrixKey,
-          declaredMatrix: declaredJob.matrix, caller: call === null ? null : "workflow:" + call.workflowPath + "#jobs." + call.jobKey,
+          declaredMatrix: declaredJob.matrix, callers,
           samples: new Map<string, Sample>(),
         };
         cohort.samples.set(JSON.stringify([run.runId, attempt]), { runId: run.runId, jobId: job.jobId, seconds });
@@ -129,7 +133,7 @@ function uniqueJoined(values: readonly string[], separator: string): string {
 function groupByJob(cohorts: Iterable<Cohort>): Map<string, JobCohorts> {
   const groups = new Map<string, JobCohorts>();
   for (const cohort of cohorts) {
-    const called = cohort.caller !== null;
+    const called = cohort.callers.length > 0;
     const key = JSON.stringify([cohort.workflowPath, cohort.workflowHash, cohort.jobKey, called]);
     const existing = groups.get(key);
     if (existing === undefined) {
@@ -362,7 +366,7 @@ function evaluateCd005(context: RuleContext): RuleEvaluation {
     if (quality !== undefined) for (const reason of blockers) quality(reason);
 
     const sampleIds = sampleRefs(group.cohorts, 10);
-    const callers = [...new Set(group.cohorts.flatMap((cohort) => cohort.caller === null ? [] : [cohort.caller]))].sort();
+    const callers = [...new Set(group.cohorts.flatMap((cohort) => cohort.callers))].sort();
     const title =
       reductionMinutes !== null
         ? "Job " + group.jobKey + " caps at " + reductionMinutes + " minutes; p95 is " + p95.toFixed(1) + " s"

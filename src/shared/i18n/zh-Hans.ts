@@ -35,6 +35,7 @@ export const zhHans: Record<MessageKey, string> = {
   "cli.error.prefix": "错误：",
   "cli.cancelled": "已取消；退出前已记录事务状态。",
   "rule.CD001.title": "被取代的 PR 运行",
+  "cli.diagnose.observed": "    仅观察到的名称：{names}",
   "rule.CD002.title": "重复触发器",
   "rule.CD003.title": "仅文档变更上的重检查",
   "rule.CD004.title": "过大的矩阵",

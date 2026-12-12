@@ -35,6 +35,7 @@ export const es: Record<MessageKey, string> = {
   "cli.error.prefix": "error:",
   "cli.cancelled": "Cancelado; el estado de la transacción se registró antes de salir.",
   "rule.CD001.title": "Ejecuciones de PR reemplazadas",
+  "cli.diagnose.observed": "    Solo nombres observados: {names}",
   "rule.CD002.title": "Disparadores duplicados",
   "rule.CD003.title": "Comprobaciones pesadas en cambios solo de documentación",
   "rule.CD004.title": "Matriz sobredimensionada",

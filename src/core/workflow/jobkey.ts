@@ -12,7 +12,7 @@ export interface JobKeyMatch {
   readonly matrix: Readonly<Record<string, CanonicalJsonValue>> | null;
 }
 
-const MATRIX_EXPRESSION_ALL = /\$\{\{\s*matrix\.([A-Za-z0-9_.-]+)\s*\}\}/;
+const MATRIX_EXPRESSION_ALL = /\$\{\{\s*matrix(?:\.([A-Za-z0-9_.-]+)|\['([A-Za-z0-9_-]+)'\])\s*\}\}/;
 
 /**
  * GitHub renders a nameless matrix job as `key (v1, v2)` in matrix order, so
@@ -36,6 +36,15 @@ export function observedJobName(job: WorkflowJob, matrix: JobKeyMatch["matrix"])
     ? matrix === null ? normalizeName(job.key) : defaultMatrixName(job.key, matrix)
     : matrix === null ? normalizeName(job.displayName) : renderMatrixTemplate(job.displayName, matrix);
   return name === null || name === "" || name.includes("${{") ? null : name;
+}
+
+/** A job-wide edit must have a determinate set of distinguishable legs. */
+export function unresolvedMatrix(job: WorkflowJob): boolean {
+  if (job.matrix === null) return false;
+  const rows = expandMatrix(job.matrix);
+  if (!rows?.length) return true;
+  const names = new Set(rows.map(row => observedJobName(job, row)));
+  return names.has(null) || names.size !== rows.length;
 }
 
 interface JobKeyIndex {
