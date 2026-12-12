@@ -5,11 +5,12 @@ import { EXIT_OK, EXIT_INCOMPLETE, EXIT_INVARIANT } from "./exit.ts";
 import { outputJson } from "./output.ts";
 import type { Options } from "./options.ts";
 import { UsageError } from "./options.ts";
-import { type CliRuntime } from "./context.ts";
+import { type CliRuntime, writeNewOutput } from "./context.ts";
 
 export function prCheckCommand(io: CliRuntime, options: Options): number {
   if (options.base === null) throw new UsageError("PR_CHECK_BASE_REQUIRED");
-  if (options.network || options.format === "html" || (options.json && options.format === "github")
+  if ((options.exportBaseline !== null && (options.rules !== null || options.exportBaseline === options.out || options.exportBaseline === options.prCheckJsonOut))
+    || options.network || options.format === "html" || (options.json && options.format === "github")
     || (options.format === "github" && options.contract !== null && options.prCheckJsonOut === null)
     || (options.prCheckJsonOut !== null && (options.format !== "github" || options.prCheckJsonOut === options.out))) {
     throw new UsageError("INCOMPATIBLE_PR_CHECK_OPTIONS");
@@ -30,5 +31,12 @@ export function prCheckCommand(io: CliRuntime, options: Options): number {
     else io.writeAtomically(options.out, rendered);
   }
   if (report.base.commit === null || report.head.commit === null || (options.requireComplete && !report.complete)) return EXIT_INCOMPLETE;
-  return options.failOnNew && report.introduced.length > 0 ? EXIT_INVARIANT : EXIT_OK;
+  if (options.exportBaseline !== null) {
+    if (!report.complete) return EXIT_INCOMPLETE;
+    const text = JSON.stringify(report.baseline, null, 2) + "\n";
+    if (Buffer.byteLength(text) > 1024 * 1024) throw new UsageError("BASELINE_TOO_LARGE");
+    writeNewOutput(io.context, options.cwd, options.exportBaseline, text);
+  }
+  return report.introduced.some(row => row.severity === "error" || (!row.configured && options.failOnNew))
+    ? EXIT_INVARIANT : EXIT_OK;
 }

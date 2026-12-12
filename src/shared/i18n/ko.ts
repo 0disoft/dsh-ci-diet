@@ -108,7 +108,7 @@ export const ko: Record<MessageKey, string> = {
   "cli.list.item": "{at}  {state}  {workflow}  {change}",
   "cli.list.plan": "{at}  {state}  {workflow}  {plan}",
   "cli.portfolio.help": "사용법 · ci-diet portfolio (--profile <json> | --checkout <path> ...) [--network [--days <1-30>] [--rules <ids>]] [--from <timestamp> --to <timestamp> | --max-age-hours <1-720>] [--format text|json|html] [--state-dir <path>] [--out <file>] [--require-complete] [--request-limit <n>]\n  ci-diet portfolio --network --resume <id> [--state-dir <path>] [--request-limit <n>]\n  ci-diet portfolio --collection <id> [--compare-previous] [--state-dir <path>] [--format text|json|html]",
-  "cli.prCheck.help": "사용법 · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new]",
+  "cli.prCheck.help": "사용법 · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new] [--export-baseline <file>]",
   "cli.sync.help": "사용법: ci-diet sync --network [--repo <owner/name>] [--days <1-90>] [--cwd <path>] [--json] [--out <file>] [--rules <ids>] [--quality] [--require-complete]",
   "cli.sync.networkRequired": "이력 수집은 GitHub API를 읽습니다. 읽기 전용 호출을 허용하려면 --network를 지정하세요.",
   "cli.sync.repoRequired": "--repo <owner/name>을 지정하거나, origin이 GitHub를 가리키는 저장소에서 실행하세요.",

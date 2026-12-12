@@ -16,14 +16,15 @@ function escapeProperty(value: string): string {
 }
 
 function counts(report: PrCheckReport): string {
-  return report.introduced.length + " new · " + report.unchangedCount + " unchanged · "
+  return (report.introduced.length - report.tracking.recurrentCount) + " new · " + report.unchangedCount + " unchanged · "
     + report.unverified.length + " unverified · " + report.gaps.length + " evidence gaps";
 }
 
 /** GitHub Actions workflow commands, written only in the explicit github format. */
 export function prCheckAnnotations(report: PrCheckReport): string {
-  const lines = report.introduced.slice(0, 10).map(({ file, line, title, ruleId }) =>
-    "::warning file=" + escapeProperty(file) + ",line=" + line + ",title=CI Diet " + escapeProperty(ruleId) + "::" + escapeData(title));
+  const order = { error: 0, warning: 1, notice: 2, off: 3 };
+  const lines = [...report.introduced].sort((a, b) => order[a.severity] - order[b.severity]).slice(0, 10).map(({ file, line, title, ruleId, severity }) =>
+    "::" + severity + " file=" + escapeProperty(file) + ",line=" + line + ",title=CI Diet " + escapeProperty(ruleId) + "::" + escapeData(title));
   if (report.introduced.length > lines.length) lines.push("Additional candidates are available in the job summary or JSON report.");
   for (const { side, resource, hint } of report.gaps) {
     if (hint !== undefined) lines.push("::warning title=CI Diet missing " + side + " commit::" + escapeData(resource + " · " + hint));
@@ -37,15 +38,21 @@ export function prCheckSummary(report: PrCheckReport, markdown = false): string 
   const title = "CI Diet PR check";
   const base = cell(report.base.commit ?? report.base.ref), head = cell(report.head.commit ?? report.head.ref);
   const lines = [markdown ? "### " + title : title, "", base + " → " + head, "", counts(report)];
+  const { resolved, expired, stale, exempted, recurrentCount } = { ...report.tracking, ...report.policy };
+  lines.push("Resolved " + resolved.reduce((n, item) => n + item.count, 0) + " · recurrent " + recurrentCount
+    + " · exempt " + exempted.length + " · expired exceptions " + expired.length + " · stale baseline entries " + stale.length);
+  for (const item of resolved) lines.push("- Resolved " + item.ruleId + " × " + item.count + " " + cell(item.file));
+  for (const item of expired) lines.push("- Expired " + item.ruleId + " " + cell(item.file) + " " + item.expires);
   const candidates = [
-    ...report.introduced.map((candidate) => ({ ...candidate, state: "New" })),
+    ...report.introduced.map((candidate) => ({ ...candidate, state: candidate.state === "recurrent" ? "Recurrent" : "New" })),
+    ...exempted.map(candidate => ({ ...candidate, state: "Exempt" })),
     ...report.unverified.map((candidate) => ({ ...candidate, state: "Unverified" })),
   ];
   if (candidates.length > 0) {
     lines.push("");
     if (markdown) lines.push("| State | Location | Rule | Candidate |", "| --- | --- | --- | --- |");
-    for (const { file, line, title, ruleId, state } of candidates) {
-      const values = [state, cell(file) + ":" + line, ruleId, cell(title)];
+    for (const { file, line, title, ruleId, state, severity, exception } of candidates) {
+      const values = [state, cell(file) + ":" + line, ruleId, severity + " · " + cell(title) + (exception ? " · " + cell(exception.reason) + " (" + exception.expires + ")" : "")];
       lines.push(markdown ? "| " + values.join(" | ") + " |" : values.join("\t"));
     }
   }

@@ -107,7 +107,7 @@ export const es: Record<MessageKey, string> = {
   "cli.list.item": "{at}  {state}  {workflow}  {change}",
   "cli.list.plan": "{at}  {state}  {workflow}  {plan}",
   "cli.portfolio.help": "Uso · ci-diet portfolio (--profile <json> | --checkout <path> ...) [--network [--days <1-30>] [--rules <ids>]] [--from <timestamp> --to <timestamp> | --max-age-hours <1-720>] [--format text|json|html] [--state-dir <path>] [--out <file>] [--require-complete] [--request-limit <n>]\n  ci-diet portfolio --network --resume <id> [--state-dir <path>] [--request-limit <n>]\n  ci-diet portfolio --collection <id> [--compare-previous] [--state-dir <path>] [--format text|json|html]",
-  "cli.prCheck.help": "Uso · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new]",
+  "cli.prCheck.help": "Uso · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new] [--export-baseline <file>]",
   "cli.sync.help": "Uso: ci-diet sync --network [--repo <owner/name>] [--days <1-90>] [--cwd <path>] [--json] [--out <file>] [--rules <ids>] [--quality] [--require-complete]",
   "cli.sync.networkRequired": "Sync lee el historial de GitHub. Indica --network para permitir llamadas a la API de solo lectura.",
   "cli.sync.repoRequired": "Indica --repo <owner/name>, o ejecuta dentro de un repositorio cuyo origin apunte a GitHub.",

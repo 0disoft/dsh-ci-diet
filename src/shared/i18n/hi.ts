@@ -107,7 +107,7 @@ export const hi: Record<MessageKey, string> = {
   "cli.list.item": "{at}  {state}  {workflow}  {change}",
   "cli.list.plan": "{at}  {state}  {workflow}  {plan}",
   "cli.portfolio.help": "उपयोग · ci-diet portfolio (--profile <json> | --checkout <path> ...) [--network [--days <1-30>] [--rules <ids>]] [--from <timestamp> --to <timestamp> | --max-age-hours <1-720>] [--format text|json|html] [--state-dir <path>] [--out <file>] [--require-complete] [--request-limit <n>]\n  ci-diet portfolio --network --resume <id> [--state-dir <path>] [--request-limit <n>]\n  ci-diet portfolio --collection <id> [--compare-previous] [--state-dir <path>] [--format text|json|html]",
-  "cli.prCheck.help": "उपयोग · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new]",
+  "cli.prCheck.help": "उपयोग · ci-diet pr-check --base <ref> [--head <ref>] [--cwd <path>] [--rules CD004,CD006,CD008] [--format text|json|github] [--out <file>] [--json-out <file>] [--require-complete] [--fail-on-new] [--export-baseline <file>]",
   "cli.sync.help": "उपयोग: ci-diet sync --network [--repo <owner/name>] [--days <1-90>] [--cwd <path>] [--json] [--out <file>] [--rules <ids>] [--quality] [--require-complete]",
   "cli.sync.networkRequired": "Sync GitHub इतिहास पढ़ता है। रीड-ओनली API कॉल की अनुमति देने के लिए --network दें।",
   "cli.sync.repoRequired": "--repo <owner/name> दें, या ऐसी रिपॉज़िटरी में चलाएँ जिसका origin GitHub पर हो।",

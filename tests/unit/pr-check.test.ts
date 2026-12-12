@@ -220,3 +220,90 @@ test("a shallow PR checkout reports its missing base ref and exports JSON withou
   assert.match(steps[3].run, /--format github --json-out .* --require-complete/);
   assert.match(steps[4].uses, /^actions\/upload-artifact@/);
 });
+
+const POLICY = ".github/ci-diet-policy.json";
+const BASELINE = ".github/ci-diet-baseline.json";
+const UNCACHED = CACHED.replace("        with:\n          cache: npm\n", "");
+
+async function check(root: string, base: string, head: string, ...args: string[]) {
+  let stdout = "", stderr = "";
+  const code = await executeCli(["pr-check", "--base", base, "--head", head, ...args], {
+    cwd: root, stdout: { write: s => { stdout += s; } }, stderr: { write: s => { stderr += s; } },
+  });
+  return { code, stdout, stderr };
+}
+
+test("only the committed base policy sets levels and expired exceptions cannot suppress a rule", async t => {
+  const repo = fixture(t);
+  const exception = { file: WORKFLOW, ruleId: "CD006", expires: "2026-12-10", reason: "migration" };
+  const policy = { version: 1, rules: { CD004: "notice", CD006: "error", CD008: "off" }, exceptions: [exception] };
+  repo.write(POLICY, JSON.stringify(policy));
+  const base = repo.commit("require cache");
+  repo.write(WORKFLOW, UNCACHED.replace("retention-days: 3", "retention-days: 45"));
+  repo.write(POLICY, JSON.stringify({ version: 1, rules: { CD006: "off" } }));
+  const head = repo.commit("downgrade policy in PR");
+  repo.write(POLICY, "invalid working copy");
+  const active = repo.compare(base, head);
+  assert.deepEqual(active.introduced.map(row => row.severity), ["notice"]);
+  assert.equal(active.tracking.exempted[0]?.exception?.reason, "migration");
+  const expired = comparePrWorkflows({ workspaceRoot: repo.root, base, head, generatedAt: "2026-12-11T00:00:00Z" });
+  assert.equal(expired.tracking.exempted.length, 0);
+  assert.deepEqual(expired.policy.expired, [exception]);
+  assert.equal(expired.introduced.find(row => row.ruleId === "CD006")?.severity, "error");
+
+  repo.write(POLICY, JSON.stringify({ ...policy, exceptions: [] }));
+  repo.git("rm", WORKFLOW);
+  const strict = repo.commit("no exceptions");
+  const result = await check(repo.root, strict, head, "--format", "github", "--rules", "CD004");
+  assert.equal(result.code, 4, result.stderr);
+  assert.match(result.stdout, /::error file=.*CI Diet CD006/);
+  assert.match(result.stdout, /::notice file=.*CI Diet CD004/);
+  assert.doesNotMatch(result.stdout, /CD008/);
+  repo.write(POLICY, JSON.stringify({ version: 1, rules: { CD006: "warning", CD004: "off", CD008: "off" } }));
+  const warn = repo.commit("warn only");
+  assert.equal((await check(repo.root, warn, head, "--fail-on-new")).code, 0);
+  for (const invalid of [{ ...policy, rules: { CD005: "error" } }, { ...policy, exceptions: [{ ...exception, reason: " " }] },
+    { ...policy, exceptions: [{ ...exception, expires: "2026-02-31" }] }]) {
+    repo.write(POLICY, JSON.stringify(invalid));
+    assert.throws(() => repo.compare(repo.commit("invalid policy"), head), /INVALID_PR_POLICY/);
+  }
+});
+
+test("reviewed baseline tracks retained, fixed, recurrent and version-invalidated debt", async t => {
+  const repo = fixture(t);
+  repo.write(WORKFLOW, UNCACHED);
+  const start = repo.commit("debt");
+  const exported = await check(repo.root, start, start, "--export-baseline", BASELINE);
+  assert.equal(exported.code, 0, exported.stderr);
+  const original = readFileSync(join(repo.root, BASELINE), "utf8");
+  assert.notEqual((await check(repo.root, start, start, "--export-baseline", BASELINE)).code, 0);
+  assert.equal(readFileSync(join(repo.root, BASELINE), "utf8"), original);
+  const approved = repo.commit("approve baseline");
+  repo.write(WORKFLOW, CACHED);
+  const fixed = repo.commit("enable cache");
+  const delta = repo.compare(approved, fixed);
+  assert.equal(delta.tracking.maintained.length, 1);
+  assert.deepEqual(delta.tracking.resolved.map(row => row.ruleId), ["CD006"]);
+  repo.write(BASELINE, JSON.stringify(delta.baseline));
+  const updated = repo.commit("preserve resolved key");
+  repo.write(WORKFLOW, UNCACHED);
+  repo.write(BASELINE, original);
+  const regression = repo.commit("revert cache and edit baseline");
+  const result = repo.compare(updated, regression);
+  assert.equal(result.tracking.recurrentCount, 1);
+  assert.equal(result.introduced[0]?.state, "recurrent");
+  assert.equal((await check(repo.root, updated, regression, "--fail-on-new")).code, 4);
+  const old = JSON.parse(original);
+  old.entries[0].ruleVersion = "0.0.1";
+  repo.write(BASELINE, JSON.stringify(old));
+  const stale = repo.commit("older rule");
+  const rechecked = repo.compare(stale, stale);
+  assert.equal(rechecked.tracking.stale.length, 1);
+  assert.equal(rechecked.introduced[0]?.key, old.entries[0].key);
+  repo.write(WORKFLOW, "jobs: [");
+  const bad = repo.commit("invalid workflow");
+  const incomplete = repo.compare(approved, bad);
+  assert.deepEqual(incomplete.tracking.resolved, []);
+  assert.equal((await check(repo.root, approved, bad, "--export-baseline", "incomplete.json")).code, 3);
+  assert.throws(() => readFileSync(join(repo.root, "incomplete.json")), /ENOENT/);
+});

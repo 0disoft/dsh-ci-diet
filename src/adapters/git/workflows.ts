@@ -229,3 +229,20 @@ export function readGitWorkflows(root: string, commit: string, maxBytes = WORKFL
     },
   };
 }
+
+/** Read repository policy only from the resolved base tree, never through a checkout or link. */
+export function readPrSettings(root: string, commit: string, blobs: GitWorkflowBlobs) {
+  const policy = ".github/ci-diet-policy.json", baseline = ".github/ci-diet-baseline.json";
+  const entries = treeEntries(root, commit, [policy, baseline]);
+  for (const entry of entries) {
+    if (!regularFile(entry) || entry.bytes > 1024 * 1024) throw new Error("INVALID_PR_SETTINGS_FILE:" + entry.path);
+  }
+  blobs.preload(entries);
+  function read(path: string): unknown {
+    const entry = entries.find(item => item.path === path);
+    if (!entry) return undefined;
+    try { return JSON.parse(utf8(blobs.read(entry))); }
+    catch { throw new Error("UNREADABLE_PR_SETTINGS:" + path); }
+  }
+  return { policy: read(policy), baseline: read(baseline) };
+}

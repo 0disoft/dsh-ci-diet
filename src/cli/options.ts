@@ -52,6 +52,7 @@ export interface Options {
   readonly base: string | null;
   readonly head: string | null;
   readonly prCheckJsonOut: string | null;
+  readonly exportBaseline: string | null;
   readonly failOnNew: boolean;
   readonly appliedBackups: boolean;
   readonly config: Config;
@@ -105,6 +106,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let portfolioRequestLimit: number | null = null;
   let base: string | null = null, head: string | null = null;
   let prCheckJsonOutPath: string | null = null;
+  let exportBaseline: string | null = null;
   let failOnNew = false;
   let appliedBackups = false;
 
@@ -131,6 +133,8 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       reviewQuality = true;
     } else if (arg === "--network") {
       network = true;
+    } else if (arg === "--export-baseline") {
+      exportBaseline = takeValue(index++, arg);
     } else if (arg === "--fail-on-new") {
       failOnNew = true;
     } else if (arg === "--profile") {
@@ -275,7 +279,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
-  if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || base !== null || head !== null || prCheckJsonOutPath !== null))
+  if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || exportBaseline !== null || base !== null || head !== null || prCheckJsonOutPath !== null))
     || (command !== "portfolio" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
       || portfolioProfilePath !== null || portfolioResumeId !== null || portfolioCollectionId !== null || portfolioComparePrevious
       || portfolioRequestLimit !== null))) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
@@ -328,6 +332,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     base,
     head,
     prCheckJsonOut: prCheckJsonOutPath === null ? null : resolve(effectiveCwd, prCheckJsonOutPath),
+    exportBaseline: exportBaseline === null ? null : resolve(effectiveCwd, exportBaseline),
     failOnNew,
     appliedBackups,
   };
