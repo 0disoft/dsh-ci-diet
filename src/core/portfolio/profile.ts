@@ -8,7 +8,7 @@ import { RULE_IDS, type RuleId } from "../model/domain.ts";
 import { DEFAULT_ENABLED_RULES } from "../rules/index.ts";
 import { historyWindowKey, type HistoryWindow } from "../history/window.ts";
 
-export const MAX_PORTFOLIO_CHECKOUTS = 50;
+export const MAX_PORTFOLIO_CHECKOUTS = 200;
 const MAX_PROFILE_BYTES = 64 * 1024;
 const MAX_TOTAL_REQUESTS = 100_000;
 const MAX_REPOSITORY_CONCURRENCY = 8;

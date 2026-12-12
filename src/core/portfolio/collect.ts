@@ -14,7 +14,7 @@ import { createLocalBinding, lookupGithubRemote, type GithubRemote } from "../sc
 import { discoverWorkflows } from "../scan/discover.ts";
 import { mapWithConcurrency } from "../support/concurrency.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
-import { collectionId, type PortfolioProfile } from "./profile.ts";
+import { collectionId, previousPortfolioWindow, type PortfolioProfile } from "./profile.ts";
 import type { PortfolioCollection, PortfolioRow } from "./store.ts";
 
 interface CollectionOptions {
@@ -178,13 +178,35 @@ export async function runPortfolioCollection(options: CollectionOptions & (
     }
     save();
 
-    await mapWithConcurrency([...groups], profile.repositoryConcurrency, async ([key, group]) => {
+    // Use the previous fixed window only as a scheduling hint, never as evidence.
+    let previousWindow: PortfolioCollection | null = null;
+    try { previousWindow = writer.portfolio.read(collectionId(profile, previousPortfolioWindow(window))); }
+    catch (error) { if (!(error instanceof StoreCorruptionError)) throw error; }
+    const estimates = new Map(previousWindow?.rows.flatMap(row =>
+      row.state === "complete" && row.repository && row.budget
+        ? [[row.repository.toLowerCase(), row.budget.dispatchAttempts] as const] : []));
+    // Try smaller prior dispatch counts first. Keep saved row order stable.
+    const queue = [...groups].map(([key, group]) => ({
+      key, group, previous: rows[group[0]!.index]!.budget?.dispatchAttempts ?? estimates.get(key) ?? 0,
+    })).sort((a, b) => a.previous - b.previous);
+    let pending = queue.filter(item => !completed.has(item.key)).length;
+    const active = new Set<RequestBudget>();
+    await mapWithConcurrency(queue, profile.repositoryConcurrency, async ({ key, group }) => {
       const duplicates = () => {
         for (const { index, root, remote } of group) {
           if (rows[index]!.state !== "complete") rows[index] = { checkout: root, repository: remote.fullName, state: "duplicate" };
         }
       };
       if (completed.has(key)) { duplicates(); save(); return; }
+      // Reserve only the unspent portion of active shares. Finished groups
+      // return their surplus to the next admission, including after errors.
+      const available = sharedBudget.remaining - [...active].reduce((sum, budget) => sum + budget.remaining, 0);
+      const cap = profile.config.history.maxRequests;
+      const fair = Math.ceil(available / pending);
+      const estimate = estimates.get(key);
+      const share = fair >= cap ? cap : Math.min(fair, pending > 1 && estimate ? estimate : fair);
+      pending--;
+      let spent = 0;
       const roots = new Set<string>();
       for (const { root, index, remote } of group) {
         options.signal?.throwIfAborted();
@@ -209,9 +231,10 @@ export async function runPortfolioCollection(options: CollectionOptions & (
           save();
           break;
         }
-        if (sharedBudget.remaining === 0) break;
+        if (sharedBudget.remaining === 0 || spent >= share) break;
         const { config } = profile;
-        const budget = new RequestBudget(config.history.quotas, config.history.maxRequests, sharedBudget);
+        const budget = new RequestBudget(config.history.quotas, share - spent, sharedBudget);
+        active.add(budget);
         let snapshot: NonNullable<PortfolioInput["snapshot"]>;
         try {
           const discovery = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes });
@@ -228,6 +251,9 @@ export async function runPortfolioCollection(options: CollectionOptions & (
           rows[index] = { ...priorRow, ...base, state: "failed", error: failureCode(error), budget: budget.snapshot() };
           save();
           continue;
+        } finally {
+          active.delete(budget);
+          spent += budget.used;
         }
 
         const state = completeSnapshot(snapshot) ? "complete" : "partial";

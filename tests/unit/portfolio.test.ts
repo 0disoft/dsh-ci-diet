@@ -356,3 +356,47 @@ test("the CLI reads a declarative profile and compares adjacent saved generation
   assert.equal(comparePortfolioPeriods(current.report, null, priorWindow, prior.collection.id).metrics.observedRunnerSeconds.reason,
     "PREVIOUS_COLLECTION_UNAVAILABLE");
 });
+
+test("a large first repository cannot starve smaller checkouts under a tight cap", async (t) => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: ["two", "one", "three"].map(name => env.checkout(name)),
+    config: env.options.config, rules: ["CD004"], repositoryConcurrency: 1, totalMaxRequests: 15 });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const result = await runPortfolioCollection({ ...env.options, profile, window, runner: github().runner });
+  assert.deepEqual(result.collection.rows.map(row => row.state), ["partial", "complete", "complete"]);
+  assert.equal(result.report.collection.requests?.dispatchAttempts, 15);
+});
+
+test("200 distinct checkouts share one bounded collection and replay offline", async t => {
+  const env = testCheckouts(t);
+  const names = Array.from({ length: 200 }, (_, i) => "scale-" + i);
+  const paths = names.map(name => env.checkout(name));
+  const config = env.options.config;
+  assert.throws(() => portfolioProfile({ paths: [...paths, "extra"], config }), /CHECKOUT_LIMIT/);
+  const profile = portfolioProfile({ paths, config, rules: ["CD004"], repositoryConcurrency: 8, totalMaxRequests: 1000 });
+  const mock = github(undefined, Object.fromEntries(names.map((name, i) => [name,
+    { id: i + 1, runs: [{ id: i + 1, queue: 3, work: 30 }] }])));
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const result = await runPortfolioCollection({ ...env.options, profile, window, runner: mock.runner });
+  assert.equal(result.report.collection.completed, 200);
+  assert.equal(mock.calls.length, 1000);
+  const replay = await runPortfolioCollection({ ...env.options, resumeId: result.collection.id,
+    runner: async () => assert.fail("unnecessary repeat request") });
+  assert.equal(replay.report.collection.reusedRepositories, 200);
+});
+
+test("adjacent history sizes schedule the smaller repository first and reserve the rest for larger work", async t => {
+  const env = testCheckouts(t);
+  const profile = portfolioProfile({ paths: [env.checkout("two"), env.checkout("one")],
+    config: env.options.config, rules: ["CD004"], repositoryConcurrency: 2, totalMaxRequests: 12 });
+  const window = { from: "2026-12-09T00:00:01.000Z", to: NOW.toISOString() };
+  const prior = github(undefined, REPOS, seconds => stamp(seconds - 86400));
+  const first = await runPortfolioCollection({ ...env.options, profile, window: previousPortfolioWindow(window),
+    runner: prior.runner, requestLimit: 20 });
+  assert.equal(first.report.collection.completed, 2);
+  const next = github();
+  const second = await runPortfolioCollection({ ...env.options, profile, window, runner: next.runner });
+  assert.equal(next.calls[0]?.pathname, "/repos/owner/one");
+  assert.deepEqual(second.collection.rows.map(row => row.budget?.limit), [7, 5]);
+  assert.equal(second.report.collection.completed, 2);
+});
