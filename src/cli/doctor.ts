@@ -65,7 +65,7 @@ export async function doctorCommand(io: CliRuntime, options: Options, locale: Lo
     next: !installed ? "https://cli.github.com/" : !auth ? "ci-diet doctor --network" : auth.exitCode === 0 ? "ci-diet sync --network" : "gh auth status --hostname github.com" });
   const range: string = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).engines.dsh;
   const dsh = host.exitCode === 0 ? valid(host.stdout.trim()) : null;
-  const supported = dsh && satisfies(dsh, range);
+  const supported = dsh && satisfies(dsh, range, { includePrerelease: true });
   checks.push({ name: "dsh", status: !dsh ? "unchecked" : supported ? "ok" : "attention",
     detail: (dsh ?? "unavailable") + " · " + range, next: supported ? "dsh plugin --profile web list" : "dsh --version" });
   const complete = checks.every(row => row.status === "ok");

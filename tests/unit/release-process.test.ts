@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { satisfies } from "semver";
 import { parse } from "yaml";
 import { ENGINE_VERSION } from "../../src/core/version.ts";
 
@@ -100,31 +101,17 @@ test("test:core refuses to report an empty run as passing", () => {
   }
 });
 
-test("DSH engines and tools peers admit verified hosts and reject untested 0.3 releases", (t) => {
+test("DSH engines and tools share a minimum and admit future host prereleases", () => {
   const range = packageJson.peerDependencies["@deepseek-ai/dsh-tools"] ?? "";
   assert.equal(packageJson.engines.dsh, range);
-  const verified: string[] = parse(readFileSync(ciWorkflow, "utf8")).jobs.browser.strategy.matrix.dsh;
-  assert.deepEqual(verified, ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]);
-  // A bare upper bound does not admit prereleases, so the range needs an arm
-  // for each 0.2.x prerelease line we intend to support.
-  assert.match(range, />=0\.2\.2-rc\.1/);
-  const probe = spawnSync(
-    "bun",
-    [
-      "-e",
-      [
-        "const r = " + JSON.stringify(range) + ";",
-        "const hosts = " + JSON.stringify([...verified, "0.3.0-alpha.2", "0.3.0-rc.1", "0.3.0"]) + ";",
-        'console.log(JSON.stringify(hosts.filter(version => Bun.semver.satisfies(version, r))));',
-      ].join(" "),
-    ],
-    { encoding: "utf8" },
-  );
-  if (probe.error !== undefined || probe.status !== 0) {
-    t.skip("bun is not available to evaluate the semver range");
-    return;
+  assert.equal(range, ">=0.2.1-rc.2");
+  const hosts: string[] = parse(readFileSync(ciWorkflow, "utf8")).jobs.browser.strategy.matrix.dsh;
+  assert.deepEqual(hosts, ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1", "latest"]);
+  const options = { includePrerelease: true };
+  for (const version of [...hosts.filter(host => host !== "latest"), "0.3.0-rc.2", "0.4.0-alpha.1", "1.0.0"]) {
+    assert.ok(satisfies(version, range, options), version);
   }
-  assert.deepEqual(JSON.parse(probe.stdout), verified);
+  assert.equal(satisfies("0.2.1-rc.1", range, options), false);
 });
 
 test("CI runs the suite on the declared Node floor", () => {

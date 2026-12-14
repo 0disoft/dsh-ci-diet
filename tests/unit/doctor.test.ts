@@ -44,7 +44,9 @@ test("doctor checks authentication only with consent and respects DSH prerelease
   assert.equal((await doctor(root, "--network")).checks.auth.status, "ok");
   assert.ok(existsSync(join(root, "auth-called")));
   tool("gh", 'if [ "$1" = --version ]; then echo "gh version 2.70.0"; exit 0; fi\necho SECRET_MARKER >&2; exit 1');
-  tool("dsh", "echo 0.3.0-alpha.2");
+  tool("dsh", "echo 0.3.0-rc.2");
+  assert.equal((await doctor(root)).checks.dsh.status, "ok");
+  tool("dsh", "echo 0.2.1-rc.1");
   const bad = await doctor(root, "--network");
   assert.equal(bad.checks.auth.status, "attention");
   assert.equal(bad.checks.dsh.status, "attention");

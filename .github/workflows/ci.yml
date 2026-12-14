@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1"]
+        dsh: ["0.2.1-rc.2", "0.2.2-rc.1", "0.2.2-rc.5", "0.3.0-alpha.1", "latest"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -97,6 +97,9 @@ jobs:
           host="$RUNNER_TEMP/host"
           mkdir -p "$host"
           echo '{}' > "$host/package.json"
+          if [ "$HOST_VERSION" = latest ]; then
+            HOST_VERSION="$(npm view @deepseek-ai/dsh@latest version)"
+          fi
           bun add --cwd "$host" "@deepseek-ai/dsh@$HOST_VERSION" playwright-core@1.62.1
           bin="$host/node_modules/.bin/dsh"
           test "$("$bin" --version)" = "$HOST_VERSION"

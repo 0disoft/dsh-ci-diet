@@ -3,6 +3,12 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.27.1 - 2026-12-15
+
+- Remove the DSH upper bound while keeping the minimum at 0.2.1-rc.2.
+  Match DSH prerelease handling in `ci-diet doctor` and test the latest
+  published host alongside pinned versions in browser CI.
+
 ## 0.27.0 - 2026-12-12
 
 - Generate weekly and rolling 30-day digests from adjacent portfolio collections
