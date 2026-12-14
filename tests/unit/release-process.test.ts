@@ -264,8 +264,16 @@ test("publish workflow publishes on v* tags with OIDC and no token", () => {
   const ci = parse(readFileSync(ciWorkflow, "utf8"));
   assert.ok(Object.hasOwn(ci.on, "workflow_call"));
   assert.deepEqual(ci.jobs["npm-compatibility"].strategy.matrix.npm, ["10.9.4", "11.15.0", "12.2.3"]);
-  assert.ok(steps.findIndex(step => String(step.run).includes("verify-published.mjs")) > publishIndex);
-  assert.deepEqual(steps[publishIndex + 1]?.env, steps[publishIndex]?.env);
+  const upload = steps.findIndex(step => (step.with as { name?: string } | undefined)?.name === "tested-tarball");
+  assert.ok(upload > tarballTest && upload < publishIndex);
+  assert.equal((steps[upload]?.with as { path: string } | undefined)?.path, "${{ steps.package.outputs.tarball }}");
+  const verify = parse(text).jobs["verify-publication"];
+  assert.equal(verify.needs, "publish");
+  assert.deepEqual(verify.permissions, { contents: "read" });
+  assert.match(verify.steps.at(-3).uses, /^actions\/download-artifact@/);
+  assert.deepEqual(verify.steps.at(-3).with, { name: "tested-tarball", path: "${{ runner.temp }}/tested" });
+  assert.equal(verify.steps.at(-2).run, 'node scripts/verify-published.mjs "$RUNNER_TEMP/tested/dsh-ci-diet-${RELEASE_TAG#v}.tgz"');
+  assert.doesNotMatch(JSON.stringify(verify), /npm publish/);
   assert.equal(ci.jobs.package.with.os, "${{ matrix.os }}");
   const matrix = parse(readFileSync(ciWorkflow, "utf8")).jobs.package;
   assert.deepEqual(matrix.strategy.matrix.os, ["ubuntu-latest", "windows-latest"]);
@@ -312,7 +320,7 @@ test("post-publish verification waits for registry propagation without retrying 
       let elapsed = 0;
       const waits = [], logs = [];
       const run = () => waitForPublication("example", "1.0.0", tested, {
-        request, now: () => elapsed, log: message => logs.push(message),
+        request: (url, options) => request(url, options, elapsed), now: () => elapsed, log: message => logs.push(message),
         sleep: async ms => { waits.push(ms); elapsed += ms; },
       });
       return { run, waits, logs };
@@ -336,13 +344,25 @@ test("post-publish verification waits for registry propagation without retrying 
     assert.equal(delayed.logs.length, delayed.waits.length);
     assert.equal(downloads, 2);
 
+    const cached = fixture(async (url, options, elapsed) => {
+      const archive = String(url) === tarball;
+      const expires = archive ? 471000 : 300000;
+      if (elapsed < expires) {
+        const age = archive ? 129 : 0;
+        return new Response(null, {status: 404, headers: {"Cache-Control": "public, max-age=300", Age: String(age)}});
+      }
+      return archive ? new Response(tested) : Response.json(metadata);
+    });
+    assert.deepEqual(await cached.run(), tested);
+    assert.deepEqual(cached.waits, [300000, 171000]);
+
     const unavailable = fixture(async () => new Response(null, {status: 404}));
     await assert.rejects(unavailable.run(), error => {
-      assert.match(error.message, /within 5 minutes/);
+      assert.match(error.message, /within 15 minutes/);
       assert.match(error.cause.message, /metadata HTTP 404/);
       return true;
     });
-    assert.equal(unavailable.waits.reduce((sum, ms) => sum + ms, 0), 275000);
+    assert.equal(unavailable.waits.reduce((sum, ms) => sum + ms, 0), 875000);
 
     for (const [request, expected] of [
       [async () => new Response(null, {status: 403}), /metadata HTTP 403/],
@@ -361,7 +381,7 @@ test("post-publish verification waits for registry propagation without retrying 
 
 test("GitHub Release follows verified publication and preserves existing releases", () => {
   const job = parse(readFileSync(publishWorkflow, "utf8")).jobs["github-release"];
-  assert.equal(job.needs, "publish");
+  assert.equal(job.needs, "verify-publication");
   assert.deepEqual(job.permissions, { contents: "write" });
   const [step] = job.steps;
   assert.deepEqual(step.env, {

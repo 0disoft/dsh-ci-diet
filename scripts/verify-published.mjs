@@ -8,7 +8,9 @@ import { pathToFileURL } from "node:url";
 
 const registry = "https://registry.npmjs.org";
 
-const maxWaitMs = 5 * 60_000;
+// Metadata and archive URLs can each cache a 404 for five minutes.
+const maxWaitMinutes = 15;
+const maxWaitMs = maxWaitMinutes * 60_000;
 
 class RegistryUnavailable extends Error {
   constructor(message, retryAfterMs = 0, cause) {
@@ -24,6 +26,15 @@ function retryAfterMs(header) {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
 }
 
+function cachedMissMs(response) {
+  if (response.status !== 404) return 0;
+  const control = response.headers.get("cache-control") ?? "";
+  const ttl = /(?:^|,)\s*max-age=(\d+)/i.exec(control)?.[1];
+  const age = response.headers.get("age");
+  if (!ttl || !age || !/^\d+$/.test(age)) return 0;
+  return Math.max(0, Math.min(300, Number(ttl) - Number(age))) * 1000;
+}
+
 async function readRegistry(request, url, kind, deadline) {
   const timeout = AbortSignal.timeout(kind === "metadata" ? 15000 : 30000);
   const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
@@ -34,7 +45,8 @@ async function readRegistry(request, url, kind, deadline) {
       const message = "Registry " + kind + " HTTP " + status;
       await response.body?.cancel();
       if ([404, 408, 429].includes(status) || (status >= 500 && status < 600)) {
-        throw new RegistryUnavailable(message, retryAfterMs(response.headers.get("retry-after")));
+        const wait = Math.max(cachedMissMs(response), retryAfterMs(response.headers.get("retry-after")));
+        throw new RegistryUnavailable(message, wait);
       }
       throw new Error(message);
     }
@@ -83,8 +95,8 @@ export async function waitForPublication(name, version, tested, {
       backoff = Math.min(30_000, backoff * 2);
     }
   }
-  throw new Error("Post-publish verification could not finish within 5 minutes for " + name + "@" + version
-    + ". Check registry availability before publishing again.", { cause: lastError });
+  throw new Error("Post-publish verification could not finish within " + maxWaitMinutes + " minutes for " + name + "@" + version
+    + ". Check registry availability and rerun the failed verification job.", { cause: lastError });
 }
 
 async function verify(path) {
