@@ -27,19 +27,28 @@ dsh --profile web
 
 플러그인은 DSH 도구와 **Settings → CI Diet**, **CI Diet 검토** 화면을 등록합니다. 설치만으로 저장소를 스캔하거나 러너 시간을 줄이거나 workflow를 수정하지 않습니다. 전역 CLI를 설치하지 않았다면 `ci-diet` 대신 `npx dsh-ci-diet@latest`를 쓰면 됩니다.
 
-## v0.35.0 소스에서 실행
+## v0.36.0 소스에서 실행
 
-`v0.35.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
+`v0.36.0` 소스는 프로젝트 루트에서 Bun으로 빌드할 수 있습니다. 변경 내역은 [변경 로그](CHANGELOG.md)를 참고하세요.
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.35.0.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.36.0.tgz
 ```
 
 소스에서 빌드한 CLI로 아래 예시를 실행하려면 `ci-diet`를 `node /path/to/dsh-ci-diet/dist/cli/index.js`로 바꿔 실행하세요. 작업 디렉터리는 분석할 저장소로 설정합니다.
+
+분석할 저장소에서 로컬 v0.36 빌드로 실행하세요. [CLI](docs/guide/plugin.md#local-optimization-review-in-v036)
+
+```bash
+ci-diet analyze
+ci-diet review list --goal quick-wins
+ci-diet review cache
+ci-diet review dashboard
+```
 
 | 작업 | 명령과 안내 |
 | --- | --- |

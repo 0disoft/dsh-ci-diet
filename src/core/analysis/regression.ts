@@ -107,11 +107,13 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
     throw new Error("CHECKOUT_BINDING_CHANGED");
   }
   const files = discoverWorkflows(root, { maxBytes });
+  const hashes = new Map<string, string>();
   function inspect(change: AppliedChange): State {
     const file = files.workflows.find(row => row.path === change.workflowPath);
     if (!file) return files.skipped.some(row => row.path === change.workflowPath || row.path === ".github/workflows")
       ? "unknown" : "removed";
-    if (parseWorkflow(file.path, file.text).sha256 === change.after.hash) return "maintained";
+    if (!hashes.has(file.path)) hashes.set(file.path, parseWorkflow(file.path, file.text).sha256);
+    if (hashes.get(file.path) === change.after.hash) return "maintained";
     let backup, plan;
     try {
       backup = store.readBackup(change.changeId);
@@ -128,8 +130,12 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
     const state = inspect(change);
     const measurement = store.readMeasurement(change.changeId, change);
     const timing = measurement ? timingDrift(measurement.effect) : null;
-    return { changeId: change.changeId, file: change.workflowPath, appliedAt: change.updatedAt, state,
+    const confidence = measurement?.effect.confidence;
+    const interval = confidence?.medianReductionInterval;
+    const outcome = interval == null ? "insufficient" : interval.lowerSeconds > 0 ? "improved"
+      : interval.upperSeconds < 0 ? "slower" : "inconclusive";
+    return { outcome, confidenceReason: confidence?.reason ?? null, changeId: change.changeId, file: change.workflowPath, appliedAt: change.updatedAt, state,
       measuredAt: measurement?.measuredAt ?? null, timing,
-      review: state === "removed" || state === "modified" || timing?.degraded === true };
+      review: outcome === "slower" || state === "removed" || state === "modified" || timing?.degraded === true };
   });
 }

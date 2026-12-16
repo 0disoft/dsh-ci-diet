@@ -14,8 +14,8 @@ after reviewing the notice. The check takes no network or write action.
 ## Install and update
 
 ```
-npm install --global dsh-ci-diet@0.19.0
-dsh plugin --profile web add dsh-ci-diet@0.19.0
+npm install --global dsh-ci-diet@latest
+dsh plugin --profile web add dsh-ci-diet@latest
 ```
 
 CI Diet 0.27.1 accepts DSH `>=0.2.1-rc.2`, including later prereleases, with no upper limit. If DSH marks an older plugin as incompatible, install the 0.27.1 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.27.1.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
@@ -725,7 +725,7 @@ odd middle observation. After an initial improvement, a rise of at least
 measurement date before drawing conclusions. Refresh samples with
 `ci-diet measure`. The digest never applies or reverts changes.
 
-After 0.27.1 is published, copy the [scheduled workflow](ci-diet-digest.yml)
+Copy the [scheduled workflow](ci-diet-digest.yml)
 to `.github/workflows/`. A fresh hosted runner collects both windows but has
 no local change journal. Use a persistent trusted checkout and state directory
 for change tracking. Reports may contain private repository names and paths.
@@ -747,7 +747,7 @@ For GitHub Actions, copy the [PR workflow example](ci-diet-pr-check.yml) to
 `.github/workflows/ci-diet-pr-check.yml` in the repository to check. It uses
 `pull_request`, a token with `contents: read`, and the two SHAs supplied by the
 event. It checks out the head SHA so files match the reported line positions.
-The example installs CI Diet 0.19.0 from npm and makes one comparison.
+The example installs CI Diet 0.27.1 from npm and makes one comparison.
 It emits annotations, appends a Markdown job summary, and uploads the JSON
 result even when the check reports incomplete evidence. The workflow needs
 the referenced npm release to be available.
@@ -835,3 +835,51 @@ reports the number of reused run records and per-request measurements
 on CLI stderr or in the DSH sync result. Times are milliseconds spent in
 dispatch and retry backoff. Bytes count decoded response bodies across
 attempts. No request paths, headers or response content are included.
+
+## Local optimization review in v0.36
+
+These commands require the source build or a package containing v0.36.
+Run them in the checkout you want to inspect. Only commands with an explicit
+network option contact GitHub.
+
+```bash
+ci-diet analyze
+ci-diet analyze --network
+ci-diet review list --goal latency
+ci-diet simulate --workflow ci.yml --job test --reduce-percent 30
+ci-diet review cache --json
+ci-diet review quality --json
+ci-diet review dashboard --json
+```
+
+- `analyze` saves a static scan by default. Its network mode follows the same
+  rules and request limits as `sync --network`. Text output suggests the next
+  command. JSON uses the existing report contract.
+- Choose `cost` for the original runner-time ranking, `storage` for retention,
+  `latency` for matrix and install candidates, or `quick-wins` for eligible
+  standard-risk edits. The DSH candidate selector uses the same groups.
+  Shared run references flag potential overlap. Do not sum individual scores.
+- `simulate` uses verified, completed first attempts and groups results by
+  definition and graph. Use a top-level YAML job key. A matrix reduction
+  applies to all its legs. The median of paired reductions can differ from
+  the difference between the two medians. Missing legs and unresolved graphs
+  are excluded. Queueing, capacity and external delays are outside the model.
+- `review cache` reads saved CD006 measurements and local Python workflows.
+  CD009 is a separate advisory for reviewable cache changes. It requires a
+  verified transition, matching environments and sufficient distinct timings.
+  Time differences are setup, cache and install subtotals. A low reuse signal
+  needs seven known states. Unknown states never count as misses. Use the
+  returned report and finding IDs with `review record` for reviewable rows.
+  Suppression and patch generation are disabled for these rows. A literal
+  pip requirements install after an unconfigured setup-python is a hint only.
+- `review quality` groups observed decisions by rule version and shows a
+  Wilson interval among accepted and rejected candidates. Unreviewed and
+  deferred candidates are outside this denominator. Biased sampling remains
+  possible. Quality results do not enable rules.
+- `review dashboard` audits applied changes against current files and local
+  evidence. Use `--reconciliation ID` to attach matched net usage from a
+  saved reconciliation for this repository and current history report.
+  Net usage is distinct from measured time and modeled savings. In DSH,
+  choose **Refresh progress** on the overview to load counts on demand.
+  A sample suggestion requires verification before measuring. Weekly and
+  monthly digests include follow-up commands for the corresponding checkout.

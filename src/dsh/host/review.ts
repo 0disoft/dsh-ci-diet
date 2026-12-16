@@ -1,3 +1,4 @@
+import { dashboard } from "../../core/review/dashboard.ts";
 import { prioritize } from "../../core/analysis/priorities.ts";
 import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
 import { MAX_PHASE_SAMPLES, selectionMatchesIds, suggestChangeSamples } from "../../core/analysis/change-samples.ts";
@@ -42,6 +43,7 @@ interface ReviewRequest {
   expectedAttempts?: number[];
   proposalId?: string;
   quality?: boolean;
+  dashboard?: boolean;
   compact?: boolean;
   section?: ReviewSection;
   after?: string;
@@ -88,7 +90,7 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "dashboard", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
@@ -101,6 +103,7 @@ function requestOf(value: unknown): ReviewRequest {
   if (record.action !== "load" && typeof record.id !== "string") throw new Error("INVALID_REQUEST");
   if ((record.action === "prepare" || record.action === "evaluate")
     && (typeof record.reportId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.reportId))) throw new Error("INVALID_REQUEST");
+  if (record.dashboard !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.dashboard !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.quality !== undefined && (record.action !== "load" || typeof record.quality !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.action === "evaluate" && (!REVIEW_VERDICTS.some((verdict) => verdict === record.verdict)
     || typeof record.reason !== "string" || record.reason.length > REVIEW_REASON_MAX || record.reason.trim() === ""
@@ -226,6 +229,7 @@ export class ReviewService {
         : findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
+        ...(request.dashboard && binding ? { dashboard: dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes).counts } : {}),
         report: browserReport(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links),
         staticReport: browserReport(secondary ?? null, "static", latest, now, readSource, links),
         qualityReport: browserReport(quality?.view ?? null, "quality", latest, now, readSource, links),

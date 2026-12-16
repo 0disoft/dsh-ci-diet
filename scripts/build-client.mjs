@@ -12,9 +12,9 @@ const outDir = fileURLToPath(new URL("../client", import.meta.url));
 rmSync(buildDir, { recursive: true, force: true });
 execFileSync(process.execPath, [tsc, "-p", fileURLToPath(new URL("../tsconfig.client.json", import.meta.url))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
 
-const moduleNames = ["fields", "i18n", "styles", "review-i18n", "measurement", "review-navigation", "review-report", "review", "review-journal", "settings-connection", "index"];
+const moduleNames = ["shared/goals", "shared/next-action", "fields", "i18n", "styles", "review-i18n", "measurement", "review-navigation", "review-report", "review", "review-journal", "settings-connection", "index"];
 const modules = moduleNames.map((name) => {
-  const code = readFileSync(fileURLToPath(new URL("../.client-build/" + name + ".js", import.meta.url)), "utf8");
+  const code = readFileSync(fileURLToPath(new URL("../.client-build/" + (name.startsWith("shared/") ? name : "client/" + name) + ".js", import.meta.url)), "utf8");
   return ["  __define(" + JSON.stringify(name) + ", function (module, exports, require) {", code, "  });", ""].join("\n");
 }).join("\n");
 
@@ -32,7 +32,7 @@ const bundle = [
   "      __cache[name] = module;",
   "      function __local(id) {",
   '        if (id.charAt(0) !== ".") return require(id);',
-  "        var relative = id.slice(2);",
+  "        var relative = id.startsWith('../shared/') ? id.slice(3) : id.slice(2);",
   '        var suffix = ".js";',
   "        if (relative.length >= suffix.length && relative.slice(-suffix.length) === suffix) relative = relative.slice(0, -suffix.length);",
   "        return __load(relative);",

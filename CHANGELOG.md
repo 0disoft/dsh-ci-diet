@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.36.0 - Unreleased
+
+- Summarize local optimization progress, evidence and next steps in reviews and digests.
+
 ## 0.35.0 - Unreleased
 
 - Improve sampling diversity and show versioned review uncertainty across rules.

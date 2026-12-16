@@ -133,6 +133,7 @@ type Section = "plans" | "changes" | "history" | "plan" | "change";
 type Pages = { plans: string; changes: string; history: string; historyCount: number; planCount: number; changeCount: number };
 
 export interface ReviewData {
+  readonly dashboard?: Record<string, unknown>;
   readonly pages: Pages | null;
   readonly root: string;
   readonly bindingId: string | null;
@@ -339,6 +340,7 @@ function normalizeReview(value: unknown): ReviewData | null {
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
     qualityReport: normalizeReport(value.qualityReport),
+    dashboard: isRecord(value.dashboard) ? value.dashboard : undefined,
     qualityRules: normalizeQuality(value.qualityRules),
     reviewError: typeof value.reviewError === "string" ? value.reviewError : null,
     reviewHistory: Array.isArray(value.reviewHistory) ? value.reviewHistory.flatMap((item) => {
@@ -544,7 +546,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
-    focus?: { section: "plan" | "change"; id: string }): Promise<void> {
+    focus?: { section: "plan" | "change"; id: string }, dashboard = false): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
@@ -552,6 +554,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         action: "load", compact: true,
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
+        ...(dashboard ? { dashboard } : {}),
       });
       if (generationRef.current !== generation) return;
       if (!response.ok) {
@@ -765,6 +768,10 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
       ));
 
+      if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
+        React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+          onClick: () => void load(sessionId, generationRef.current, false, false, undefined, true) }, t("dashboard.title")),
+        ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key))));
       if (!review.localApplyEnabled) {
         bodyChildren.push(React.createElement(
           "div",

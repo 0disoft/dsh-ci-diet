@@ -1,3 +1,4 @@
+import { followUp } from "../review/dashboard.ts";
 import { auditChanges } from "../analysis/regression.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { retained, type readPortfolioCollection } from "../portfolio/collect.ts";
@@ -56,7 +57,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
       return auditChanges(store, row.bindingId, row.checkout, profile.config.storage.workflowMaxBytes, true).map(change => {
         if (change.state === "unknown") gaps.push(repository + " UNVERIFIED_TARGET " + change.changeId);
         const applied = Date.parse(change.appliedAt);
-        return { repository, ...change, completed: change.state === "maintained" &&
+        return { repository, ...change, ...followUp(change), completed: change.state === "maintained" &&
           applied >= Date.parse(window.from) && applied < Date.parse(window.to) + 1000 };
       });
     } catch {
@@ -95,6 +96,9 @@ export function renderDigest(report: ReturnType<typeof buildDigest>, html: boole
       ? "Verified sample medians (s) " + [drift.before, drift.initial, drift.recent].join(" → ") + " at " + row.measuredAt
         + (drift.degraded ? " · possible degradation" : "") : "Insufficient verified timing"].join(" · "));
   }
+  line("Next actions", 2);
+  for (const row of report.changes.filter(r => r.stage !== "monitor")) line([row.repository, row.file, row.changeId, row.stage, row.command].join(" · "));
+  for (const repo of new Set(report.newFindings.map(r => r.repository))) line(repo + " · ci-diet review list");
   line("Evidence gaps (" + report.gaps.length + ")", 2);
   for (const gap of report.gaps) line(gap);
   if (html) lines.push("</body></html>");

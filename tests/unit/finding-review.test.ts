@@ -156,3 +156,17 @@ test("DSH decisions share CLI history and cannot approve a linked patch", async 
   assert.equal(view.reviewHistory[0]?.lifecycle?.changes[0]?.changeId, applied.change.changeId);
   assert.equal(view.reviewHistory[0]?.lifecycle?.changes[0]?.measuredAt, now.toISOString());
 });
+
+test("guided analysis and goal review share offline dashboard and quality evidence", async t => {
+  const first = setup(t).workspace("dashboard");
+  const scan = await first.cli(["analyze"]);
+  assert.equal(scan.code, 0, scan.stderr);
+  assert.match(scan.stdout, /ci-diet review list/);
+  const report = await first.cli(["review", "dashboard", "--json"]);
+  assert.equal(report.code, 0, report.stderr);
+  assert.equal(JSON.parse(report.stdout).counts.candidates, 1);
+  assert.equal((await first.cli(["review", "list", "--goal", "storage"])).code, 0);
+  assert.equal((await first.cli(["review", "list", "--goal", "invalid"])).code, 1);
+  assert.equal(JSON.parse((await first.cli(["review", "quality", "--json"])).stdout).observed[0].rule, "CD006@0.1.0");
+  assert.equal((await first.cli(["review", "cache"])).code, 0);
+});

@@ -1,3 +1,4 @@
+import { dashboard } from "../core/review/dashboard.ts";
 import { observedQuality } from "../core/review/observed-quality.ts";
 import { cacheCandidates, pipHints } from "../core/rules/cd009.ts";
 import { discoverWorkflows } from "../core/scan/discover.ts";
@@ -16,7 +17,7 @@ import { ID_PATTERN } from "../core/support/store-files.ts";
 import { type CliContext, writeCommandError, workspacePaths } from "./context.ts";
 
 const HELP = [
-  "Usage: ci-diet review <list|history|quality|cache|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
+  "Usage: ci-diet review <list|history|quality|cache|dashboard|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
   "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
   "         --reason <text> [--suppress-days <1–365>]",
@@ -32,10 +33,10 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
   try {
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) { context.stdout.write(HELP); return 0; }
     const action = argv[0];
-    if (action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
+    if (action !== "dashboard" && action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
-      : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
+      : action === "dashboard" ? [...common, "--reconciliation"] : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
     const options = actionOptions(argv, allowed, "review");
     const goal = parseGoal(options.get("--goal"));
     const { root, stateDir } = workspacePaths(context, options);
@@ -49,6 +50,13 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     const output = (value: unknown, lines: readonly string[]) => context.stdout.write(options.has("--json")
       ? JSON.stringify(value, null, 2) + "\n" : lines.join("\n") + "\n");
 
+    if (action === "dashboard") {
+      const report = dashboard(store, binding, config.storage.workflowMaxBytes, options.get("--reconciliation"));
+      output(report, [Object.entries(report.counts).map(([k,v]) => k + " " + v).join(" · "),
+        ...(report.billing ? ["Matched net usage USD " + report.billing.matchedNetUsd] : []),
+        ...report.changes.map(row => printable([row.changeId, row.file, row.outcome, row.stage, row.command].join(" · ")))]);
+      return 0;
+    }
     if (action === "cache") {
       const report = cacheCandidates(store, binding.bindingId);
       const hints = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes }).workflows

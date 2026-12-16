@@ -4,7 +4,7 @@
     "lib": ["ES2023", "DOM"],
     "noEmit": false,
     "outDir": ".client-build",
-    "rootDir": "src/client",
+    "rootDir": "src",
     "module": "CommonJS",
     "moduleResolution": "Node10",
     "declaration": false,
