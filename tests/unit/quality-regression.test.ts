@@ -15,3 +15,13 @@ test("distinct timing commits span the sample window without selecting on durati
   assert.equal(picked[0]?.id, 0);
   assert.equal(picked.at(-1)?.id, 58);
 });
+import { continuityKey, findingFingerprint } from "../../src/core/analysis/fingerprint.ts";
+import { catalog } from "../../src/core/rules/catalog.ts";
+test("continuity never replaces exact review identity", () => {
+  const row = {ruleId:"CD006" as const,ruleVersion:"1",workflowPath:"ci.yml",identity:{},evidenceRefs:["workflow:ci.yml#jobs.build.steps[1]"],
+    message:{titleKey:"a",textKey:"b",params:{job:"build",manager:"npm"}}};
+  assert.ok(continuityKey(row));
+  assert.notEqual(continuityKey(row),continuityKey({...row,ruleVersion:"2"}));
+  assert.notEqual(findingFingerprint({...row,workflowHash:"a"}),findingFingerprint({...row,workflowHash:"b"}));
+  assert.equal(new Set(catalog.map(r => r.id)).size,catalog.length);
+});

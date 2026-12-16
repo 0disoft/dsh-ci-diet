@@ -1,3 +1,4 @@
+import { supplemental } from "./catalog.ts";
 import { MIN_TIMINGS, medianInterval } from "../analysis/measurement-confidence.ts";
 import { jobKeyOf } from "../workflow/edit-path.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
@@ -6,7 +7,7 @@ import { digestOf } from "../../shared/cdj1.ts";
 import { findingIdFromFingerprint } from "../analysis/fingerprint.ts";
 import { isAnalyzable, type WorkflowDefinition } from "../workflow/model.ts";
 
-export const cd009 = { id: "CD009", version: "0.2.0", patch: false } as const;
+export const cd009 = supplemental.CD009;
 
 // A cache interval is not a runner-time confidence interval. Only flag
 // repeated observations; never project invoice savings or remove a cache.

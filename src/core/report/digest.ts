@@ -1,3 +1,4 @@
+import { continuityKey } from "../analysis/fingerprint.ts";
 import { followUp } from "../review/dashboard.ts";
 import { auditChanges } from "../analysis/regression.ts";
 import type { PatchStore } from "../patch/store.ts";
@@ -14,8 +15,9 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
   const prior = previousPortfolioWindow(window);
   const comparison = comparePortfolioPeriods(current.report, previous?.report ?? null, prior, collectionId(profile, prior));
   const gaps: string[] = [];
+  const recurring: { repository:string; ruleId:string; file:string; fingerprint:string }[] = [];
   const newFindings: { repository: string; ruleId: string; file: string; title: string; fingerprint: string }[] = [];
-  type HistoryIndex = Map<string, { scope: string | null; fingerprints: Set<string> }>;
+  type HistoryIndex = Map<string, { scope: string | null; related: Set<string | null>; fingerprints: Set<string> }>;
   const sameScope = JSON.stringify(current.report.comparison.collectionScope) === JSON.stringify(previous?.report.comparison.collectionScope);
   function inventory(source: Period, label: string, old?: HistoryIndex) {
     const entries: HistoryIndex = new Map();
@@ -30,7 +32,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
       }
       const id = result.repositoryId!;
       if (!old) {
-        entries.set(id, { scope: result.analysisScope, fingerprints: new Set(snapshot.report.findings.map(item => item.fingerprint)) });
+        entries.set(id, { scope: result.analysisScope, related: new Set(snapshot.report.findings.map(continuityKey)), fingerprints: new Set(snapshot.report.findings.map(item => item.fingerprint)) });
         continue;
       }
       const before = old.get(id);
@@ -39,9 +41,15 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
         continue;
       }
       const seen = new Set(before.fingerprints);
-      for (const { fingerprint, ruleId, workflowPath, title } of snapshot.report.findings) {
+      for (const item of snapshot.report.findings) {
+        const { fingerprint, ruleId, workflowPath, title } = item;
         if (seen.has(fingerprint)) continue;
         seen.add(fingerprint);
+        const key = continuityKey(item);
+        if (key && before.related.has(key)) {
+          recurring.push({repository: result.repository, ruleId, file:workflowPath, fingerprint});
+          continue;
+        }
         newFindings.push({ repository: result.repository, ruleId, file: workflowPath, title, fingerprint });
       }
     }
@@ -66,7 +74,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
     }
   });
   return { schemaVersion: 1, engineVersion: ENGINE_VERSION, period, window, collectionId: current.collection.id,
-    complete: current.report.complete && comparison.previousComplete && !gaps.length, comparison, gaps, newFindings, changes };
+    complete: current.report.complete && comparison.previousComplete && !gaps.length, comparison, gaps, newFindings, recurring, changes };
 }
 
 export function renderDigest(report: ReturnType<typeof buildDigest>, html: boolean) {
@@ -87,6 +95,8 @@ export function renderDigest(report: ReturnType<typeof buildDigest>, html: boole
   }
   line("New finding fingerprints in comparable repositories (" + report.newFindings.length + ")", 2);
   for (const row of report.newFindings) line([row.repository, row.file, row.ruleId, row.title].join(" · "));
+  line("Related candidates requiring fresh review (" + report.recurring.length + ")", 2);
+  for (const row of report.recurring) line([row.repository,row.file,row.ruleId].join(" · "));
   line("Applied this period and still maintained (" + report.changes.filter(row => row.completed).length + ")", 2);
   for (const row of report.changes.filter(item => item.completed)) line([row.repository, row.file, row.changeId].join(" · "));
   line("Current checkout audit (" + report.changes.length + ")", 2);

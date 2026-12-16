@@ -1,3 +1,5 @@
+import { isAdvisory, type Advisory } from "../rules/catalog.ts";
+import { continuityKey } from "../analysis/fingerprint.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { findingIdFromFingerprint } from "../analysis/fingerprint.ts";
@@ -16,7 +18,8 @@ export type ReviewVerdict = FindingEvaluation["verdict"];
 
 export interface FindingReviewRecord {
   readonly reportId: string;
-  readonly ruleId: RuleId | "CD009";
+  readonly ruleId: RuleId | Advisory;
+  readonly continuity?: string | null;
   readonly workflowPath: string;
   readonly workflowHash: string;
   readonly evaluation: FindingEvaluation;
@@ -37,7 +40,7 @@ interface ReviewStoreIO {
 
 function assertRecord(row: FindingReviewRecord, bindingId: string): void {
   assertValidDocument("FindingEvaluation", row.evaluation);
-  if (typeof row.reportId !== "string" || !ID_PATTERN.test(row.reportId) || (row.ruleId !== "CD009" && !RULE_IDS.includes(row.ruleId)) || typeof row.workflowPath !== "string"
+  if (typeof row.reportId !== "string" || !ID_PATTERN.test(row.reportId) || (!isAdvisory(row.ruleId) && !RULE_IDS.includes(row.ruleId)) || typeof row.workflowPath !== "string"
     || typeof row.workflowHash !== "string" || !HASH.test(row.workflowHash) || row.evaluation.bindingId !== bindingId
     || row.evaluation.reason.trim() === "" || row.evaluation.reason.length > REVIEW_REASON_MAX) throw new Error("INVALID_REVIEW_RECORD");
   const suppression = row.suppression;
@@ -76,7 +79,7 @@ export class FindingReviewStore {
     readonly bindingId: string;
     readonly reportId: string;
     readonly provenance: FindingEvaluation["provenance"];
-    readonly finding: Finding | (Pick<Finding, "findingId" | "fingerprint" | "workflowPath" | "workflowHash"> & { ruleId: "CD009" });
+    readonly finding: Finding | (Pick<Finding, "findingId" | "fingerprint" | "workflowPath" | "workflowHash"> & { ruleId: Advisory });
     readonly verdict: ReviewVerdict;
     readonly reason: string;
     readonly now: Date;
@@ -97,7 +100,8 @@ export class FindingReviewStore {
       schemaVersion: 2, provenance, suppressionId: "s_" + randomUUID(), bindingId, fingerprint, workflowHash, reason, createdAt: at,
       expiresAt: new Date(now.getTime() + suppressDays * DAY_MS).toISOString(),
     };
-    const record = { reportId, ruleId, workflowPath, workflowHash, evaluation, suppression };
+    const record = { reportId, ruleId, workflowPath, workflowHash, evaluation, suppression,
+      continuity: "evidenceRefs" in finding ? continuityKey(finding) : null };
     assertRecord(record, bindingId);
     return this.io.withWriteLock(() => {
       const records = this.list(bindingId);

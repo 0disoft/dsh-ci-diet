@@ -1,3 +1,5 @@
+import { catalog } from "../core/rules/catalog.ts";
+import { continuityKey } from "../core/analysis/fingerprint.ts";
 import { dashboard } from "../core/review/dashboard.ts";
 import { observedQuality } from "../core/review/observed-quality.ts";
 import { cacheCandidates, pipHints } from "../core/rules/cd009.ts";
@@ -18,7 +20,7 @@ import { type CliContext, writeCommandError, workspacePaths } from "./context.ts
 
 const HELP = [
   "ci-diet next [--goal cost|latency|storage|quick-wins] [--limit 5] [--json]",
-  "Usage: ci-diet review <list|history|quality|cache|dashboard|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
+  "Usage: ci-diet review <list|history|quality|cache|dashboard|rules|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
   "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
   "         --reason <text> [--suppress-days <1–365>]",
@@ -34,6 +36,12 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
   try {
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) { context.stdout.write(HELP); return 0; }
     const action = argv[0];
+    if (action === "rules") {
+      const opts = actionOptions(argv, ["--json","--cwd","--state-dir"], "review");
+      context.stdout.write((opts.has("--json") ? JSON.stringify({version:1, catalog}) :
+        catalog.map(r => [r.id,r.version,r.source,r.contract].join(" · ")).join("\n")) + "\n");
+      return 0;
+    }
     if (action !== "next" && action !== "dashboard" && action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
@@ -70,7 +78,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       const hints = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes }).workflows
         .flatMap(file => pipHints(parseWorkflow(file.path, file.text)));
       const rows = report.rows.map(row => ({ ...row, verdict: latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" }));
-      output({ ...report, rows, hints }, [report.reportId + " · CD009 · " + rows.length + " measured jobs",
+      output({ contract: "advisory-v1", ...report, rows, hints }, [report.reportId + " · CD009 · " + rows.length + " measured jobs",
         ...rows.map(r => printable([r.findingId, r.job, r.reason, r.reductionSeconds === null ? "?" : r.reductionSeconds + "s", r.verdict].join(" · "))),
         ...hints.map(r => printable([r.workflowPath, r.job, r.manager, r.reason].join(" · ")))]);
       return 0;
@@ -128,8 +136,13 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       return 0;
     }
 
+    const prior = new Map(records.flatMap(row => row.continuity ? [[row.continuity,row.evaluation] as const] : []));
+    const related = (finding: import("../core/contracts/schema.ts").Finding) => {
+      const earlier = prior.get(continuityKey(finding) ?? "");
+      return earlier && earlier.fingerprint !== finding.fingerprint ? earlier.findingId : null;
+    };
     const rows = reports.map((report) => {
-      const findings = prioritize(report, goal).map(({ finding, priority }) => ({ priority, findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
+      const findings = prioritize(report, goal).map(({ finding, priority }) => ({ priority, relatedFindingId: related(finding), findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
         workflowPath: finding.workflowPath, title: finding.title, ...findingReview(finding, latest, now, readSource), lifecycle: links.get(finding.fingerprint) ?? null }));
       const hidden = findings.filter((finding) => finding.suppression === "active").length;
       return { reportId: report.reportId, hidden, findings: action === "quality" || options.has("--show-hidden")
@@ -149,6 +162,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
         : "[priority " + finding.priority.score.toFixed(1) + "] ") + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +
         " · " + (finding.priority.seconds === null ? "unknown" : finding.priority.seconds + "s") +
         (finding.priority.sharedRuns.length ? " · shared evidence (do not sum): " + finding.priority.sharedRuns.join(", ") : "") +
+        (finding.relatedFindingId ? " · related " + finding.relatedFindingId : "") +
         " · runs " + (finding.priority.runs ?? "?") + " · " + finding.priority.evidenceLevel + "/" + finding.priority.level +
         " · " + finding.priority.risk + " · " + finding.priority.patchability +
         " · " + (finding.record?.evaluation.verdict ?? "unreviewed") +
