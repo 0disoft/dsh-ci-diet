@@ -452,10 +452,10 @@ export class PatchStore {
   lifecycleIndex(bindingId: string) {
     const plans = this.journal.links("plans", bindingId);
     const changes = this.journal.links("changes", bindingId);
-    if (!plans || !changes) return null;
+    if (!changes || (!plans && readdirSync(this.path("plans")).length)) return null;
     const rows = new Map<string, { planIds: string[]; changes: {changeId:string;state:string;measuredAt:null}[] }>();
-    const origin = new Map(plans.map(p => [p.id, p.link]));
-    for (const plan of plans) {
+    const origin = new Map((plans ?? []).map(p => [p.id, p.link]));
+    for (const plan of plans ?? []) {
       if (!plan.link) continue;
       const row = rows.get(plan.link) ?? {planIds: [], changes: []};
       row.planIds.push(plan.id);
@@ -464,7 +464,7 @@ export class PatchStore {
     for (const change of changes.sort((a,b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))) {
       const [id,state] = change.link?.split(":") ?? [];
       if (!id || !state || !ID_PATTERN.test(id)) return null;
-      const fingerprint = origin.has(id) ? origin.get(id) : this.readPlanFinding(id,bindingId)?.fingerprint;
+      const fingerprint = origin.has(id) ? origin.get(id) : plans ? this.readPlanFinding(id,bindingId)?.fingerprint : undefined;
       if (!fingerprint) continue;
       const row = rows.get(fingerprint) ?? {planIds: [], changes: []};
       row.changes.push({ changeId: change.id, state, measuredAt: null });

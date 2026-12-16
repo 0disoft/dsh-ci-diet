@@ -1,3 +1,4 @@
+import { runStaticScan } from "../src/core/scan/scan.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { createLocalBinding } from "../src/core/scan/binding.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../src/core/config/plugin-settings.ts";
 import { ReviewService } from "../src/dsh/host/review.ts";
 
+const reports = process.argv.includes("--reports");
 const total = Number(process.argv[2] ?? 10000);
 if (![100, 1000, 10000].includes(total)) throw new Error("Choose 100, 1000 or 10000");
 const size = Math.min(200, total);
@@ -26,8 +28,19 @@ try {
     const root = join(temp, "repo-" + i);
     mkdirSync(root);
     roots.push(root);
-    const { binding } = createLocalBinding(root, "2026-10-01T00:00:00Z", { repositoryFullName: "bench/repo-" + i });
+    if (reports) {
+      mkdirSync(join(root, ".github/workflows"), { recursive: true });
+      writeFileSync(join(root, workflowPath), "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        n: [1,2,3,4,5,6]\n");
+    }
+    const scan = reports ? runStaticScan({ workspaceRoot: root }) : null;
+    const { binding } = scan ?? createLocalBinding(root, "2026-10-01T00:00:00Z", { repositoryFullName: "bench/repo-" + i });
     store.saveBinding(binding);
+    if (scan) {
+      store.saveReport(scan.report);
+      const finding = scan.report.findings[0];
+      store.reviews.record({ bindingId: binding.bindingId, reportId: scan.report.reportId, finding,
+        provenance: scan.report.provenance, verdict: "valid", reason: "benchmark", source: "human-cli", now: new Date() });
+    }
     for (let j = 0; j < size; j++) {
       const id = String(i * size + j).padStart(16, "0");
       const file = { path: join(root, workflowPath), hash, bytes: 1 };
@@ -49,6 +62,7 @@ try {
     const view = await service.execute({ sessionId: "bench", action: "load", ...(compact ? { compact } : {}) },
       "browser", new AbortController().signal);
     const elapsed = performance.now() - start;
+    if (reports) assert.ok(view.report?.findings.length);
     assert.equal(view.changes.length, compact ? 10 : size);
     if (compact) assert.equal(view.pages.changeCount, size);
     assert.equal(reads, compact ? 10 : size);
@@ -64,7 +78,7 @@ try {
   }
   const p95 = times => times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
   const baselineMs = p95(before), compactMs = p95(after);
-  console.log({ workspaces: roots.length, fullReads: size, compactReads: 10, changes: total, p50Full: before[Math.floor(before.length / 2)], p50Compact: after[Math.floor(after.length / 2)], baselineMs, compactMs, reductionPercent: 100 * (1 - compactMs / baselineMs) });
+  console.log({ reports, workspaces: roots.length, fullReads: size, compactReads: 10, changes: total, p50Full: before[Math.floor(before.length / 2)], p50Compact: after[Math.floor(after.length / 2)], baselineMs, compactMs, reductionPercent: 100 * (1 - compactMs / baselineMs) });
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
