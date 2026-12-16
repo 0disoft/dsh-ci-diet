@@ -309,7 +309,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     reviewQuality,
     cwd: effectiveCwd,
     config: configPath === null ? DEFAULT_CONFIG : loadConfigFile(resolve(effectiveCwd, configPath)),
-    focusRetries, json: json || contract !== null && format !== "github",
+    focusRetries, json: json || format === "json" || (contract !== null && format !== "github"),
     out,
     rules,
     requireComplete,

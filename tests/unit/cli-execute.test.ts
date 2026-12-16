@@ -1,3 +1,4 @@
+import { parseArgs } from "../../src/cli/options.ts";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { processContext, writeNewOutput } from "../../src/cli/context.ts";
@@ -244,4 +245,23 @@ test("create-only exports remove partial bytes on ENOSPC and permit a clean retr
   save();
   assert.throws(save, { code: "EEXIST" });
   assert.equal(fs.readFileSync(file, "utf8"), '{"complete":true}');
+});
+
+test("--format json selects raw report JSON on stdout for static and network scans", async t => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const command of ["scan", "analyze"]) {
+    const stdout = capture();
+    const output = command + ".json";
+    const code = await executeCli([command, "--format", "json", "--out", output, "--state-dir", "state"],
+      { cwd: root, stdout, stderr: capture() });
+    assert.equal(code, 0);
+    assert.equal(stdout.text(), fs.readFileSync(join(root, output), "utf8"));
+    assert.ok(JSON.parse(stdout.text()).reportId);
+  }
+  for (const command of ["sync", "analyze"]) {
+    const options = parseArgs(processContext(), [command, "--network", "--format", "json"]);
+    assert.equal(options.json, true);
+    assert.equal(options.contract, null);
+  }
 });
