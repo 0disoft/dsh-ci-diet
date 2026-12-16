@@ -29,7 +29,7 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
   if (all.length > 1) for (const i of all) variants.push([i]);
   if (all.length > 2) for (const i of all) for (const j of all) if (i < j) variants.push([i,j]);
   type Trial = { baseline:number; projected:number; runner:number; critical:boolean; slowest:string };
-  const groups = new Map<string,{ workflowHash:string; branch:string|null; event:string; jobDigest:string; samples:Trial[][] }>();
+  const groups = new Map<string,{ topology:string; pullRequest:number|null; workflowHash:string; branch:string|null; event:string; jobDigest:string; samples:Trial[][] }>();
   const exclusions: Record<string,number> = {};
   const skip = (reason:string) => { exclusions[reason] = (exclusions[reason] ?? 0) + 1; };
   let budget = 250000;
@@ -58,7 +58,7 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
     if ((budget -= jobs.length * variants.length) < 0) {skip("COMPUTE_LIMIT");continue;}
     const workflowHash = run.definition!.sha256, branch = run.headBranch, event = run.event;
     const scope = digestOf([workflowHash,branch,event,run.pullRequestNumbers,jobDigest,timingTopologyKey(v.timingGraph)]);
-    const group = groups.get(scope) ?? {workflowHash,branch,event,jobDigest,samples:variants.map(() => [] as Trial[])};
+    const group = groups.get(scope) ?? {topology:timingTopologyKey(v.timingGraph),pullRequest:run.pullRequestNumbers[0] ?? null,workflowHash,branch,event,jobDigest,samples:variants.map(() => [] as Trial[])};
     for (const [index,variant] of variants.entries()) {
       const times = new Map(v.durations);
       let runner = 0, longest = -1, slowest = "", critical = false;

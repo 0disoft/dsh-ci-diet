@@ -181,3 +181,15 @@ test("next respects suppression and deferred decisions remain open", async t => 
   assert.equal(view.counts.deferred,1);
   assert.equal(view.tasks.length,0);
 });
+
+test("impact is offline, has explicit empty denominators and requires scoped forecasts", async t => {
+  const first = setup(t).workspace("impact");
+  await first.scan();
+  const result = await first.cli(["impact","--period","quarterly","--json"]);
+  assert.equal(result.code,0,result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.rates.measured,null);
+  assert.equal(report.verifiedCausalSavings,false);
+  assert.equal((await first.cli(["impact","--change","c_missing"])).code,1);
+  assert.match((await first.cli(["impact","--format","html"])).stdout,/<!doctype html>/);
+});

@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.44.0 - Unreleased
+
+- Report rolling impact with scoped billing and forecast errors
+
 ## 0.43.0 - Unreleased
 
 - Evaluate combined changes by environment and visualize critical work

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { impactCommand } from "./impact.ts";
 import { simulateCommand } from "./simulate.ts";
 import { digestCommand } from "./digest.ts";
 import { realpathSync } from "node:fs";
@@ -64,6 +65,7 @@ export type { CliContext, CliOutput } from "./context.ts";
 export async function executeCli(argv: readonly string[], overrides: Partial<CliContext> = {}): Promise<number> {
   const context = { ...processContext(), ...overrides };
   const io = createRuntime(context);
+  if (argv[0] === "impact") return impactCommand(argv,context);
   if (argv[0] === "simulate") return simulateCommand(argv, context);
   if (argv[0] === "measure") return measureCommand(argv.slice(1), context);
   if (argv[0] === "next") return reviewCommand(argv, context);

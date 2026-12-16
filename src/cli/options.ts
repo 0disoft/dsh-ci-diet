@@ -352,7 +352,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   };
 }
 
-export function actionOptions(argv: readonly string[], allowed: readonly string[], command: "billing" | "review" | "simulate") {
+export function actionOptions(argv: readonly string[], allowed: readonly string[], command: "billing" | "review" | "simulate" | "impact") {
   const options = new Map<string, string>();
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i]!;
