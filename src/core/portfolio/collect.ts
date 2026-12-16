@@ -151,7 +151,7 @@ export async function runPortfolioCollection(options: CollectionOptions & (
     let reused = 0;
     const save = () => {
       collection = { ...collection, rows: [...rows], lastAttempt: { requests: sharedBudget.snapshot(), reusedRepositories: reused } };
-      writer.portfolio.save(collection);
+      writer.portfolio.checkpoint(collection);
     };
     if (existing === null) save();
     options.onCollection?.(id);
@@ -199,6 +199,10 @@ export async function runPortfolioCollection(options: CollectionOptions & (
     const queue = [...groups].map(([key, group]) => ({
       key, group, previous: rows[group[0]!.index]!.budget?.dispatchAttempts ?? estimates.get(key) ?? 0,
     })).sort((a, b) => a.previous - b.previous);
+    // Interleave the largest outstanding job to avoid repeatedly putting
+    // a large repository last when runs are interrupted.
+    for (let i = 3; i < queue.length - 1; i += 4) queue.splice(i, 0, queue.pop()!);
+    let pressure = 0;
     let pending = queue.filter(item => !completed.has(item.key)).length;
     const active = new Set<RequestBudget>();
     await mapWithConcurrency(queue, profile.repositoryConcurrency, async ({ key, group }) => {
@@ -213,7 +217,8 @@ export async function runPortfolioCollection(options: CollectionOptions & (
       const available = sharedBudget.remaining - [...active].reduce((sum, budget) => sum + budget.remaining, 0);
       const cap = profile.config.history.maxRequests;
       const fair = Math.ceil(available / pending);
-      const estimate = estimates.get(key);
+      const priorCost = estimates.get(key);
+      const estimate = priorCost && Math.ceil(priorCost * (1 + pressure));
       const share = fair >= cap ? cap : Math.min(fair, pending > 1 && estimate ? estimate : fair);
       pending--;
       let spent = 0;
@@ -254,6 +259,10 @@ export async function runPortfolioCollection(options: CollectionOptions & (
             budget, window, enabledRules: profile.rules, reviewQuality: profile.quality, signal: options.signal, runner: options.runner,
           }, collection.startedAt);
           if (result.binding.bindingId !== binding.bindingId) throw new Error("PORTFOLIO_REPOSITORY_IDENTITY_CHANGED");
+          const reusedReads = Object.values(result.synced.reused).reduce((sum, n) => sum + n, 0);
+          const reuse = reusedReads / Math.max(1, reusedReads + budget.used);
+          const saturated = budget.remaining === 0 ? 0.5 : 0;
+          pressure = Math.max(0, Math.min(0.5, pressure * 0.75 + saturated - reuse * 0.1 - (result.synced.requests.some(r => r.waitMs + r.executionMs > 5000) ? 0.1 : 0)));
           snapshot = { binding: result.binding, history: result.history, report: result.report };
         } catch (error) {
           options.signal?.throwIfAborted();
@@ -286,6 +295,7 @@ export async function runPortfolioCollection(options: CollectionOptions & (
         if (rows[index]!.state === "complete") break;
       }
     }, { signal: options.signal });
+    writer.portfolio.save(collection);
     return { collection, report: reportFor(writer, collection, options.now, sharedBudget.snapshot(), reused) };
   } finally {
     lock.release();

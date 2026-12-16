@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { sha256Hex } from "../../shared/cdj1.ts";
 import type { PortfolioRequestBudget } from "../../adapters/github/budget.ts";
@@ -35,6 +36,12 @@ interface CollectionStoreIO {
   writeJsonUnlocked(path: string, value: unknown): void;
 }
 
+interface Delta {
+  base: string;
+  rows: [number, PortfolioRow][];
+  lastAttempt: PortfolioCollection["lastAttempt"];
+}
+
 export class PortfolioCollectionStore {
   private readonly io: CollectionStoreIO;
 
@@ -55,15 +62,41 @@ export class PortfolioCollectionStore {
         || !validCollectionWindow(data.window, new Date(data.startedAt)) || collectionId(data.profile, data.window) !== id
         || !Array.isArray(data.rows) || data.rows.length !== data.profile.paths.length) throw new Error("INVALID_COLLECTION");
       assertValidDocument("Config", data.profile.config);
-      return data;
+      const generation = (envelope as { generation?: string }).generation;
+      if (!generation) return data;
+      const pending = this.io.readJson(path + ".delta") as { delta: Delta; hash: string } | null;
+      if (!pending || pending.delta.base !== generation) return data;
+      if (sha256Hex(JSON.stringify(pending.delta)) !== pending.hash) throw new Error("INVALID_DELTA");
+      const rows = [...data.rows];
+      for (const [index, row] of pending.delta.rows) {
+        if (!Number.isInteger(index) || index < 0 || index >= rows.length || !row) throw new Error("INVALID_ROW");
+        rows[index] = row;
+      }
+      return { ...data, rows, lastAttempt: pending.delta.lastAttempt };
     } catch {
       throw new StoreCorruptionError(path, "Portfolio collection checksum or scope mismatch");
     }
   }
 
+  // Called under the collection lease. Persist a bounded cumulative delta
+  // against one immutable base. A new base atomically supersedes old deltas.
+  private base?: { data: PortfolioCollection; generation: string };
+  checkpoint(data: PortfolioCollection) {
+    const base = this.base;
+    if (!base || base.data.id !== data.id || data.rows.length < 20) return this.save(data);
+    const rows: Delta["rows"] = [];
+    data.rows.forEach((row, i) => { if (row !== base.data.rows[i]) rows.push([i, row]); });
+    if (rows.length >= 12) return this.save(data);
+    const delta = { base: base.generation, rows, lastAttempt: data.lastAttempt };
+    const hash = sha256Hex(JSON.stringify(delta));
+    this.io.withWriteLock(() => this.io.writeJsonUnlocked(this.path(data.id) + ".delta", { delta, hash }));
+  }
+
   save(data: PortfolioCollection): void {
     const path = this.path(data.id);
     const hash = sha256Hex(JSON.stringify(data));
-    this.io.withWriteLock(() => this.io.writeJsonUnlocked(path, { data, hash }));
+    const generation = randomUUID();
+    this.io.withWriteLock(() => this.io.writeJsonUnlocked(path, { data, hash, generation }));
+    this.base = { data, generation };
   }
 }

@@ -580,3 +580,35 @@ test("digest credits only maintained applications inside the inclusive collectio
     "- owner/one · .github/workflows/start.yml · start",
   ]);
 });
+
+import { PortfolioCollectionStore, type PortfolioRow } from "../../src/core/portfolio/store.ts";
+test("200 row delta checkpoints replay cleanly and reduce serialized bytes", t => {
+  const env = testCheckouts(t);
+  const paths = Array.from({ length: 200 }, (_, i) => join(tmpdir(), "checkout-" + i));
+  const profile = portfolioProfile({ paths, config: env.options.config, rules: ["CD004"], repositoryConcurrency: 4 });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const id = collectionId(profile, window);
+  const files = new Map<string, string>();
+  let bytes = 0, full = 0;
+  const io = { root: tmpdir(), withWriteLock: <T>(fn: () => T) => fn(),
+    readJson: (path: string) => JSON.parse(files.get(path) ?? "null"),
+    writeJsonUnlocked(path: string, data: unknown) {
+      const text = JSON.stringify(data);
+      bytes += Buffer.byteLength(text);
+      files.set(path, text);
+    } };
+  const store = new PortfolioCollectionStore(io);
+  const rows: PortfolioRow[] = paths.map(checkout => ({ checkout, state: "pending" }));
+  const snapshot = () => ({ version: 1 as const, id, profile, window, startedAt: NOW.toISOString(), rows: [...rows] });
+  store.save(snapshot());
+  for (const [index, checkout] of paths.entries()) {
+    rows[index] = { checkout, state: "failed", error: "GIT_CHECKOUT_UNAVAILABLE" };
+    full += Buffer.byteLength(JSON.stringify(snapshot()));
+    store.checkpoint(snapshot());
+    assert.deepEqual(new PortfolioCollectionStore(io).read(id)?.rows, rows);
+  }
+  store.save(snapshot());
+  assert.deepEqual(store.read(id)?.rows, rows);
+  t.diagnostic(JSON.stringify({ full, bytes }));
+  assert.ok(bytes < full * 0.4);
+});
