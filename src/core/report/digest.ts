@@ -32,7 +32,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
         gaps.push([label, result.repository, row.error ?? row.state, ...result.comparisonBlockers, ...result.coverageGaps, ...result.warnings].join(" "));
         continue;
       }
-      if (old) {
+      if (label === "current") {
         const stats = retries(snapshot.history);
         retryWork.push({repository:result.repository, seconds:stats.observedRetrySeconds, partial:stats.partial});
       }

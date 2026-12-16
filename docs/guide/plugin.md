@@ -836,9 +836,9 @@ on CLI stderr or in the DSH sync result. Times are milliseconds spent in
 dispatch and retry backoff. Bytes count decoded response bodies across
 attempts. No request paths, headers or response content are included.
 
-## Local optimization review in v0.36
+## Local optimization review in v0.44
 
-These commands require the source build or a package containing v0.36.
+These commands require the source build or a package containing v0.44.
 Run them in the checkout you want to inspect. Only commands with an explicit
 network option contact GitHub.
 
@@ -855,7 +855,7 @@ ci-diet review dashboard --json
 - `analyze` saves a static scan by default. Its network mode follows the same
   rules and request limits as `sync --network`. Text output suggests the next
   command. JSON uses the existing report contract.
-- Choose `cost` for the original runner-time ranking, `storage` for retention,
+- Choose `cost` for modeled list price when available, then weighted runner time, `storage` for retention,
   `latency` for matrix and install candidates, or `quick-wins` for eligible
   standard-risk edits. The DSH candidate selector uses the same groups.
   Shared run references flag potential overlap. Do not sum individual scores.
@@ -883,3 +883,71 @@ ci-diet review dashboard --json
   choose **Refresh progress** on the overview to load counts on demand.
   A sample suggestion requires verification before measuring. Weekly and
   monthly digests include follow-up commands for the corresponding checkout.
+
+### Review queues and reliability
+
+```bash
+ci-diet review rules --json
+ci-diet next --goal latency --limit 5
+ci-diet review cache --min-seconds 2 --min-percent 10
+ci-diet report --focus retries --format html --out retries.html
+ci-diet review list --goal reliability --json
+```
+
+The next queue is read-only. It lists reviews of changed targets or potential
+regressions first, then measurements, collection, pending approvals and open
+findings. Deferred findings remain open after their suppression expires.
+A related finding can help locate a previous decision after an unrelated edit.
+Only the original exact fingerprint can carry that decision.
+
+CD009 defaults to a one-second floor and five percent of the baseline subtotal.
+The larger threshold applies. An interval overlapping zero leaves a material
+change inconclusive. Keep the same optional thresholds when recording a cache
+decision. The quality overview uses the default thresholds.
+
+CD010 counts unique jobs in attempts after the first. Runner time is observed
+work. It is not a savings projection. The recovery signal requires a failure
+and a later success in the same run, verified job identity and matching labels.
+Two distinct recovered runs flag an investigation candidate. Unverified work
+is separate. Review decisions use the retry report ID and finding ID with
+`review record`. The DSH reliability view shows up to 100 groups. The regular
+v1 report export remains unchanged.
+
+### Combining changes and measuring impact
+
+Save this example as `scenario.json`, adapting job keys to your workflow.
+
+```json
+{"jobs":[{"job":"build","reducePercent":25},{"job":"test","reducePercent":30}]}
+```
+
+```bash
+ci-diet simulate --workflow ci.yml --scenario scenario.json --out forecast.json
+ci-diet impact --period monthly --json
+ci-diet impact --period quarterly --portfolio portfolio.json --format html --out impact.html
+ci-diet impact --forecast forecast.json --change CHANGE_ID
+ci-diet impact --reconciliation RECONCILIATION_ID
+```
+
+Use one to eight non-overlapping targets. Optional `leg` is the exact observed
+job name. Optional `caller` is the slash-separated chain of local reusable
+workflow job keys. Each cohort uses the same definition, topology, event,
+branch, PR context and job environment. The model compares singletons, pairs
+and the full set within a 250,000 job-evaluation budget. Targets in the result
+are zero-based input indexes. It favors fewer changes on ties. Cache warmth
+and future runner availability are unknown. Inspect exclusions before drawing
+conclusions. DSH shows the measured before/after critical work and a diagram
+for graphs of up to 24 top-level groups.
+
+Impact uses the last 30 or 90 days of applied journal entries and audits their
+current status. Reverted changes are outside this denominator. Missing
+checkouts, inaccessible files and overlapping history windows require review.
+A forecast file is a user-provided estimate. Save it before applying a change.
+Comparison requires matching binding, workflow, baseline hash, affected job
+set, environment, measured graph and validated transition. Error is observed
+median runner reduction minus predicted reduction in seconds.
+
+Billing figures use the reconciliation's own dates and matched SKU buckets.
+Discounts and unmatched amounts remain separate. A portfolio comparison can
+show a net change if scope checks pass. The output does not attribute a bill
+change to a specific patch. Reports can contain private paths and job names.

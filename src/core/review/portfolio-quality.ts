@@ -1,3 +1,5 @@
+import { catalog } from "../rules/catalog.ts";
+import { retries } from "../rules/cd010.ts";
 import type { Config, Finding } from "../contracts/schema.ts";
 import type { HistoryEvidence } from "../report/store.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
@@ -30,7 +32,8 @@ export function qualityCandidates(snapshot: HistoryEvidence, config: Config,
     return rule.evaluate({ mode: "history", identity: binding, coverage: report.coverage, history, config,
       generatedAt: report.generatedAt, workflows: [...pinned.values()] }).findings;
   });
-  return findings.map(finding => {
+  const observed = report.findings.filter(item => !QUALITY_RULES.some(r => r.id === item.ruleId));
+  return [...findings,...observed,...retries(history).rows].map(finding => {
     // Fingerprints cover rule version, source content and rule-specific identity.
     const record = latest.get(finding.fingerprint);
     return { repositoryId: history.repositoryId, repository: history.repositoryFullName,
@@ -42,7 +45,9 @@ export function qualityCandidates(snapshot: HistoryEvidence, config: Config,
 
 export function portfolioQuality(candidates: readonly QualityCandidate[], unavailable: number, duplicateCheckouts: number) {
   const gate = RULE_QUALITY_GATE;
-  const rules = QUALITY_RULES.map(rule => {
+  const selected = [...QUALITY_RULES, ...catalog.filter(entry =>
+    !QUALITY_RULES.some(r => r.id === entry.id) && candidates.some(row => row.ruleId === entry.id))];
+  const rules = selected.map(rule => {
     const verdicts = emptyVerdicts();
     const seen = new Set<string>();
     const repositories = new Map<string, { repository: string; decided: number; candidates: number; falsePositives: number }>();
@@ -72,7 +77,7 @@ export function portfolioQuality(candidates: readonly QualityCandidate[], unavai
     ];
     return { ruleId: rule.id, ruleVersion: rule.version, candidates: seen.size, verdicts, decided, duplicates, differentVersion,
       decidedRepositories, distribution, largestShare, falsePositiveRate, interval95, undecidedShare, blockers,
-      recommendation: blockers.length ? "hold" : "consider-enabling" };
+      recommendation: !QUALITY_RULES.some(r => r.id === rule.id) ? "observe" : blockers.length ? "hold" : "consider-enabling" };
   });
   return { gate, unavailable, duplicateCheckouts, rules };
 }

@@ -60,17 +60,15 @@ export class JournalIndex {
     return groups ? groups.find(group => group.bindingId === bindingId)?.ids ?? [] : null;
   }
 
-  page<T>(kind: Kind, bindingId: string, after: string | undefined, locate: (item: T) => Entry, read: (id: string) => T | null) {
-    const groups = this.read(kind, bindingId);
-    if (!groups) return null;
-    const rows = groups.find(group => group.bindingId === bindingId)?.ids ?? [];
+  page<T>(kind: Kind, bindingId: string, after: string | undefined, locate: (item: T) => Entry, read: (id: string) => T | null, rows = this.links(kind,bindingId)) {
+    if (rows === null) return null;
     const page = reviewPage(rows, row => [row.at, row.id], after);
     const items: T[] = [];
     for (const row of page.items) {
       const item = read(row.id);
       if (item === null) return null;
       const actual = locate(item);
-      if (actual.id !== row.id || actual.bindingId !== bindingId || Date.parse(actual.at) !== Date.parse(row.at)) return null;
+      if (actual.id !== row.id || actual.bindingId !== bindingId || (actual.link ?? "") !== row.link || Date.parse(actual.at) !== Date.parse(row.at)) return null;
       items.push(item);
     }
     return { items, count: rows.length, next: page.next };

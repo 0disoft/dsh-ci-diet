@@ -5,7 +5,12 @@ import type { GitHubClient } from "../../adapters/github/client.ts";
 import { API_VERSION } from "../../adapters/github/transport.ts";
 import { isCommitSha } from "../../adapters/github/workflow-evidence.ts";
 
-export function evidenceReaders(effectiveClient: GitHubClient, observations: SyncObservations, signal: AbortSignal, now: Date) {
+export function evidenceReaders(
+  effectiveClient: GitHubClient,
+  observations: SyncObservations,
+  signal: AbortSignal,
+  now: Date,
+) {
   const parseDefinition = cachedWorkflowParser();
   const workflowsByRef = new Map<string, Promise<WorkflowDefinition>>();
   const parentsByRef = new Map<string, Promise<readonly string[] | null>>();
@@ -43,7 +48,8 @@ export function evidenceReaders(effectiveClient: GitHubClient, observations: Syn
       }
       const parents = await effectiveClient.commitParents(ref);
       signal.throwIfAborted();
-      if (parents !== null) observations.record({ kind: "parents", key, at: now.getTime(), parents });
+      if (parents !== null)
+        observations.record({ kind: "parents", key, at: now.getTime(), parents });
       return parents;
     })();
     parentsByRef.set(key, reading);

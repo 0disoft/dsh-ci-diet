@@ -41,13 +41,16 @@ dsh plugin --profile web add ./dsh-ci-diet-0.44.0.tgz
 
 若要使用源码构建的 CLI 运行下方示例，请将 `ci-diet` 替换为 `node /path/to/dsh-ci-diet/dist/cli/index.js`，并在要分析的仓库中运行。
 
-在仓库中使用本地 v0.36 构建运行。 [CLI](docs/guide/plugin.md#local-optimization-review-in-v036)
+在仓库中使用本地 v0.44 构建运行。 [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
 
 ```bash
 ci-diet analyze
 ci-diet review list --goal quick-wins
 ci-diet review cache
 ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
 | 任务 | 命令与指南 |

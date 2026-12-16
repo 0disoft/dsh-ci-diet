@@ -132,6 +132,9 @@ try {
   assert.equal(json(["review", "dashboard", "--json"]).counts.candidates, 1);
   assert.equal(json(["review", "list", "--goal", "quick-wins", "--json"]).reports[0].findings[0].ruleId, "CD006");
   assert.deepEqual(json(["review", "cache", "--json"]).rows, []);
+  assert.equal(json(["next","--json"]).tasks.length,1);
+  assert.equal(json(["impact","--period","quarterly","--json"]).verifiedCausalSavings,false);
+  assert.ok(json(["review","rules","--json"]).catalog.some(rule => rule.id === "CD010"));
   checks.push("offline dashboard, goal ranking and cache review");
   assert.ok(scanned.findings.some(({ workflowPath: file }) => file === workflowPath));
   const reportSummary = json(["report", "--report", "static", "--contract", "summary-v1"]);
@@ -177,7 +180,8 @@ try {
   assert.equal(validateOutput(portfolio, "portfolio", "summary").repositoryCount, 1);
   noPrivate(portfolio);
   validateOutput(json(["portfolio", "--checkout", checkout, "--contract", "v1"]), "portfolio", "full");
-  checks.push("legacy history layout and portfolio replay");
+  assert.equal(json(["report","--focus","retries","--json"]).observedRetrySeconds,0);
+  checks.push("legacy history layout, portfolio replay, retry report, next and impact");
 
   const plan = json(["plan", "--rule", "CD006", "--workflow", workflowPath, "--job", "test", "--step", "1", "--json"]);
   json(["apply", "--plan", plan.planId, "--json"], exits.EXIT_NONCE);

@@ -41,13 +41,16 @@ dsh plugin --profile web add ./dsh-ci-diet-0.44.0.tgz
 
 소스에서 빌드한 CLI로 아래 예시를 실행하려면 `ci-diet`를 `node /path/to/dsh-ci-diet/dist/cli/index.js`로 바꿔 실행하세요. 작업 디렉터리는 분석할 저장소로 설정합니다.
 
-분석할 저장소에서 로컬 v0.36 빌드로 실행하세요. [CLI](docs/guide/plugin.md#local-optimization-review-in-v036)
+분석할 저장소에서 로컬 v0.44 빌드로 실행하세요. [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
 
 ```bash
 ci-diet analyze
 ci-diet review list --goal quick-wins
 ci-diet review cache
 ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
 | 작업 | 명령과 안내 |

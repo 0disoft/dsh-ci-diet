@@ -25,3 +25,10 @@ test("continuity never replaces exact review identity", () => {
   assert.notEqual(findingFingerprint({...row,workflowHash:"a"}),findingFingerprint({...row,workflowHash:"b"}));
   assert.equal(new Set(catalog.map(r => r.id)).size,catalog.length);
 });
+
+import { portfolioQuality } from "../../src/core/review/portfolio-quality.ts";
+test("supplemental retry quality stays advisory even with sufficient evidence", () => {
+  const result = portfolioQuality(Array.from({length:30},(_,i)=>({repositoryId:String(i%5),repository:"repo"+i%5,
+    ruleId:"CD010",ruleVersion:"0.1.0",verdict:"valid" as const,fingerprint:String(i)})),0,0);
+  assert.equal(result.rules.find(r=>r.ruleId==="CD010")?.recommendation,"observe");
+});

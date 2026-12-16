@@ -41,13 +41,16 @@ dsh plugin --profile web add ./dsh-ci-diet-0.44.0.tgz
 
 Pour exécuter les exemples suivants avec la version compilée, remplacez `ci-diet` par `node /chemin/vers/dsh-ci-diet/dist/cli/index.js` et lancez les commandes depuis le dépôt à analyser.
 
-Essayez la version locale v0.36 dans votre dépôt. [CLI](docs/guide/plugin.md#local-optimization-review-in-v036)
+Essayez la version locale v0.44 dans votre dépôt. [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
 
 ```bash
 ci-diet analyze
 ci-diet review list --goal quick-wins
 ci-diet review cache
 ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
 | Tâche | Commande et guide |

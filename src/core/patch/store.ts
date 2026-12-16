@@ -471,7 +471,9 @@ export class PatchStore {
       row.changes.push({ changeId: change.id, state, measuredAt: null });
       rows.set(fingerprint,row);
     }
-    return rows;
+    const planPage = this.journal.page("plans",bindingId,undefined,planLocation,id => this.readPlan(id),plans ?? []);
+    const changePage = this.journal.page("changes",bindingId,undefined,changeLocation,id => this.readChange(id),changes);
+    return planPage && changePage ? { rows, planPage, changePage } : null;
   }
 
   planPage(bindingId: string, after?: string) {

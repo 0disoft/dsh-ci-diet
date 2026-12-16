@@ -1,3 +1,4 @@
+import { billingBreakdown } from "../../src/core/analysis/impact.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -97,6 +98,8 @@ test("reconciles discounted and fully covered usage, mixed SKUs, and every sourc
   assert.equal(result.scope.account.name, "acme");
   assert.equal(result.source.total.netUsd, "0.26");
   assert.equal(result.source.matched.netUsd, "0.072");
+  const breakdown = billingBreakdown(result);
+  assert.equal(usageDecimal(breakdown.skus.reduce((sum,row)=>sum+parseUsageDecimal(row.netUsd)!,0n)), "0.072");
   assert.equal(result.source.unmatched.netUsd, "0.015");
   assert.equal(result.source.inScope.netUsd, "0.087");
   const monetary = [result.source.matched, result.source.unmatched, ...result.source.excluded];

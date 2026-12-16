@@ -1,3 +1,4 @@
+import { jobScenario } from "../savings/intervals.ts";
 import { tier, type Goal } from "../../shared/goals.ts";
 import type { AnalysisReport, Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "./coverage.ts";
@@ -9,7 +10,26 @@ function affectedRun(finding: Finding) {
 }
 
 /** A relative review order within one report. Scores are never additive savings. */
-export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">, goal: Goal = "cost") {
+export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings"> & Partial<Pick<AnalysisReport,"normalizedInputs" | "pricingSnapshot">>, goal: Goal = "cost") {
+  // Price each candidate in isolation using the report's original runner rates.
+  const prices = new Map<string,number|null>();
+  const rates = new Map<string,number>(report.pricingSnapshot?.rows.map(row => [row.sku,row.usdPerMinuteMicro]));
+  for (const job of report.normalizedInputs?.jobs ?? []) {
+    const rate = job.sku.status === "known" ? rates.get(job.sku.value ?? "") : undefined;
+    const grouped = new Map<string,typeof job.removals>();
+    for (const removal of job.removals) {
+      const group = grouped.get(removal.findingId) ?? [];
+      group.push(removal);
+      grouped.set(removal.findingId, group);
+    }
+    for (const [id,intervals] of grouped) {
+      const previous = prices.get(id);
+      if (previous === null || rate === undefined) { prices.set(id,null); continue; }
+      const {baselineMinutes,scenarioMinutes} = jobScenario(job.durationMillis,intervals);
+      const total = (previous ?? 0) + (baselineMinutes-scenarioMinutes)*rate;
+      prices.set(id, Number.isSafeInteger(total) ? total : null);
+    }
+  }
   const overlaps = new Map<string, number>();
   const affected = (row: Finding) => row.ruleId === "CD002"
     ? [...new Set(row.evidenceRefs.filter(ref => ref.startsWith("run:")).map(ref => ref.split("#")[0]!))]
@@ -42,7 +62,7 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     const { criticalRuns, evaluatedRuns } = finding.message?.params ?? {};
     const criticalShare = ruleId === "CD004" && typeof criticalRuns === "number" && typeof evaluatedRuns === "number"
       && evaluatedRuns > 0 ? criticalRuns / evaluatedRuns : null;
-    const priority = { criticalShare, sharedRuns: affected(finding).filter(ref => overlaps.get(ref)! > 1), seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
+    const priority = { modeledMicroUsd: prices.get(finding.findingId) ?? null, criticalShare, sharedRuns: affected(finding).filter(ref => overlaps.get(ref)! > 1), seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
       reason: blocked ? "blocked" : score === null ? "unquantified" : "ranked" };
     return { finding, priority };
   }).sort((a, b) => tier(goal, b.finding.ruleId, b.priority) - tier(goal, a.finding.ruleId, a.priority)

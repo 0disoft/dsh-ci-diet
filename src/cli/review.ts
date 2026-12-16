@@ -45,9 +45,13 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     }
     if (action !== "next" && action !== "dashboard" && action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
-    const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
+    const thresholds = ["--min-seconds","--min-percent"];
+    const allowed = action === "cache" ? [...common,...thresholds] : action === "record" ? [...common,...thresholds, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
       : action === "next" ? [...common, "--limit", "--goal"] : action === "dashboard" ? [...common, "--reconciliation"] : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
     const options = actionOptions(argv, allowed, "review");
+    const policy = { seconds:Number(options.get("--min-seconds") ?? 1), relative:Number(options.get("--min-percent") ?? 5)/100 };
+    if (thresholds.some(key=>options.has(key)) && (action === "record" && !options.get("--report")?.startsWith("cache_")
+      || !Number.isFinite(policy.seconds) || policy.seconds < 1 || !(policy.relative >= 0 && policy.relative <= 1))) throw new Error("INVALID_CACHE_POLICY");
     const goal = parseGoal(options.get("--goal"));
     const { root, stateDir } = workspacePaths(context, options);
     const config = options.has("--config") ? loadConfigFile(resolve(root, options.get("--config")!)) : DEFAULT_CONFIG;
@@ -89,11 +93,11 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       return 0;
     }
     if (action === "cache") {
-      const report = cacheCandidates(store, binding.bindingId);
+      const report = cacheCandidates(store, binding.bindingId,policy);
       const hints = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes }).workflows
         .flatMap(file => pipHints(parseWorkflow(file.path, file.text)));
       const rows = report.rows.map(row => ({ ...row, verdict: latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" }));
-      output({ contract: "advisory-v1", ...report, rows, hints }, [report.reportId + " · CD009 · " + rows.length + " measured jobs",
+      output({ contract: "advisory-v1", policy, ...report, rows, hints }, [report.reportId + " · CD009 · " + rows.length + " measured jobs",
         ...rows.map(r => printable([r.findingId, r.job, r.reason, r.reductionSeconds === null ? "?" : r.reductionSeconds + "s", r.verdict].join(" · "))),
         ...hints.map(r => printable([r.workflowPath, r.job, r.manager, r.reason].join(" · ")))]);
       return 0;
@@ -106,9 +110,9 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       const days = options.get("--suppress-days");
       if (reportId.startsWith("cache_") || reportId.startsWith("retry_")) {
         const history = reportId.startsWith("retry_") ? store.readLatestHistory(binding.bindingId) : null;
-        const report = history ? retries(history) : cacheCandidates(store, binding.bindingId);
+        const report = history ? retries(history) : cacheCandidates(store, binding.bindingId,policy);
         const finding = report.rows.find(r => r.findingId === findingId && r.reviewable);
-        if (report.reportId !== reportId || !finding || days !== undefined) throw new Error("CACHE_REVIEW_UNAVAILABLE");
+        if (report.reportId !== reportId || !finding || days !== undefined) throw new Error("ADVISORY_REVIEW_UNAVAILABLE");
         const record = store.reviews.record({ bindingId: binding.bindingId, reportId, provenance: finding.provenance,
           finding, verdict, reason, now, source: "human-cli" });
         output(record, ["Recorded " + verdict + " for " + findingId]);
@@ -177,6 +181,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       ...report.findings.map((finding) => "  " + (finding.priority.score === null ? "[review: " + finding.priority.reason + "] "
         : "[priority " + finding.priority.score.toFixed(1) + "] ") + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +
         " · " + (finding.priority.seconds === null ? "unknown" : finding.priority.seconds + "s") +
+        (finding.priority.modeledMicroUsd === null ? "" : " · modeled list USD " + finding.priority.modeledMicroUsd / 1e6) +
         (finding.priority.sharedRuns.length ? " · shared evidence (do not sum): " + finding.priority.sharedRuns.join(", ") : "") +
         (finding.relatedFindingId ? " · related " + finding.relatedFindingId : "") +
         " · runs " + (finding.priority.runs ?? "?") + " · " + finding.priority.evidenceLevel + "/" + finding.priority.level +

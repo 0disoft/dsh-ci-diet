@@ -1,3 +1,4 @@
+import { retries } from "../../core/rules/cd010.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
 import { prioritize } from "../../core/analysis/priorities.ts";
 import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
@@ -44,6 +45,7 @@ interface ReviewRequest {
   proposalId?: string;
   quality?: boolean;
   dashboard?: boolean;
+  reliability?: boolean;
   compact?: boolean;
   section?: ReviewSection;
   after?: string;
@@ -66,7 +68,13 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
   };
   const effect = saved.effect;
   const scenario = effect.criticalPathScenario;
+  const graph = effect.before.runs.find(r => effect.before.timingRunIds.includes(r.id))?.observation?.timing?.graph;
   const displayScenario = scenario.status === "unavailable" ? scenario : {
+    nodes: graph && graph.ordered.length <= 24 ? graph.ordered.map(group => ({
+      key:group.key, needs:group.needs,
+      before:group.legs.some(leg => scenario.baselineCriticalJobs.some(j => j.identity === leg)),
+      after:group.legs.some(leg => scenario.scenarioCriticalJobs.some(j => j.identity === leg))
+    })) : [],
     status: scenario.status, baselineSeconds: scenario.baselineCriticalPathWorkSeconds,
     scenarioSeconds: scenario.scenarioCriticalPathWorkSeconds, reductionSeconds: scenario.reductionSeconds,
     pathChanged: scenario.pathChanged, beforeSamples: scenario.beforeSamples, afterSamples: scenario.afterSamples,
@@ -90,7 +98,7 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "dashboard", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
@@ -103,6 +111,7 @@ function requestOf(value: unknown): ReviewRequest {
   if (record.action !== "load" && typeof record.id !== "string") throw new Error("INVALID_REQUEST");
   if ((record.action === "prepare" || record.action === "evaluate")
     && (typeof record.reportId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.reportId))) throw new Error("INVALID_REQUEST");
+  if (record.reliability !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.reliability !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.dashboard !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.dashboard !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.quality !== undefined && (record.action !== "load" || typeof record.quality !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.action === "evaluate" && (!REVIEW_VERDICTS.some((verdict) => verdict === record.verdict)
@@ -199,8 +208,8 @@ export class ReviewService {
       if (section === "change" && (!selectedChange || selectedChange.bindingId !== binding?.bindingId)) throw new Error("CHANGE_NOT_FOUND");
       const indexed = binding && compact && reports.length && !request.quality ? reader.lifecycleIndex(binding.bindingId) : null;
       const pageOnly = compact && (!reports.length || indexed !== null) && !request.quality && !selectedPlan && !selectedChange && section !== "history";
-      const pp = pageOnly && binding && section !== "changes" ? reader.planPage(binding.bindingId, after) : null;
-      const cp = pageOnly && binding && section !== "plans" ? reader.changePage(binding.bindingId, after) : null;
+      const pp = indexed ? indexed.planPage : pageOnly && binding && section !== "changes" ? reader.planPage(binding.bindingId, after) : null;
+      const cp = indexed ? indexed.changePage : pageOnly && binding && section !== "plans" ? reader.changePage(binding.bindingId, after) : null;
       const plans = pp ? pp.items : selectedPlan ? [selectedPlan] : !binding || section === "change" || section === "changes" ? [] : reader.plansForBinding(binding.bindingId);
       const changes = cp ? cp.items : selectedChange ? [selectedChange] : !binding || section === "plans" ? [] : reader.changesForBinding(binding.bindingId);
       const planPage = pp ? pp : compact ? reviewPage(plans, ({ plan }) => [plan.payload.createdAt, plan.planId], after) : { items: plans, next: null };
@@ -226,10 +235,14 @@ export class ReviewService {
       const quality = binding === null || section !== undefined || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest);
       const needsLinks = reports.length > 0 || quality !== null || historyPage.items.length > 0;
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
-        : indexed ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
+        : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
+      const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
+        ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
+          job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,
+          verdict:latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" })) } : {}),
         ...(progress ? { dashboard: progress.counts, tasks: progress.tasks.slice(0, 50) } : {}),
         report: browserReport(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links),
         staticReport: browserReport(secondary ?? null, "static", latest, now, readSource, links),

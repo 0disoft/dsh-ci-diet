@@ -133,6 +133,7 @@ type Section = "plans" | "changes" | "history" | "plan" | "change";
 type Pages = { plans: string; changes: string; history: string; historyCount: number; planCount: number; changeCount: number };
 
 export interface ReviewData {
+  readonly retries?: readonly string[];
   readonly tasks?: readonly string[];
   readonly dashboard?: Record<string, unknown>;
   readonly pages: Pages | null;
@@ -255,6 +256,7 @@ function normalizeReport(value: unknown): ReviewReport | null {
         } : null;
         return [{
           priority: p ? {
+            modeledMicroUsd: typeof p.modeledMicroUsd === "number" ? p.modeledMicroUsd : null,
             criticalShare: typeof p.criticalShare === "number" ? p.criticalShare : null,
             sharedRuns: Array.isArray(p.sharedRuns) ? p.sharedRuns.filter((v): v is string => typeof v === "string") : [],
             seconds: typeof p.seconds === "number" ? p.seconds : null,
@@ -342,6 +344,8 @@ function normalizeReview(value: unknown): ReviewData | null {
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
     qualityReport: normalizeReport(value.qualityReport),
+    retries: Array.isArray(value.retries) ? value.retries.flatMap(r => isRecord(r)
+      ? [[r.path,r.job,String(r.seconds)+"s",String(r.recoveries)+" ↻",r.verdict].join(" · ")] : []) : undefined,
     tasks: Array.isArray(value.tasks) ? value.tasks.flatMap(task => isRecord(task)
       ? [[task.stage,task.file,task.id,task.command].map(v => textOf(v)).join(" · ")] : []) : [],
     dashboard: isRecord(value.dashboard) ? value.dashboard : undefined,
@@ -550,7 +554,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
-    focus?: { section: "plan" | "change"; id: string }, dashboard = false): Promise<void> {
+    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability"): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
@@ -559,6 +563,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
         ...(dashboard ? { dashboard } : {}),
+        ...(reliability ? { reliability } : {}),
       });
       if (generationRef.current !== generation) return;
       if (!response.ok) {
@@ -851,9 +856,17 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
           ),
           active === "candidates" ? React.createElement("select", { className: "ci-diet-input", value: goal,
-            "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => setGoal(parseGoal(e.target.value)) },
+            "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
+              const chosen = parseGoal(e.target.value);
+              setGoal(chosen);
+              if (chosen === "reliability") void load(sessionId,generationRef.current,false,false,undefined,false,true);
+            } },
             GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g)))) : null,
-          active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
+          active === "candidates" && goal === "reliability" ? React.createElement("section",{className:"ci-diet-group"},
+            React.createElement("h3",null,"CD010 · "+t("goal.reliability")),
+            !review.retries ? "ci-diet sync --network" : React.createElement("p",null,"ci-diet report --focus retries"),
+            ...(review.retries ?? []).map((row,i) => React.createElement("p",{key:i,className:"ci-diet-review-wrap"},row)))
+          : active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
             report.findings.length, renderFinding, t)
             : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t),
         ));

@@ -41,13 +41,16 @@ dsh plugin --profile web add ./dsh-ci-diet-0.44.0.tgz
 
 नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।
 
-अपने रिपॉज़िटरी में स्थानीय v0.36 बिल्ड चलाएँ। [CLI](docs/guide/plugin.md#local-optimization-review-in-v036)
+अपने रिपॉज़िटरी में स्थानीय v0.44 बिल्ड चलाएँ। [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
 
 ```bash
 ci-diet analyze
 ci-diet review list --goal quick-wins
 ci-diet review cache
 ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
 | काम | कमांड और गाइड |

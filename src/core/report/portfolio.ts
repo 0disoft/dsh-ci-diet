@@ -71,11 +71,11 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
   const alternativesHeader = ["From", "To", "Complete repositories", "Freshness"];
   const { collection, periodComparison, quality } = report;
   const qualityHeader = ["Rule", "Version", "Decided repos", "Decided", "False positive rate", "Unreviewed", "Deferred",
-    "Duplicates", "Other versions", "Largest repo share", "Recommendation", "Reasons"];
+    "Duplicates", "Other versions", "Largest repo share", "Wilson 95%", "Undecided", "Recommendation", "Reasons"];
   const percent = (rate: number | null) => rate === null ? "—" : (100 * rate).toFixed(1) + "%";
   const qualityRows = quality?.rules.map(row => [row.ruleId, row.ruleVersion, String(row.decidedRepositories), String(row.decided),
     percent(row.falsePositiveRate), String(row.verdicts.unreviewed), String(row.verdicts.deferred), String(row.duplicates),
-    String(row.differentVersion), percent(row.largestShare), row.recommendation, row.blockers.join(", ")]) ?? [];
+    String(row.differentVersion), percent(row.largestShare), row.interval95 ? percent(row.interval95.lower) + " – " + percent(row.interval95.upper) : "—", percent(row.undecidedShare), row.recommendation, row.blockers.join(", ")]) ?? [];
   const progress = collection === undefined ? null : [
     "Collection " + collection.id,
     collection.completed + " complete, " + collection.remaining + " remaining, " + collection.reusedRepositories + " reused",

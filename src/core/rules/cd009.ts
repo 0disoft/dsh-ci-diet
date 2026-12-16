@@ -20,12 +20,12 @@ export function cacheVerdict(verified: boolean, before: number | null, after: nu
   const reason = Math.abs(delta) < floor ? "NEGLIGIBLE"
     : interval === null || (interval && interval.lower <= 0 && interval.upper >= 0) ? "INCONCLUSIVE"
     : delta < 0 ? "OBSERVED_REGRESSION"
-    : warm + cold >= 7 && warm / (warm + cold) < 0.2 ? "LOW_REUSE"
+    : warm + cold >= MIN_TIMINGS && warm / (warm + cold) < 0.2 ? "LOW_REUSE"
     : cache !== null && install !== null && cache > install && cache >= 2 ? "CACHE_OVERHEAD" : "OBSERVED_GAIN";
   return { reason, reductionSeconds: delta };
 }
 
-export function cacheReview(effect: ChangeEffect) {
+export function cacheReview(effect: ChangeEffect, policy = { seconds:1, relative:0.05 }) {
   return effect.cache.map(row => {
     const { before, after } = row;
     const totals = (phase: typeof effect.before) => phase.runs.flatMap(run =>
@@ -37,7 +37,7 @@ export function cacheReview(effect: ChangeEffect) {
     const interval = medianInterval(totals(effect.before), totals(effect.after));
     const verdict = cacheVerdict(effect.comparisonStatus === "verified-transition" && !effect.confidence.reason
       && effect.confidence.environmentMatchRate === 1, before.medianTotalSeconds, after.medianTotalSeconds,
-      Math.min(before.samples, after.samples), after.warm.samples, after.cold.samples, after.medianCacheSeconds, after.medianInstallSeconds, interval);
+      Math.min(before.samples, after.samples), after.warm.samples, after.cold.samples, after.medianCacheSeconds, after.medianInstallSeconds, interval,policy);
     return { ...verdict, interval: verdict.reductionSeconds === null ? null : interval, job: row.jobName, identity: row.jobIdentity, manager: row.manager, directory: row.directory,
       before, after, states: row.states };
   });
@@ -48,7 +48,7 @@ export function matchesCacheTarget(identity: string, keys: readonly string[]) {
     /^sha256:[a-f0-9]{64}$/.test(identity.slice(key.length + 1))));
 }
 
-export function cacheCandidates(store: PatchStore, bindingId: string) {
+export function cacheCandidates(store: PatchStore, bindingId: string, policy = { seconds:1, relative:0.05 }) {
   const rows = store.changesForBinding(bindingId).flatMap(change => {
     if (change.state !== "APPLIED") return [];
     const measurement = store.readMeasurement(change.changeId, change);
@@ -56,8 +56,8 @@ export function cacheCandidates(store: PatchStore, bindingId: string) {
     const plan = store.readPlan(change.planId)?.plan;
     if (!plan || plan.payload.bindingId !== bindingId || plan.planDigest !== change.planDigest || !plan.payload.ruleIds.includes("CD006")) return [];
     const keys = plan.payload.edits.filter(e => e.ruleId === "CD006").map(jobKeyOf).filter((key): key is string => !!key);
-    return cacheReview(measurement.effect).filter(row => matchesCacheTarget(row.identity, keys)).map(row => {
-      const fingerprint = digestOf([cd009, change.changeId, row.identity, row.directory, row.manager, row.reason]);
+    return cacheReview(measurement.effect,policy).filter(row => matchesCacheTarget(row.identity, keys)).map(row => {
+      const fingerprint = digestOf([cd009,JSON.stringify(policy), change.changeId, row.identity, row.directory, row.manager, row.reason]);
       return { ...row, ruleId: cd009.id, ruleVersion: cd009.version, changeId: change.changeId, provenance: change.provenance,
         workflowPath: change.workflowPath, workflowHash: change.after.hash, fingerprint,
         findingId: findingIdFromFingerprint(fingerprint), reviewable: !["MEASURE_MORE", "OBSERVED_GAIN", "NEGLIGIBLE", "INCONCLUSIVE"].includes(row.reason) };

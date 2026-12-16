@@ -48,3 +48,15 @@ test("goals use separate tiers and expose shared run evidence without adding sav
   assert.equal(first.finding.ruleId, "CD004");
   assert.deepEqual(first.priority.sharedRuns, ["run:run"]);
 });
+
+import { PRICING_SNAPSHOT } from "../../src/core/data/index.ts";
+import { knownString, unknownString } from "../../src/core/savings/metrics.ts";
+test("cost uses saved SKU prices and rounds each job only once", () => {
+  const sku = PRICING_SNAPSHOT.rows[0]!;
+  const jobs = [{jobId:"1",durationMillis:61000,sku:knownString(sku.sku,"fixture"),removals:[
+    {findingId:"short",startMillis:0,endMillis:2000},{findingId:"short",startMillis:0,endMillis:2000}]},
+    {jobId:"2",durationMillis:60000,sku:unknownString("fixture","NO_RATE"),removals:[{findingId:"other",startMillis:0,endMillis:60000}]}];
+  const rows = prioritize({findings:[finding("other"),finding("short")],coverage,normalizedInputs:{jobs,sourceRefs:[]},pricingSnapshot:PRICING_SNAPSHOT});
+  assert.equal(rows[0]?.priority.modeledMicroUsd,sku.usdPerMinuteMicro);
+  assert.equal(rows[1]?.priority.modeledMicroUsd,null);
+});

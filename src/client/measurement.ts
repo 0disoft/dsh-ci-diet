@@ -48,6 +48,7 @@ interface CacheRow {
 type Scenario = { status: "unavailable"; reason: string } | {
   status: "known"; baselineSeconds: number; scenarioSeconds: number; reductionSeconds: number; pathChanged: boolean;
   beforeSamples: number; afterSamples: number; baselineJobs: string[]; scenarioJobs: string[];
+  nodes?: {key:string;needs:string[];before:boolean;after:boolean}[];
   baselineJobCount: number; scenarioJobCount: number;
 };
 
@@ -111,6 +112,8 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
         || (scenario.status === "known" && [scenario.baselineSeconds, scenario.scenarioSeconds, scenario.reductionSeconds].every(finite)
           && typeof scenario.pathChanged === "boolean" && [scenario.beforeSamples, scenario.afterSamples]
             .every((n) => Number.isSafeInteger(n) && n > 0 && n <= 20)
+          && (scenario.nodes === undefined || (Array.isArray(scenario.nodes) && scenario.nodes.length <= 24 &&
+            scenario.nodes.every(n => typeof n?.key === "string" && Array.isArray(n.needs) && n.needs.every((k:unknown)=>typeof k === "string"))))
           && graphNames(scenario.baselineJobs, scenario.baselineJobCount) && graphNames(scenario.scenarioJobs, scenario.scenarioJobCount)))
       && Array.isArray(e.cache) && e.cache.length <= 12 && Number.isSafeInteger(e.cacheCount) && e.cacheCount >= e.cache.length
       && e.cache.every((row) => [row.jobIdentity, row.jobName, row.manager, row.directory].every((field) => typeof field === "string")
@@ -192,6 +195,19 @@ function scenarioView(scenario: Scenario, t: Translate): unknown {
     t("measure.scenario") + " · " + t("measure.reason." + scenario.reason));
   const names = (jobs: string[], count: number) => jobs.join(", ") + (count > jobs.length ? " (+" + (count - jobs.length) + ")" : "");
   return h("div", { key: "scenario", className: "ci-diet-group-desc" },
+    scenario.nodes?.length ? h("svg",{role:"img","aria-label":t("measure.criticalJobs"),viewBox:"0 0 440 "+(scenario.nodes.length*30+24),
+      style:{width:"100%",maxWidth:"600px"}},
+      h("text",{x:260,y:13,fontSize:11,fill:"currentColor"},t("measure.before")+"   /   "+t("measure.after")),
+      ...scenario.nodes.map((node,i) => h("g",{key:node.key,transform:"translate(0,"+(i*30+33)+")"},
+        ...node.needs.map(parent => {
+          const j = scenario.nodes!.findIndex(n => n.key===parent);
+          return j<0 ? null : h("path",{key:parent,d:"M 76 "+((j-i)*30)+" Q "+Math.max(0,65-8*(i-j))+" "+((j-i)*15)+" 76 0",stroke:"currentColor",opacity:0.55,fill:"none"});
+        }),
+        h("circle",{cx:76,cy:0,r:4,fill:"currentColor"}),
+        h("title",null,node.key+" ← "+node.needs.join(", ")),
+        h("text",{x:86,y:4,fontSize:11,fill:"currentColor"},node.key.slice(0,24)),
+        ...[node.before,node.after].map((on,j)=>h("rect",{key:j,x:260+j*75,y:-7,width:55,height:14,rx:3,fill:on?(j?"#0f9982":"#487fcb"):"none",stroke:"currentColor",strokeWidth:0.6}))
+      ))) : null,
     h("svg", {role:"img", "aria-label":t("measure.scenario"),viewBox:"0 0 360 68",style:{width:"100%",maxWidth:"540px"}},
       ...[scenario.baselineSeconds,scenario.scenarioSeconds].map((seconds,i) => h("g",{key:i},
         h("text",{x:0,y:18+i*32,fill:"currentColor",fontSize:11},t(i ? "measure.after" : "measure.before")),

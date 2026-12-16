@@ -1,3 +1,5 @@
+import { compareForecast, type Forecast } from "../../src/core/analysis/impact.ts";
+import { timingTopologyKey } from "../../src/core/analysis/critical-work.ts";
 import { timingDrift } from "../../src/core/analysis/regression.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -602,6 +604,7 @@ test("manual measurements preserve exploration and block known reversed time ord
 test("median confidence uses independent run counts, retains outliers and withholds duplicate-commit intervals", () => {
   const scope = { event: "push" as const, branch: "main", pullRequest: null };
   const jobs = [{ workflowIdentity: "check", name: "check", labels: ["ubuntu-latest"], seconds: 0, steps: [] }];
+  const graph = {ordered:[{key:"check",needs:[],legs:["check"]}]};
   const compute = (n: number, duplicate = false, recent = 40, initial = 40) => {
     const phase = (before: boolean) => Array.from({ length: n }, (_, i) => {
       const id = (before ? 1 : 101) + i;
@@ -610,7 +613,7 @@ test("median confidence uses independent run counts, retains outliers and withho
       const seconds = before ? (i === n - 1 ? 200 : 60) : i < n / 2 ? initial : recent;
       return { id, attempt: 1, conclusion: "success", createdAt, headSha, scope,
         workflowHash: before ? change.before.hash : change.after.hash,
-        observation: { id, attempt: 1, repository: "owner/repo", workflow, ...scope, sha: headSha, jobs: [{ ...jobs[0]!, seconds }] } };
+        observation: { id, attempt: 1, repository: "owner/repo", workflow, ...scope, sha: headSha, timing:{graph,startedAt:createdAt}, jobs: [{ ...jobs[0]!, seconds }] } };
     });
     const before = phase(true), after = phase(false);
     const witness = ({ id, attempt, conclusion, createdAt, headSha }: typeof before[number]) => ({ id, attempt, conclusion, createdAt, headSha });
@@ -637,6 +640,15 @@ test("median confidence uses independent run counts, retains outliers and withho
   assert.equal(seven.medianReductionInterval?.lowerSeconds, 20);
   assert.equal(seven.medianReductionInterval?.upperSeconds, 160);
   const full = compute(20);
+  const forecast: Forecast = {version:1,bindingId:change.bindingId,workflow:change.workflowPath,generatedAt:"2026-10-24T20:00:00Z",
+    through:"2026-10-24T19:00:00Z",changes:[{job:"check",reducePercent:25}],excluded:0,exclusions:{},model:"test",
+    scenarios:[{...scope,workflowHash:change.before.hash,jobDigest:full.verified!.jobDigest,topology:timingTopologyKey(graph),
+      scope:"scope", samples:20,criticalRuns:20,baselineSeconds:60,projectedSeconds:45,slowestLegs:["check"],choices:[],
+      targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15,
+      recommended:{latency:{targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15},runner:{targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15}}}]};
+  assert.equal(compareForecast(forecast,change,full,["check"]).errorSeconds,5);
+  assert.throws(()=>compareForecast({...forecast,generatedAt:change.updatedAt},change,full,["check"]));
+  assert.throws(()=>compareForecast(forecast,change,full,["other"]));
   assert.equal(full.confidence.medianReductionInterval?.upperSeconds, 20);
   assert.deepEqual(savedMeasurementOf(change, { measuredAt: change.updatedAt, bindingId: change.bindingId, effect: full })?.effect, full);
 });

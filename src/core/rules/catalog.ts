@@ -11,6 +11,6 @@ export function isAdvisory(id: string): id is Advisory {
   return Object.hasOwn(supplemental, id);
 }
 export const catalog = [
-  ...RULE_IDS.map(id => ({ id, ...RULE_METADATA[id], contract: "report-v2" })),
-  ...Object.values(supplemental).map(rule => ({ ...rule, contract: "advisory-v1" })),
+  ...RULE_IDS.map((id) => ({ id, ...RULE_METADATA[id], contract: "report-v2" })),
+  ...Object.values(supplemental).map((rule) => ({ ...rule, contract: "advisory-v1" })),
 ];
