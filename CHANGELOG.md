@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.32.0 - Unreleased
+
+- Order CLI and DSH reviews by optimization goal and flag shared run evidence.
+
 ## 0.31.0 - Unreleased
 
 - Checkpoint changed portfolio rows and adapt collection shares to recent work.

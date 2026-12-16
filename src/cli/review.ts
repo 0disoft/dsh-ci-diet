@@ -1,3 +1,4 @@
+import { parseGoal } from "../shared/goals.ts";
 import { prioritize } from "../core/analysis/priorities.ts";
 import { resolve } from "node:path";
 import { ConfigFileError, loadConfigFile } from "../core/config/load.ts";
@@ -12,7 +13,7 @@ import { type CliContext, writeCommandError, workspacePaths } from "./context.ts
 
 const HELP = [
   "Usage: ci-diet review <list|history|quality|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
-  "       ci-diet review list [--show-hidden]",
+  "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
   "         --reason <text> [--suppress-days <1–365>]",
   "",
@@ -30,8 +31,9 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     if (action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
-      : action === "list" ? [...common, "--show-hidden"] : common;
+      : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
     const options = actionOptions(argv, allowed, "review");
+    const goal = parseGoal(options.get("--goal"));
     const { root, stateDir } = workspacePaths(context, options);
     const config = options.has("--config") ? loadConfigFile(resolve(root, options.get("--config")!)) : DEFAULT_CONFIG;
     const store = new PatchStore(stateDir, config.storage);
@@ -82,7 +84,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     }
 
     const rows = reports.map((report) => {
-      const findings = prioritize(report).map(({ finding, priority }) => ({ priority, findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
+      const findings = prioritize(report, goal).map(({ finding, priority }) => ({ priority, findingId: finding.findingId, fingerprint: finding.fingerprint, ruleId: finding.ruleId,
         workflowPath: finding.workflowPath, title: finding.title, ...findingReview(finding, latest, now, readSource), lifecycle: links.get(finding.fingerprint) ?? null }));
       const hidden = findings.filter((finding) => finding.suppression === "active").length;
       return { reportId: report.reportId, hidden, findings: action === "quality" || options.has("--show-hidden")
@@ -101,6 +103,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       ...report.findings.map((finding) => "  " + (finding.priority.score === null ? "[review: " + finding.priority.reason + "] "
         : "[priority " + finding.priority.score.toFixed(1) + "] ") + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +
         " · " + (finding.priority.seconds === null ? "unknown" : finding.priority.seconds + "s") +
+        (finding.priority.sharedRuns.length ? " · shared evidence (do not sum): " + finding.priority.sharedRuns.join(", ") : "") +
         " · runs " + (finding.priority.runs ?? "?") + " · " + finding.priority.evidenceLevel + "/" + finding.priority.level +
         " · " + finding.priority.risk + " · " + finding.priority.patchability +
         " · " + (finding.record?.evaluation.verdict ?? "unreviewed") +

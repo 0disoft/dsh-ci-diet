@@ -50,7 +50,7 @@ type PortfolioReader = Pick<PatchStore, "readRetainedHistoryEvidence"> & ReviewR
   portfolio: Pick<PatchStore["portfolio"], "read">;
 };
 type PortfolioWriter = PortfolioReader & Pick<PatchStore, "root" | "syncCheckpoint"> & {
-  portfolio: Pick<PatchStore["portfolio"], "read" | "save">;
+  portfolio: Pick<PatchStore["portfolio"], "read" | "save" | "checkpoint">;
   reports: Pick<PatchStore["reports"], "historyGeneration" | "publishHistorySnapshot">;
 };
 

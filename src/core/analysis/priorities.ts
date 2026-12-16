@@ -1,3 +1,4 @@
+import { tier, type Goal } from "../../shared/goals.ts";
 import type { AnalysisReport, Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "./coverage.ts";
 import { RULE_METADATA } from "../rules/registry.ts";
@@ -8,7 +9,12 @@ function affectedRun(finding: Finding) {
 }
 
 /** A relative review order within one report. Scores are never additive savings. */
-export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">) {
+export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">, goal: Goal = "cost") {
+  const overlaps = new Map<string, number>();
+  const affected = (row: Finding) => row.ruleId === "CD002"
+    ? [...new Set(row.evidenceRefs.filter(ref => ref.startsWith("run:")).map(ref => ref.split("#")[0]!))]
+    : [affectedRun(row)].filter((ref): ref is string => !!ref);
+  for (const row of report.findings) for (const ref of affected(row)) overlaps.set(ref, (overlaps.get(ref) ?? 0) + 1);
   const occurrences = new Map<string, Set<string>>();
   const group = (row: Finding) => row.ruleId + ":" + row.workflowPath;
   for (const row of report.findings) {
@@ -33,9 +39,10 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     const recurrence = 1 + Math.min(4, (runs ?? 1) - 1) * 0.1;
     const score = seconds !== null && seconds > 0 && Number.isFinite(seconds) && !blocked
       ? seconds * recurrence * evidence * (risk === "elevated" ? 0.75 : 1) * (patch ? 1 : 0.8) : null;
-    const priority = { seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
+    const priority = { sharedRuns: affected(finding).filter(ref => overlaps.get(ref)! > 1), seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
       reason: blocked ? "blocked" : score === null ? "unquantified" : "ranked" };
     return { finding, priority };
-  }).sort((a, b) => (b.priority.score ?? -1) - (a.priority.score ?? -1)
+  }).sort((a, b) => tier(goal, b.finding.ruleId, b.priority) - tier(goal, a.finding.ruleId, a.priority)
+    || (b.priority.score ?? -1) - (a.priority.score ?? -1)
     || (a.finding.findingId < b.finding.findingId ? -1 : a.finding.findingId > b.finding.findingId ? 1 : 0));
 }

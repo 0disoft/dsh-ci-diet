@@ -38,3 +38,13 @@ test("blocked, zero and unknown effects are never ranked and reduced evidence lo
   const partial = prioritize({ findings, coverage: buildCoverage(meta, { history: { status: "partial" } }) });
   assert.ok((partial[0]!.priority.score ?? 0) < rows[0]!.priority.score!);
 });
+
+test("goals use separate tiers and expose shared run evidence without adding savings", () => {
+  const report = { coverage, findings: [finding("run"), finding("matrix", { ruleId: "CD004", evidenceRefs: ["run:run#job"] }),
+    finding("artifact", { ruleId: "CD008" }), finding("cache", { ruleId: "CD006" })] };
+  assert.equal(prioritize(report, "storage")[0]?.finding.ruleId, "CD008");
+  assert.equal(prioritize(report, "quick-wins")[0]?.finding.ruleId, "CD006");
+  const first = prioritize(report, "latency")[0]!;
+  assert.equal(first.finding.ruleId, "CD004");
+  assert.deepEqual(first.priority.sharedRuns, ["run:run"]);
+});

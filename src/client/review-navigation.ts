@@ -36,6 +36,7 @@ export function filtered<T>(items: readonly T[], fields: (item: T) => Query, que
 }
 
 export interface Priority {
+  sharedRuns?: string[];
   score: number | null;
   seconds: number | null;
   runs: number | null;
@@ -54,6 +55,7 @@ export function priorityText(p: Priority, t: Translate) {
     t("view.evidence") + " " + p.evidenceLevel + "/" + p.level,
     t("view.risk") + " " + p.risk,
     t("view.patch") + " " + p.patchability,
+    p.sharedRuns?.length ? t("view.shared") + " " + p.sharedRuns.join(", ") : null,
     ...p.blockers,
   ].filter(Boolean).join(" · ");
 }

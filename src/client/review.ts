@@ -1,3 +1,4 @@
+import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
 import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
@@ -252,6 +253,7 @@ function normalizeReport(value: unknown): ReviewReport | null {
         } : null;
         return [{
           priority: p ? {
+            sharedRuns: Array.isArray(p.sharedRuns) ? p.sharedRuns.filter((v): v is string => typeof v === "string") : [],
             seconds: typeof p.seconds === "number" ? p.seconds : null,
             score: typeof p.score === "number" ? p.score : null,
             runs: typeof p.runs === "number" ? p.runs : null,
@@ -514,6 +516,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   const [selections, setSelections] = React.useState<Record<string, { before: string; after: string }>>({});
   const [suggestions, setSuggestions] = React.useState<Record<string, SampleSuggestion>>({});
   const [screen, setScreen] = React.useState<Screen | null>(null);
+  const [goal, setGoal] = React.useState<Goal>("cost");
   const [query, setQuery] = React.useState(emptyQuery);
   function navigate(next: Screen) {
     setScreen(next);
@@ -790,7 +793,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       if (report === null) {
         bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
       } else {
-        const candidates = filtered(showHidden ? report.findings : report.findings.filter(f => suppressionStatus(f) !== "active"),
+        const ranked = [...report.findings].sort((a,b) => tier(goal,b.ruleId,b.priority) - tier(goal,a.ruleId,a.priority));
+        const candidates = filtered(showHidden ? ranked : ranked.filter(f => suppressionStatus(f) !== "active"),
           f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
             search: [f.title, f.id, f.renderedText, f.target?.jobKey, f.decision?.reason].join(" ") }), query, setQuery, t);
         const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
@@ -834,6 +838,9 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
             React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
           ),
+          active === "candidates" ? React.createElement("select", { className: "ci-diet-input", value: goal,
+            "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => setGoal(parseGoal(e.target.value)) },
+            GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g)))) : null,
           active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
             report.findings.length, renderFinding, t)
             : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t),
