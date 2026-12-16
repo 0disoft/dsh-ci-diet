@@ -260,3 +260,13 @@ test("retries separate observed work from comparable failure recoveries", () => 
   const other = retries(evidence([{...run,jobs:[first,{...second,labels:["macos"]}]}]));
   assert.equal(other.rows[0]?.recoveredRuns.length,0);
 });
+
+import { simulateJobs } from "../../src/core/analysis/simulate.ts";
+test("joint changes unlock a tied critical path and isolate different branches", () => {
+  const h = evidence([baseline,{...baseline,runId:"200",headBranch:"other"}]);
+  const r = simulateJobs(h,path,[{job:"build",reducePercent:50},{job:"lint",reducePercent:50}]);
+  assert.equal(r.scenarios.length,2);
+  assert.deepEqual(r.scenarios[0]!.choices.map(c => c.completionReductionSeconds),[12.5,0,0]);
+  assert.throws(()=>simulateJobs(h,path,[{job:"build",reducePercent:20},{job:"build",leg:"build 18",reducePercent:20}]),/OVERLAPPING/);
+  assert.equal(simulateJobs(h,path,[{job:"build",leg:"build 18",reducePercent:20}]).scenarios[0]?.runnerReductionSeconds,3);
+});

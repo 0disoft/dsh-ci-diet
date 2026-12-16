@@ -1,45 +1,91 @@
+import { digestOf } from "../../shared/cdj1.ts";
 import { criticalWork, timingTopologyKey } from "./critical-work.ts";
 import { criticalPath } from "./history-timings.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import { median } from "../savings/median.ts";
+import { verifiedJobDigest } from "./run-comparison.ts";
 
-export function simulate(history: HistoryBundle, workflow: string, job: string, percent: number) {
-  if (!(percent > 0 && percent <= 100) || !job || !workflow) throw new Error("INVALID_SCENARIO");
+export interface Reduction { job:string; reducePercent:number; caller?:string; leg?:string }
+export function scenarioJobs(value: unknown): Reduction[] {
+  const jobs = (value as {jobs?: Reduction[]})?.jobs;
+  if (!Array.isArray(jobs) || !jobs.length || jobs.length > 8 || Object.keys(value as object).some(k => k !== "jobs")
+    || jobs.some(j => !j || typeof j.job !== "string" || !j.job.trim() || !Number.isFinite(j.reducePercent)
+      || j.reducePercent <= 0 || j.reducePercent > 100 || Object.keys(j).some(k => !["job","reducePercent","caller","leg"].includes(k))
+      || [j.caller,j.leg].some(s => s !== undefined && (typeof s !== "string" || !s.trim())))) throw new Error("INVALID_SCENARIO");
+  return jobs;
+}
+
+export function simulate(history:HistoryBundle, workflow:string, job:string, percent:number) {
+  return {...simulateJobs(history,workflow,[{job,reducePercent:percent}]),job,percent};
+}
+
+export function simulateJobs(history: HistoryBundle, workflow: string, input: Reduction[]) {
+  const changes = scenarioJobs({jobs: input});
+  if (!workflow) throw new Error("INVALID_SCENARIO");
   const path = workflow.includes("/") ? workflow : ".github/workflows/" + workflow;
   const gaps = new Set(history.missingScopes.filter(s => s.family === "jobs" && (s.attempt === 1 || s.attempt === null)).map(s => s.runId));
-  const groups = new Map<string, { baseline: number; projected: number; runner: number; critical: boolean; slowest: string }[]>();
-  let excluded = 0;
+  const all = changes.map((_,i) => i);
+  const variants = [all];
+  if (all.length > 1) for (const i of all) variants.push([i]);
+  if (all.length > 2) for (const i of all) for (const j of all) if (i < j) variants.push([i,j]);
+  type Trial = { baseline:number; projected:number; runner:number; critical:boolean; slowest:string };
+  const groups = new Map<string,{ workflowHash:string; branch:string|null; event:string; jobDigest:string; samples:Trial[][] }>();
+  const exclusions: Record<string,number> = {};
+  const skip = (reason:string) => { exclusions[reason] = (exclusions[reason] ?? 0) + 1; };
+  let budget = 250000;
   for (const run of history.runs) {
     if (run.workflowPath !== path) continue;
-    excluded++;
-    if (run.attempt !== 1 || run.conclusion !== "success" || run.timing?.status !== "completed" || gaps.has(null) || gaps.has(run.runId)) continue;
-    const jobs = run.jobs.filter(j => j.attempt === 1);
-    const verified = criticalPath(run, jobs);
-    if ("reason" in verified) continue;
-    const times = new Map(verified.durations);
-    let runner = 0, longest = -1, slowest = "";
-    for (const [i, match] of verified.attributions.entries()) {
-      if (!match.ok || match.instance.call || match.instance.job.key !== job) continue;
-      const key = match.instance.key;
-      const duration = times.get(key)!;
-      const saved = duration * (percent / 100);
-      times.set(key, duration - saved);
-      runner += saved;
-      if (duration > longest) { longest = duration; slowest = jobs[i]!.name; }
+    if (run.attempt !== 1 || run.conclusion !== "success" || run.timing?.status !== "completed" || gaps.has(null) || gaps.has(run.runId)) {
+      skip("INCOMPLETE_FIRST_ATTEMPT"); continue;
     }
-    if (longest < 0) continue;
-    const projected = criticalWork(verified.timingGraph, times);
-    if (!projected) continue;
-    const scope = run.definition!.sha256 + ":" + timingTopologyKey(verified.timingGraph);
-    const samples = groups.get(scope) ?? [];
-    samples.push({ baseline: verified.millis / 1000, projected: projected.duration / 1000, runner: runner / 1000,
-      critical: verified.jobs.includes(job), slowest });
-    groups.set(scope, samples);
-    excluded--;
+    const jobs = run.jobs.filter(j => j.attempt === 1);
+    const v = criticalPath(run, jobs);
+    if (v.reason !== undefined) {skip(v.reason);continue;}
+    const identity = v.attributions.map((m,i) => ({name:jobs[i]!.name,labels:jobs[i]!.labels,workflowIdentity:m.ok ? m.instance.key : null}));
+    const jobDigest = verifiedJobDigest(identity);
+    if (!jobDigest || identity.some(j => !j.labels.length)) { skip("ENVIRONMENT_UNVERIFIED"); continue; }
+    const targets = changes.map(c => v.attributions.flatMap((match,i) => {
+      if (!match.ok) return [];
+      const node = match.instance;
+      const calls:string[] = [];
+      for (let call = node.call; call; call = call.parent ?? null) calls.unshift(call.jobKey);
+      return c.job === node.job.key && (c.caller ?? "") === calls.join("/") && (!c.leg || c.leg === jobs[i]!.name)
+        ? [{key:node.key,name:jobs[i]!.name,root:calls[0] ?? c.job}] : [];
+    }));
+    if (targets.some(t => !t.length)) {skip("TARGET_UNAVAILABLE");continue;}
+    const keys = targets.flat().map(t => t.key);
+    if (new Set(keys).size !== keys.length) throw new Error("OVERLAPPING_TARGETS");
+    if ((budget -= jobs.length * variants.length) < 0) {skip("COMPUTE_LIMIT");continue;}
+    const workflowHash = run.definition!.sha256, branch = run.headBranch, event = run.event;
+    const scope = digestOf([workflowHash,branch,event,run.pullRequestNumbers,jobDigest,timingTopologyKey(v.timingGraph)]);
+    const group = groups.get(scope) ?? {workflowHash,branch,event,jobDigest,samples:variants.map(() => [] as Trial[])};
+    for (const [index,variant] of variants.entries()) {
+      const times = new Map(v.durations);
+      let runner = 0, longest = -1, slowest = "", critical = false;
+      for (const i of variant) for (const target of targets[i]!) {
+        const duration = times.get(target.key)!;
+        const saved = duration * (changes[i]!.reducePercent / 100);
+        times.set(target.key,duration-saved);
+        runner += saved;
+        critical ||= v.jobs.includes(target.root);
+        if (duration > longest) { longest = duration; slowest = target.name; }
+      }
+      const projected = criticalWork(v.timingGraph,times)!;
+      group.samples[index]!.push({baseline:v.millis/1000,projected:projected.duration/1000,runner:runner/1000,critical,slowest});
+    }
+    groups.set(scope,group);
   }
-  return { workflow: path, job, percent, excluded, model: "Dependency work only. Queue, capacity and external delays excluded.",
-    scenarios: [...groups].map(([scope, rows]) => ({ scope, samples: rows.length, criticalRuns: rows.filter(r => r.critical).length,
-      baselineSeconds: median(rows.map(r => r.baseline)), projectedSeconds: median(rows.map(r => r.projected)),
-      completionReductionSeconds: median(rows.map(r => r.baseline - r.projected)), runnerReductionSeconds: median(rows.map(r => r.runner)),
-      slowestLegs: [...new Set(rows.map(r => r.slowest))] })) };
+  return { workflow:path, changes, excluded:Object.values(exclusions).reduce((a,b)=>a+b,0), exclusions,
+    model:"Dependency work only. Queue, capacity, cache state and external delays excluded.",
+    scenarios:[...groups].map(([scope,{samples,...env}]) => {
+      const choices = samples.map((rows,i) => ({targets:variants[i]!, completionReductionSeconds:median(rows.map(r=>r.baseline-r.projected))!,
+        runnerReductionSeconds:median(rows.map(r=>r.runner))!}));
+      const best = (key:"completionReductionSeconds"|"runnerReductionSeconds") =>
+        [...choices].sort((a,b)=>b[key]-a[key] || a.targets.length-b.targets.length)[0]!;
+      const rows = samples[0]!;
+      return {scope,...env,samples:rows.length,criticalRuns:rows.filter(r=>r.critical).length, ...choices[0]!,
+        baselineSeconds:median(rows.map(r=>r.baseline)),projectedSeconds:median(rows.map(r=>r.projected)),
+        slowestLegs:[...new Set(rows.map(r=>r.slowest))],choices,
+        recommended:{latency:best("completionReductionSeconds"),runner:best("runnerReductionSeconds")} };
+    }) };
 }

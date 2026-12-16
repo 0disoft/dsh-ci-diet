@@ -192,6 +192,11 @@ function scenarioView(scenario: Scenario, t: Translate): unknown {
     t("measure.scenario") + " · " + t("measure.reason." + scenario.reason));
   const names = (jobs: string[], count: number) => jobs.join(", ") + (count > jobs.length ? " (+" + (count - jobs.length) + ")" : "");
   return h("div", { key: "scenario", className: "ci-diet-group-desc" },
+    h("svg", {role:"img", "aria-label":t("measure.scenario"),viewBox:"0 0 360 68",style:{width:"100%",maxWidth:"540px"}},
+      ...[scenario.baselineSeconds,scenario.scenarioSeconds].map((seconds,i) => h("g",{key:i},
+        h("text",{x:0,y:18+i*32,fill:"currentColor",fontSize:11},t(i ? "measure.after" : "measure.before")),
+        h("rect",{x:88,y:5+i*32,height:17,rx:3,width:205*seconds/Math.max(1,scenario.baselineSeconds,scenario.scenarioSeconds),fill:i ? "#0f9982" : "#487fcb"}),
+        h("text",{x:300,y:18+i*32,fill:"currentColor",fontSize:11},seconds.toFixed(1)+" s")))),
     h("strong", null, t("measure.scenario") + " · " + scenario.baselineSeconds.toFixed(1) + " s → " + scenario.scenarioSeconds.toFixed(1) + " s"),
     h("p", null, t("measure.scenarioDelta") + " " + scenario.reductionSeconds.toFixed(1) + " s · "
       + t(scenario.pathChanged ? "measure.pathChanged" : "measure.pathUnchanged")
