@@ -1,3 +1,4 @@
+import { retries } from "../rules/cd010.ts";
 import { continuityKey } from "../analysis/fingerprint.ts";
 import { followUp } from "../review/dashboard.ts";
 import { auditChanges } from "../analysis/regression.ts";
@@ -14,6 +15,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
   const { profile, window } = current.collection;
   const prior = previousPortfolioWindow(window);
   const comparison = comparePortfolioPeriods(current.report, previous?.report ?? null, prior, collectionId(profile, prior));
+  const retryWork: { repository:string; seconds:number; partial:boolean }[] = [];
   const gaps: string[] = [];
   const recurring: { repository:string; ruleId:string; file:string; fingerprint:string }[] = [];
   const newFindings: { repository: string; ruleId: string; file: string; title: string; fingerprint: string }[] = [];
@@ -29,6 +31,10 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
       if (!snapshot || row.state !== "complete" || result.comparisonBlockers.length || result.coverageGaps.length) {
         gaps.push([label, result.repository, row.error ?? row.state, ...result.comparisonBlockers, ...result.coverageGaps, ...result.warnings].join(" "));
         continue;
+      }
+      if (old) {
+        const stats = retries(snapshot.history);
+        retryWork.push({repository:result.repository, seconds:stats.observedRetrySeconds, partial:stats.partial});
       }
       const id = result.repositoryId!;
       if (!old) {
@@ -74,7 +80,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
     }
   });
   return { schemaVersion: 1, engineVersion: ENGINE_VERSION, period, window, collectionId: current.collection.id,
-    complete: current.report.complete && comparison.previousComplete && !gaps.length, comparison, gaps, newFindings, recurring, changes };
+    complete: current.report.complete && comparison.previousComplete && !gaps.length, comparison, gaps, newFindings, recurring, retryWork, changes };
 }
 
 export function renderDigest(report: ReturnType<typeof buildDigest>, html: boolean) {
@@ -106,6 +112,8 @@ export function renderDigest(report: ReturnType<typeof buildDigest>, html: boole
       ? "Verified sample medians (s) " + [drift.before, drift.initial, drift.recent].join(" → ") + " at " + row.measuredAt
         + (drift.degraded ? " · possible degradation" : "") : "Insufficient verified timing"].join(" · "));
   }
+  line("Observed retry work",2);
+  for (const r of report.retryWork) line(r.repository + " · " + r.seconds + "s" + (r.partial ? " · partial" : ""));
   line("Next actions", 2);
   for (const row of report.changes.filter(r => r.stage !== "monitor")) line([row.repository, row.file, row.changeId, row.stage, row.command].join(" · "));
   for (const repo of new Set(report.newFindings.map(r => r.repository))) line(repo + " · ci-diet review list");

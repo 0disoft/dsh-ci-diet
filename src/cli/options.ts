@@ -16,6 +16,7 @@ export interface Options {
   readonly contract: OutputContract | null;
   readonly reviewQuality: boolean;
   readonly cwd: string;
+  readonly focusRetries: boolean;
   readonly json: boolean;
   readonly out: string | null;
   readonly rules: readonly RuleId[] | null;
@@ -72,6 +73,7 @@ export function parseRepoArgument(value: string): { owner: string; repository: s
 export function parseArgs(context: CliContext, argv: readonly string[]): Options {
   let command = "";
   let cwd = context.cwd;
+  let focusRetries = false;
   let json = false;
   let contract: OutputContract | null = null;
   let reviewQuality = false;
@@ -268,6 +270,10 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     } else if (arg === "--claims") {
       claims = takeValue(index, "--claims").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
       index += 1;
+    } else if (arg === "--focus") {
+      if (takeValue(index,"--focus") !== "retries" || focusRetries) throw new UsageError("INVALID_VALUE:--focus");
+      focusRetries = true;
+      index++;
     } else if (arg === "--report") {
       report = takeValue(index, "--report");
       index += 1;
@@ -285,6 +291,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
+  if (focusRetries && (command !== "report" || report !== null || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (command !== "digest" && (period !== undefined || format === "markdown")) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || exportBaseline !== null || base !== null || head !== null || prCheckJsonOutPath !== null))
     || (command !== "portfolio" && command !== "digest" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
@@ -302,7 +309,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     reviewQuality,
     cwd: effectiveCwd,
     config: configPath === null ? DEFAULT_CONFIG : loadConfigFile(resolve(effectiveCwd, configPath)),
-    json: json || contract !== null && format !== "github",
+    focusRetries, json: json || contract !== null && format !== "github",
     out,
     rules,
     requireComplete,

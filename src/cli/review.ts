@@ -1,3 +1,4 @@
+import { retries } from "../core/rules/cd010.ts";
 import { catalog } from "../core/rules/catalog.ts";
 import { continuityKey } from "../core/analysis/fingerprint.ts";
 import { dashboard } from "../core/review/dashboard.ts";
@@ -19,9 +20,9 @@ import { ID_PATTERN } from "../core/support/store-files.ts";
 import { type CliContext, writeCommandError, workspacePaths } from "./context.ts";
 
 const HELP = [
-  "ci-diet next [--goal cost|latency|storage|quick-wins] [--limit 5] [--json]",
+  "ci-diet next [--goal cost|latency|storage|quick-wins|reliability] [--limit 5] [--json]",
   "Usage: ci-diet review <list|history|quality|cache|dashboard|rules|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
-  "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
+  "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins|reliability]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
   "         --reason <text> [--suppress-days <1–365>]",
   "",
@@ -59,6 +60,20 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     const output = (value: unknown, lines: readonly string[]) => context.stdout.write(options.has("--json")
       ? JSON.stringify(value, null, 2) + "\n" : lines.join("\n") + "\n");
 
+    if (goal === "reliability" && (action === "next" || action === "list")) {
+      const history = store.readLatestHistory(binding.bindingId);
+      if (!history) throw new Error("HISTORY_REQUIRED: ci-diet sync --network");
+      const report = retries(history);
+      const limit = Number(options.get("--limit") ?? 5);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("LIMIT_1_TO_100");
+      const rows = report.rows.map(r => ({...r,verdict:latest.get(r.fingerprint)?.evaluation.verdict ?? "unreviewed"}));
+      const tasks = rows.filter(r => r.verdict === "unreviewed" || r.verdict === "deferred").slice(0,limit)
+        .map(r => ({stage:"review",id:r.findingId,file:r.workflowPath,command:"ci-diet review list --goal reliability"}));
+      if (action === "next") output({goal,tasks},tasks.map(t => printable([t.id,t.file,t.command].join(" · "))));
+      else output({...report,rows},[report.reportId + " · observed retry seconds " + report.observedRetrySeconds,
+        ...rows.map(r => printable([r.findingId,r.job,r.retrySeconds+"s",r.recoveredRuns.length+" recoveries",r.verdict].join(" · ")))]);
+      return 0;
+    }
     if (action === "next") {
       const limit = Number(options.get("--limit") ?? 5);
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("LIMIT_1_TO_100");
@@ -89,8 +104,9 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       if (reportId === undefined || !ID_PATTERN.test(reportId) || findingId === undefined || !ID_PATTERN.test(findingId)
         || reason === undefined || verdict === undefined) throw new Error("REVIEW_REPORT_FINDING_VERDICT_AND_REASON_REQUIRED");
       const days = options.get("--suppress-days");
-      if (reportId.startsWith("cache_")) {
-        const report = cacheCandidates(store, binding.bindingId);
+      if (reportId.startsWith("cache_") || reportId.startsWith("retry_")) {
+        const history = reportId.startsWith("retry_") ? store.readLatestHistory(binding.bindingId) : null;
+        const report = history ? retries(history) : cacheCandidates(store, binding.bindingId);
         const finding = report.rows.find(r => r.findingId === findingId && r.reviewable);
         if (report.reportId !== reportId || !finding || days !== undefined) throw new Error("CACHE_REVIEW_UNAVAILABLE");
         const record = store.reviews.record({ bindingId: binding.bindingId, reportId, provenance: finding.provenance,

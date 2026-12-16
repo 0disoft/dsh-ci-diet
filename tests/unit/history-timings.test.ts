@@ -247,3 +247,16 @@ test("scenario recomputes tied paths and sums matrix work separately", () => {
   assert.deepEqual(analyseHistoryTimings(history).byDefinition.get(workflowTimingKey(matrixWorkflow))?.matrix.get("build")?.spreads, [10]);
   assert.throws(() => simulate(history, path, "start", 101));
 });
+
+import { retries } from "../../src/core/rules/cd010.ts";
+test("retries separate observed work from comparable failure recoveries", () => {
+  const first = {...matrixJobs[0]!, conclusion:"failure"};
+  const second = {...matrixJobs[0]!, jobId:"999", attempt:2};
+  const run = {...baseline, attempt:2, jobs:[first,second,second]};
+  const result = retries(evidence([run]));
+  assert.equal(result.observedRetrySeconds,10);
+  assert.equal(result.rows[0]?.recoveredRuns.length,1);
+  assert.equal(result.rows[0]?.instabilityCandidate,false);
+  const other = retries(evidence([{...run,jobs:[first,{...second,labels:["macos"]}]}]));
+  assert.equal(other.rows[0]?.recoveredRuns.length,0);
+});

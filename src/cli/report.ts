@@ -1,3 +1,5 @@
+import { retries } from "../core/rules/cd010.ts";
+import { escapeHtml } from "../core/report/html.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { createLocalBinding } from "../core/scan/binding.ts";
@@ -21,6 +23,20 @@ export function reportCommand(io: CliRuntime, options: Options, locale: Locale):
   }
   const store = io.openStore(stateDir, locale, options.config.storage);
   const root = realpathSync.native(options.cwd);
+  if (options.focusRetries) {
+    const binding = store.reports.findReportBindingByRoot(root);
+    const history = binding && store.readLatestHistory(binding.bindingId);
+    if (!history) { io.writeErr("HISTORY_REQUIRED: ci-diet sync --network\n"); return EXIT_USAGE; }
+    const result = retries(history);
+    const lines = ["Observed retry work (not projected savings): " + result.observedRetrySeconds + "s",
+      "Unverified: " + result.unverifiedSeconds + "s · partial: " + result.partial,
+      ...result.rows.map(r => [r.workflowPath,r.job,r.attempts+" retries",r.retrySeconds+"s",r.recoveredRuns.length+" recovered runs"].join(" · "))];
+    const text = lines.join("\n").replace(/[\p{Cf}\p{Cc}]/gu,c => c === "\n" ? c : " ");
+    const body = options.json || options.format === "json" ? JSON.stringify(result,null,2) : options.format === "html"
+      ? '<!doctype html><meta charset="utf-8"><title>Retry work</title><pre>'+escapeHtml(text)+'</pre>' : text;
+    if (options.out) io.writeAtomically(options.out,body+"\n"); else io.writeOut(body+"\n");
+    return options.requireComplete && result.partial ? EXIT_INCOMPLETE : EXIT_OK;
+  }
   let report;
   if (options.report === null || options.report === "history" || options.report === "static") {
     const binding = store.reports.findReportBindingByRoot(root);

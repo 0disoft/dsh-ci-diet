@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.42.0 - Unreleased
+
+- Audit retry work and verified failure recoveries by job and runner
+
 ## 0.41.0 - Unreleased
 
 - Catalog advisory phases and preserve review continuity without inheriting decisions
