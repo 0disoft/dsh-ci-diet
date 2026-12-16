@@ -54,6 +54,7 @@ export function compareForecast(
       s.branch === scope.branch &&
       s.event === scope.event &&
       s.pullRequest === scope.pullRequest &&
+      s.baseBranch === scope.baseBranch &&
       graphs.length &&
       graphs.every((g) => g && timingTopologyKey(g) === s.topology),
   );

@@ -63,6 +63,7 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
     {
       topology: string;
       pullRequest: number | null;
+      baseBranch?: string;
       workflowHash: string;
       branch: string | null;
       event: string;
@@ -129,22 +130,20 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
     const workflowHash = run.definition!.sha256,
       branch = run.headBranch,
       event = run.event;
+    const proof = run.definitionEvidence;
+    const pull = event === "pull_request" && proof && proof.kind !== "commit" ? proof.pull : null;
     const scope = digestOf([
       workflowHash,
       branch,
       event,
-      run.pullRequestNumbers,
+      pull ? [pull.number, pull.baseBranch] : [],
       jobDigest,
       timingTopologyKey(v.timingGraph),
     ]);
     const group = groups.get(scope) ?? {
       topology: timingTopologyKey(v.timingGraph),
-      pullRequest:
-        event === "pull_request" &&
-        run.definitionEvidence &&
-        run.definitionEvidence.kind !== "commit"
-          ? run.definitionEvidence.pull.number
-          : null,
+      pullRequest: pull?.number ?? null,
+      ...(pull?.baseBranch == null ? {} : { baseBranch: pull.baseBranch }),
       workflowHash,
       branch,
       event,

@@ -279,3 +279,19 @@ test("critical runs distinguish a shorter matrix leg from a longest leg tied wit
   assert.equal(count("build 24"), 1);
   assert.equal(simulate(history, path, "build", 20).scenarios[0]?.criticalRuns, 1);
 });
+
+test("forecast groups use the PR base branch only for pull request events", () => {
+  const branchRun = { ...baseline, runId: "101", pullRequestNumbers: [42] };
+  const pushes = simulate(evidence([baseline, branchRun]), path, "start", 50);
+  assert.deepEqual(pushes.scenarios.map(s => s.samples), [2]);
+
+  const pullRun = (runId: string, baseBranch: string): HistoryRun => ({
+    ...branchRun, runId, event: "pull_request", headBranch: "feature",
+    definitionEvidence: {
+      kind: "identical-pr-parents", refs: ["b".repeat(40), baseline.headSha],
+      pull: { number: 42, baseBranch, baseSha: "b".repeat(40), headSha: baseline.headSha },
+    },
+  });
+  const pulls = simulate(evidence([pullRun("102", "main"), pullRun("103", "release")]), path, "start", 50);
+  assert.deepEqual(pulls.scenarios.map(s => [s.baseBranch, s.samples]), [["main", 1], ["release", 1]]);
+});

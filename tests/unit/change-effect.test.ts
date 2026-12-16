@@ -605,7 +605,8 @@ test("median confidence uses independent run counts, retains outliers and withho
   const scope = { event: "push" as const, branch: "main", pullRequest: null };
   const jobs = [{ workflowIdentity: "check", name: "check", labels: ["ubuntu-latest"], seconds: 0, steps: [] }];
   const graph = {ordered:[{key:"check",needs:[],legs:["check"]}]};
-  const compute = (n: number, duplicate = false, recent = 40, initial = 40) => {
+  const compute = (n: number, duplicate = false, recent = 40, initial = 40,
+    scope: import("../../src/core/analysis/change-transition.ts").SampleScope = { event: "push", branch: "main", pullRequest: null }) => {
     const phase = (before: boolean) => Array.from({ length: n }, (_, i) => {
       const id = (before ? 1 : 101) + i;
       const headSha = (duplicate ? "1" : id.toString(16)).padStart(40, "0");
@@ -647,6 +648,13 @@ test("median confidence uses independent run counts, retains outliers and withho
       targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15,
       recommended:{latency:{targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15},runner:{targets:[0],completionReductionSeconds:15,runnerReductionSeconds:15}}}]};
   assert.equal(compareForecast(forecast,change,full,["check"]).errorSeconds,5);
+  const pr = { event: "pull_request" as const, branch: "feature", pullRequest: 42, baseBranch: "main" };
+  const measured = compute(20, false, 40, 40, pr);
+  const main = { ...forecast.scenarios[0]!, ...pr };
+  const release = { ...main, baseBranch: "release", runnerReductionSeconds: 3 };
+  assert.equal(compareForecast({ ...forecast, scenarios: [release, main] }, change, measured, ["check"]).errorSeconds, 5);
+  assert.throws(() => compareForecast({ ...forecast, scenarios: [release] }, change, measured, ["check"]),
+    /FORECAST_ENVIRONMENT_MISMATCH/);
   assert.throws(()=>compareForecast({...forecast,generatedAt:change.updatedAt},change,full,["check"]));
   assert.throws(()=>compareForecast(forecast,change,full,["other"]));
   assert.equal(full.confidence.medianReductionInterval?.upperSeconds, 20);
