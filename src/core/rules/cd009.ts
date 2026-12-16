@@ -1,0 +1,60 @@
+import type { ChangeEffect } from "../analysis/change-effect.ts";
+import type { PatchStore } from "../patch/store.ts";
+import { digestOf } from "../../shared/cdj1.ts";
+import { findingIdFromFingerprint } from "../analysis/fingerprint.ts";
+import { isAnalyzable, type WorkflowDefinition } from "../workflow/model.ts";
+
+export const cd009 = { id: "CD009", version: "0.1.0", patch: false } as const;
+
+// A cache interval is not a runner-time confidence interval. Only flag
+// repeated observations; never project invoice savings or remove a cache.
+export function cacheVerdict(verified: boolean, before: number | null, after: number | null,
+  samples: number, warm: number, cold: number, cache: number | null, install: number | null) {
+  const delta = before === null || after === null ? null : before - after;
+  if (!verified || samples < 7 || delta === null) return { reason: "MEASURE_MORE", reductionSeconds: null };
+  const reason = delta < 0 ? "SLOWER_SUBTOTAL" : delta === 0 ? "NO_OBSERVED_GAIN"
+    : warm + cold >= 7 && warm / (warm + cold) < 0.2 ? "LOW_REUSE"
+    : cache !== null && install !== null && cache > install && cache >= 2 ? "CACHE_OVERHEAD" : "OBSERVED_GAIN";
+  return { reason, reductionSeconds: delta };
+}
+
+export function cacheReview(effect: ChangeEffect) {
+  return effect.cache.map(row => {
+    const { before, after } = row;
+    const verdict = cacheVerdict(effect.comparisonStatus === "verified-transition" && !effect.confidence.reason
+      && effect.confidence.environmentMatchRate === 1, before.medianTotalSeconds, after.medianTotalSeconds,
+      Math.min(before.samples, after.samples), after.warm.samples, after.cold.samples, after.medianCacheSeconds, after.medianInstallSeconds);
+    return { ...verdict, job: row.jobName, identity: row.jobIdentity, manager: row.manager, directory: row.directory,
+      before, after, states: row.states };
+  });
+}
+
+export function cacheCandidates(store: PatchStore, bindingId: string) {
+  const rows = store.changesForBinding(bindingId).flatMap(change => {
+    if (change.state !== "APPLIED") return [];
+    const measurement = store.readMeasurement(change.changeId, change);
+    if (!measurement) return [];
+    const plan = store.readPlan(change.planId)?.plan;
+    if (!plan || plan.payload.bindingId !== bindingId || plan.planDigest !== change.planDigest || !plan.payload.ruleIds.includes("CD006")) return [];
+    return cacheReview(measurement.effect).map(row => {
+      const fingerprint = digestOf([cd009, change.changeId, row.identity, row.directory, row.manager, row.reason]);
+      return { ...row, ruleId: cd009.id, ruleVersion: cd009.version, changeId: change.changeId, provenance: change.provenance,
+        workflowPath: change.workflowPath, workflowHash: change.after.hash, fingerprint,
+        findingId: findingIdFromFingerprint(fingerprint), reviewable: !["MEASURE_MORE", "OBSERVED_GAIN"].includes(row.reason) };
+    });
+  });
+  return { reportId: "cache_" + digestOf(JSON.stringify(rows)).slice(7,31), rows };
+}
+
+export function pipHints(workflow: WorkflowDefinition) {
+  if (!isAnalyzable(workflow)) return [];
+  return workflow.jobs.flatMap(job => {
+    const setups = job.steps.filter(step => /^actions\/setup-python@[^\s]+$/i.test(step.uses ?? ""));
+    const setup = setups[0];
+    if (setups.length !== 1 || !setup || setup.condition || setup.withEntries.some(e => e.key === "cache")
+      || job.steps.some(step => /^actions\/cache(?:\/|@)/i.test(step.uses ?? ""))) return [];
+    return job.steps.some(step => step.index > setup.index && !step.condition
+      && /^(?:python -m )?pip install -r requirements\.txt$/.test(step.run?.trim() ?? ""))
+      ? [{ workflowPath: workflow.path, job: job.key, manager: "pip", reason: "REVIEW_DOWNLOAD_CACHE" }] : [];
+  });
+}

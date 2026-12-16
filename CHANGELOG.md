@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.33.0 - Unreleased
+
+- Add offline CD009 cache reviews and conservative pip setup hints.
+
 ## 0.32.0 - Unreleased
 
 - Order CLI and DSH reviews by optimization goal and flag shared run evidence.

@@ -16,7 +16,7 @@ export type ReviewVerdict = FindingEvaluation["verdict"];
 
 export interface FindingReviewRecord {
   readonly reportId: string;
-  readonly ruleId: RuleId;
+  readonly ruleId: RuleId | "CD009";
   readonly workflowPath: string;
   readonly workflowHash: string;
   readonly evaluation: FindingEvaluation;
@@ -37,7 +37,7 @@ interface ReviewStoreIO {
 
 function assertRecord(row: FindingReviewRecord, bindingId: string): void {
   assertValidDocument("FindingEvaluation", row.evaluation);
-  if (typeof row.reportId !== "string" || !ID_PATTERN.test(row.reportId) || !RULE_IDS.includes(row.ruleId) || typeof row.workflowPath !== "string"
+  if (typeof row.reportId !== "string" || !ID_PATTERN.test(row.reportId) || (row.ruleId !== "CD009" && !RULE_IDS.includes(row.ruleId)) || typeof row.workflowPath !== "string"
     || typeof row.workflowHash !== "string" || !HASH.test(row.workflowHash) || row.evaluation.bindingId !== bindingId
     || row.evaluation.reason.trim() === "" || row.evaluation.reason.length > REVIEW_REASON_MAX) throw new Error("INVALID_REVIEW_RECORD");
   const suppression = row.suppression;
@@ -76,7 +76,7 @@ export class FindingReviewStore {
     readonly bindingId: string;
     readonly reportId: string;
     readonly provenance: FindingEvaluation["provenance"];
-    readonly finding: Finding;
+    readonly finding: Finding | (Pick<Finding, "findingId" | "fingerprint" | "workflowPath" | "workflowHash"> & { ruleId: "CD009" });
     readonly verdict: ReviewVerdict;
     readonly reason: string;
     readonly now: Date;

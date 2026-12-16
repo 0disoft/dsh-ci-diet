@@ -1,3 +1,6 @@
+import { cacheCandidates, pipHints } from "../core/rules/cd009.ts";
+import { discoverWorkflows } from "../core/scan/discover.ts";
+import { parseWorkflow } from "../core/workflow/parse.ts";
 import { parseGoal } from "../shared/goals.ts";
 import { prioritize } from "../core/analysis/priorities.ts";
 import { resolve } from "node:path";
@@ -12,7 +15,7 @@ import { ID_PATTERN } from "../core/support/store-files.ts";
 import { type CliContext, writeCommandError, workspacePaths } from "./context.ts";
 
 const HELP = [
-  "Usage: ci-diet review <list|history|quality|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
+  "Usage: ci-diet review <list|history|quality|cache|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
   "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
   "         --reason <text> [--suppress-days <1–365>]",
@@ -28,7 +31,7 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
   try {
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) { context.stdout.write(HELP); return 0; }
     const action = argv[0];
-    if (action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
+    if (action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
       : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
@@ -45,12 +48,31 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     const output = (value: unknown, lines: readonly string[]) => context.stdout.write(options.has("--json")
       ? JSON.stringify(value, null, 2) + "\n" : lines.join("\n") + "\n");
 
+    if (action === "cache") {
+      const report = cacheCandidates(store, binding.bindingId);
+      const hints = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes }).workflows
+        .flatMap(file => pipHints(parseWorkflow(file.path, file.text)));
+      const rows = report.rows.map(row => ({ ...row, verdict: latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" }));
+      output({ ...report, rows, hints }, [report.reportId + " · CD009 · " + rows.length + " measured jobs",
+        ...rows.map(r => printable([r.findingId, r.job, r.reason, r.reductionSeconds === null ? "?" : r.reductionSeconds + "s", r.verdict].join(" · "))),
+        ...hints.map(r => printable([r.workflowPath, r.job, r.manager, r.reason].join(" · ")))]);
+      return 0;
+    }
     if (action === "record") {
       const reportId = options.get("--report"), findingId = options.get("--finding"), reason = options.get("--reason");
       const verdict = REVIEW_VERDICTS.find((candidate) => candidate === options.get("--verdict"));
       if (reportId === undefined || !ID_PATTERN.test(reportId) || findingId === undefined || !ID_PATTERN.test(findingId)
         || reason === undefined || verdict === undefined) throw new Error("REVIEW_REPORT_FINDING_VERDICT_AND_REASON_REQUIRED");
       const days = options.get("--suppress-days");
+      if (reportId.startsWith("cache_")) {
+        const report = cacheCandidates(store, binding.bindingId);
+        const finding = report.rows.find(r => r.findingId === findingId && r.reviewable);
+        if (report.reportId !== reportId || !finding || days !== undefined) throw new Error("CACHE_REVIEW_UNAVAILABLE");
+        const record = store.reviews.record({ bindingId: binding.bindingId, reportId, provenance: finding.provenance,
+          finding, verdict, reason, now, source: "human-cli" });
+        output(record, ["Recorded " + verdict + " for " + findingId]);
+        return 0;
+      }
       if (days !== undefined && !/^[1-9][0-9]{0,2}$/.test(days)) throw new Error("INVALID_SUPPRESSION_DAYS");
       const report = reportId.startsWith("quality_") ? reviewRuleQuality(store, binding, config, latest)?.view
         : currentFindingReports(store, binding.bindingId).find((entry) => entry.reportId === reportId);

@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cacheVerdict, pipHints } from "../../src/core/rules/cd009.ts";
+import { parseWorkflow } from "../../src/core/workflow/parse.ts";
+test("cache verdict requires verified data and excludes unknown states from hit rate", () => {
+  assert.equal(cacheVerdict(false, 3, 8, 8, 0, 8, 2, 1).reason, "MEASURE_MORE");
+  assert.equal(cacheVerdict(true, 3, 8, 7, 0, 0, 2, 1).reductionSeconds, -5);
+  assert.equal(cacheVerdict(true, 8, 3, 7, 0, 0, 0, 1).reason, "OBSERVED_GAIN");
+  assert.equal(cacheVerdict(true, 8, 3, 7, 0, 7, 0, 1).reason, "LOW_REUSE");
+});
+test("pip hints only target an unconfigured setup preceding a literal install", () => {
+  const yaml = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/setup-python@v5\n      - run: pip install -r requirements.txt\n";
+  assert.equal(pipHints(parseWorkflow("ci.yml", yaml)).length, 1);
+  assert.equal(pipHints(parseWorkflow("ci.yml", yaml.replace("@v5", "@v5\n        with:\n          cache: pip"))).length, 0);
+});
