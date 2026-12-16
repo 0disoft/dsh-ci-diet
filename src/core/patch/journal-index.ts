@@ -18,6 +18,23 @@ function groupByBinding(entries: readonly Entry[]): Group[] {
   return Array.from(groups, ([bindingId, ids]) => ({ bindingId, ids }));
 }
 
+// Only decode the selected binding on reads. IDs cannot contain ':' or ','.
+// Store epoch milliseconds once per entry, without repeating binding IDs.
+function encode(group: Group) {
+  return group.bindingId + "," + group.ids.map(row => Date.parse(row.at) + ":" + row.id).join(",");
+}
+
+function decode(value: string): Group {
+  const [bindingId, ...entries] = value.split(",");
+  if (!bindingId || !ID_PATTERN.test(bindingId) || !entries.length) throw new Error("INVALID_GROUP");
+  const ids = entries.map(pair => {
+    const match = /^(-?\d{1,16}):([A-Za-z0-9_-]+)$/.exec(pair);
+    if (!match) throw new Error("INVALID_LOCATION");
+    return { bindingId, id: match[2]!, at: new Date(Number(match[1])).toISOString() };
+  });
+  return { bindingId, ids };
+}
+
 /** Locations only. Approval and recovery always use the authoritative journal. */
 export class JournalIndex {
   private readonly cache: ReportIndex;
@@ -28,19 +45,18 @@ export class JournalIndex {
     this.cache = new ReportIndex(root, write);
   }
 
-  private read(kind: Kind) {
+  private read(kind: Kind, bindingId?: string) {
     const stored = this.cache.read<string>("journal-" + kind, [join(this.root, kind)]);
-    if (!stored) return null;
-    let groups: Group[];
+    if (!stored || !stored.every(row => typeof row === "string" && /^[A-Za-z0-9_-]+,/.test(row))) return null;
     try {
-      groups = stored.map(value => JSON.parse(value) as Group);
+      if (!bindingId) return stored.map(decode);
+      const prefix = bindingId + ",";
+      return stored.filter(row => row.startsWith(prefix)).map(decode);
     } catch { return null; }
-    return groups?.every(group => typeof group?.bindingId === "string" && Array.isArray(group.ids)
-      && group.ids.every(row => row?.bindingId === group.bindingId && typeof row.id === "string" && ID_PATTERN.test(row.id) && typeof row.at === "string" && Number.isFinite(Date.parse(row.at)))) ? groups : null;
   }
 
   page<T>(kind: Kind, bindingId: string, after: string | undefined, locate: (item: T) => Entry, read: (id: string) => T | null) {
-    const groups = this.read(kind);
+    const groups = this.read(kind, bindingId);
     if (!groups) return null;
     const rows = groups.find(group => group.bindingId === bindingId)?.ids ?? [];
     const page = reviewPage(rows, row => [row.at, row.id], after);
@@ -49,14 +65,14 @@ export class JournalIndex {
       const item = read(row.id);
       if (item === null) return null;
       const actual = locate(item);
-      if (actual.id !== row.id || actual.bindingId !== bindingId || actual.at !== row.at) return null;
+      if (actual.id !== row.id || actual.bindingId !== bindingId || Date.parse(actual.at) !== Date.parse(row.at)) return null;
       items.push(item);
     }
     return { items, count: rows.length, next: page.next };
   }
 
   list<T>(kind: Kind, bindingId: string, scan: () => T[], locate: (item: T) => Entry, read: (id: string) => T | null): T[] {
-    const groups = this.read(kind);
+    const groups = this.read(kind, bindingId);
     if (groups !== null) {
       const ids = groups.find(group => group.bindingId === bindingId)?.ids ?? [];
       const items: T[] = [];
@@ -72,7 +88,7 @@ export class JournalIndex {
     let all: T[] = [];
     this.cache.rebuild("journal-" + kind, [join(this.root, kind)], () => {
       all = scan();
-      return groupByBinding(all.map(locate)).map(group => JSON.stringify(group));
+      return groupByBinding(all.map(locate)).map(encode);
     });
     return all.filter(item => locate(item).bindingId === bindingId);
   }
@@ -89,7 +105,7 @@ export class JournalIndex {
         if (target) target.ids.push(entry);
         else groups.push({ bindingId: entry.bindingId, ids: [entry] });
       }
-      this.cache.save("journal-" + kind, [join(this.root, kind)], groups.filter(group => group.ids.length > 0).map(group => JSON.stringify(group)));
+      this.cache.save("journal-" + kind, [join(this.root, kind)], groups.filter(group => group.ids.length > 0).map(encode));
     } catch {
       // An unreadable sibling cannot roll back an already committed write.
     }

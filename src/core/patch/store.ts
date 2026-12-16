@@ -22,6 +22,7 @@ export { StoreCorruptionError } from "../support/store-files.ts";
 export type { HistoryEvidence, StoredHistoryCandidate } from "../report/store.ts";
 
 export interface PlanMeta {
+  readonly patchVersions?: Readonly<Record<string, string>>;
   readonly coverageWriteAllowed: boolean;
   readonly reportId: string | null;
   readonly finding?: FindingOrigin;

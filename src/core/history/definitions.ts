@@ -34,4 +34,3 @@ export function cachedWorkflowParser(): typeof parseWorkflow {
     return definition;
   };
 }
-

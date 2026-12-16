@@ -157,7 +157,7 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
     for (const [phase, chosen] of [["before", before], ["after", after]] as const) {
       const ids = new Set(chosen.map(({ id }) => id));
       for (const run of cohort[phase]) if (cohort !== selected || !ids.has(run.id)) {
-        exclude(String(run.id), phase, cohort === selected ? "SAMPLE_LIMIT"
+        exclude(String(run.id), phase, cohort === selected ? (chosen.some(r => r.headSha === run.headSha) ? "DUPLICATE_COMMIT" : "SAMPLE_LIMIT")
           : selected === undefined ? "NO_MATCHING_SUCCESSFUL_COHORT" : "DIFFERENT_RUN_OR_JOB_SCOPE");
       }
     }

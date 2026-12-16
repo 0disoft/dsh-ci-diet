@@ -30,4 +30,3 @@ export function parseSnapshotPointer(text: string, bindingId: string): SnapshotP
       generatedAt: record.generatedAt,
     };
   }
-

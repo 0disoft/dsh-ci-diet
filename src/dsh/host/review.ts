@@ -15,7 +15,7 @@ import { PatchStore, StoreCorruptionError, type StoredPlan } from "../../core/pa
 import { approvePlan } from "../../core/patch/approval.ts";
 import { applyPlan, revertChange } from "../../core/patch/apply.ts";
 import { renderEditDiff } from "../../core/patch/diff.ts";
-import { claimsFromTokens, isPatchRule } from "../../core/patch/eligibility.ts";
+import { claimsFromTokens, compatiblePatchVersions, isPatchRule } from "../../core/patch/eligibility.ts";
 import { findingTarget } from "../../core/patch/target.ts";
 import { prepareWorkspacePlan, savePreparedPlan } from "../../core/patch/workspace-plan.ts";
 import { cd005Recommendations } from "../../core/rules/cd005.ts";
@@ -166,7 +166,7 @@ export class ReviewService {
     if (now.getTime() >= Date.parse(plan.payload.expiresAt)) blockers.push("PLAN_EXPIRED");
     if (!meta.coverageWriteAllowed) blockers.push("COVERAGE_INSUFFICIENT_FOR_WRITE");
     if (plan.provenance !== "observed") blockers.push("SYNTHETIC_PLAN");
-    if (plan.payload.ruleIds.some((id) => !settings.engine.config.apply.allowedRules.includes(id))) blockers.push("RULE_NOT_ALLOWED");
+    if (!compatiblePatchVersions(plan.payload.ruleIds, meta.patchVersions) || plan.payload.ruleIds.some((id) => !settings.engine.config.apply.allowedRules.includes(id))) blockers.push("RULE_NOT_ALLOWED");
     if ((usedPlans ?? new Set(store.changesForBinding(plan.payload.bindingId).filter((change) => change.state !== "NOT_APPLIED").map((change) => change.planId))).has(plan.planId)) blockers.push("PLAN_ALREADY_USED");
     const nonce = plan.status.state === "approved" ? store.readNonce(plan.planId) : null;
     const approvalExpiresAt = nonce === null ? null : new Date(Date.parse(nonce.createdAt)

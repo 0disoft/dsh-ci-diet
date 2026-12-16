@@ -13,3 +13,10 @@ test("pip hints only target an unconfigured setup preceding a literal install", 
   assert.equal(pipHints(parseWorkflow("ci.yml", yaml)).length, 1);
   assert.equal(pipHints(parseWorkflow("ci.yml", yaml.replace("@v5", "@v5\n        with:\n          cache: pip"))).length, 0);
 });
+
+import { matchesCacheTarget } from "../../src/core/rules/cd009.ts";
+test("cache reviews exclude untouched jobs and accept matching matrix legs", () => {
+  assert.equal(matchesCacheTarget("test-old", ["test"]), false);
+  assert.equal(matchesCacheTarget("test:sha256:" + "a".repeat(64), ["test"]), true);
+  assert.equal(matchesCacheTarget("lint", ["test"]), false);
+});

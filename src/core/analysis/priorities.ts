@@ -39,7 +39,10 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     const recurrence = 1 + Math.min(4, (runs ?? 1) - 1) * 0.1;
     const score = seconds !== null && seconds > 0 && Number.isFinite(seconds) && !blocked
       ? seconds * recurrence * evidence * (risk === "elevated" ? 0.75 : 1) * (patch ? 1 : 0.8) : null;
-    const priority = { sharedRuns: affected(finding).filter(ref => overlaps.get(ref)! > 1), seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
+    const { criticalRuns, evaluatedRuns } = finding.message?.params ?? {};
+    const criticalShare = ruleId === "CD004" && typeof criticalRuns === "number" && typeof evaluatedRuns === "number"
+      && evaluatedRuns > 0 ? criticalRuns / evaluatedRuns : null;
+    const priority = { criticalShare, sharedRuns: affected(finding).filter(ref => overlaps.get(ref)! > 1), seconds, runs, level, evidenceLevel, risk, patchability, blockers, score,
       reason: blocked ? "blocked" : score === null ? "unquantified" : "ranked" };
     return { finding, priority };
   }).sort((a, b) => tier(goal, b.finding.ruleId, b.priority) - tier(goal, a.finding.ruleId, a.priority)

@@ -129,6 +129,10 @@ try {
   const scanned = validateOutput(json(["scan", "--rules", "CD006", "--contract", "v1"]), "report", "full");
   assert.equal(json(["doctor", "--json"]).checks.find(check => check.name === "reports")?.detail, "static");
   assert.equal(json(["review", "list", "--json"]).reports[0].findings[0].priority.reason, "unquantified");
+  assert.equal(json(["review", "dashboard", "--json"]).counts.candidates, 1);
+  assert.equal(json(["review", "list", "--goal", "quick-wins", "--json"]).reports[0].findings[0].ruleId, "CD006");
+  assert.deepEqual(json(["review", "cache", "--json"]).rows, []);
+  checks.push("offline dashboard, goal ranking and cache review");
   assert.ok(scanned.findings.some(({ workflowPath: file }) => file === workflowPath));
   const reportSummary = json(["report", "--report", "static", "--contract", "summary-v1"]);
   assert.equal(validateOutput(reportSummary, "report", "summary").findings.CD006, 1);

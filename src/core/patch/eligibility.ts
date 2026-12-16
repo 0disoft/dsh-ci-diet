@@ -11,6 +11,11 @@ export { POLICY_MAX_AGE_SECONDS } from "../policy/constants.ts";
 export { PATCH_RULES };
 export type PatchRule = (typeof PATCH_RULES)[number];
 
+// Plans predating per-rule metadata all used the initial patch algorithm.
+export function compatiblePatchVersions(ids: readonly PatchRule[], versions?: Readonly<Record<string, string>>) {
+  return ids.every(id => (versions === undefined ? "0.1.0" : versions?.[id]) === RULE_METADATA[id].patch.version);
+}
+
 export function policyKindForRule(rule: PatchRule): PolicySnapshot["kind"] | null {
   return RULE_METADATA[rule].patch.policy;
 }

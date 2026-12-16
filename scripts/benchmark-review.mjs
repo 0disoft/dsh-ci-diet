@@ -12,7 +12,7 @@ const total = Number(process.argv[2] ?? 10000);
 if (![100, 1000, 10000].includes(total)) throw new Error("Choose 100, 1000 or 10000");
 const size = Math.min(200, total);
 const count = total / size;
-const Baseline = ReviewService;
+
 const temp = mkdtempSync(join(tmpdir(), "ci-diet-review-bench-"));
 try {
   const stateDir = join(temp, "state");
@@ -39,27 +39,32 @@ try {
       else writeFileSync(join(stateDir, "changes", change.changeId + ".json"), JSON.stringify(change));
     }
   }
-  const run = async (Service, compact, index) => {
-    const service = new Service(() => roots[index % roots.length], settings);
+  let reads = 0;
+  const read = PatchStore.prototype.readChange;
+  PatchStore.prototype.readChange = function (...args) { reads++; return read.apply(this, args); };
+  const run = async (compact, index) => {
+    reads = 0;
+    const service = new ReviewService(() => roots[index % roots.length], settings);
     const start = performance.now();
     const view = await service.execute({ sessionId: "bench", action: "load", ...(compact ? { compact } : {}) },
       "browser", new AbortController().signal);
     const elapsed = performance.now() - start;
     assert.equal(view.changes.length, compact ? 10 : size);
     if (compact) assert.equal(view.pages.changeCount, size);
+    assert.equal(reads, compact ? 10 : size);
     return elapsed;
   };
-  await run(Baseline, false, 0);
-  await run(ReviewService, true, 0);
+  await run(false, 0);
+  await run(true, 0);
   const before = [], after = [];
   for (let i = 0; i < Math.max(20, roots.length); i++) {
-    if (i % 2 === 0) before.push(await run(Baseline, false, i));
-    after.push(await run(ReviewService, true, i));
-    if (i % 2 !== 0) before.push(await run(Baseline, false, i));
+    if (i % 2 === 0) before.push(await run(false, i));
+    after.push(await run(true, i));
+    if (i % 2 !== 0) before.push(await run(false, i));
   }
   const p95 = times => times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
   const baselineMs = p95(before), compactMs = p95(after);
-  console.log({ workspaces: roots.length, changes: total, p50Full: before[Math.floor(before.length / 2)], p50Compact: after[Math.floor(after.length / 2)], baselineMs, compactMs, reductionPercent: 100 * (1 - compactMs / baselineMs) });
+  console.log({ workspaces: roots.length, fullReads: size, compactReads: 10, changes: total, p50Full: before[Math.floor(before.length / 2)], p50Compact: after[Math.floor(after.length / 2)], baselineMs, compactMs, reductionPercent: 100 * (1 - compactMs / baselineMs) });
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

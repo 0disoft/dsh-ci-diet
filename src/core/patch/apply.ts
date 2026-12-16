@@ -13,7 +13,7 @@ import { buildPolicySnapshots } from "./plan.ts";
 import { downloadCacheTargets } from "../rules/cache-targets.ts";
 import { concurrencyGroup, planNpmCacheEdit, semanticCheck } from "./edits.ts";
 import { semanticProblems } from "./semantic.ts";
-import type { PatchRule } from "./eligibility.ts";
+import { compatiblePatchVersions, type PatchRule } from "./eligibility.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
 import { rootIdentityHash } from "../scan/binding.ts";
 import { collectDependencies } from "./dependencies.ts";
@@ -380,7 +380,7 @@ async function inspectApply(
   const denied = options.allowedRules === undefined
     ? []
     : plan.payload.ruleIds.filter((ruleId) => !options.allowedRules?.includes(ruleId as PatchRule));
-  if (denied.length > 0) {
+  if (denied.length > 0 || !compatiblePatchVersions(plan.payload.ruleIds, stored.meta.patchVersions)) {
     const reasons: readonly ApplyReasonCode[] = ["RULE_NOT_ALLOWED"];
     const warnings = options.store.appendSummaryEvent({ type: "apply_refused", planId: plan.planId, reasons }, options.now);
     return { kind: "refused", result: { state: "not_applied", reasons, change: null, resultText: null, ...(warnings.length > 0 ? { warnings } : {}) } };

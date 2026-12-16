@@ -1,3 +1,4 @@
+import { jobKeyOf } from "../workflow/edit-path.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { digestOf } from "../../shared/cdj1.ts";
@@ -29,6 +30,11 @@ export function cacheReview(effect: ChangeEffect) {
   });
 }
 
+export function matchesCacheTarget(identity: string, keys: readonly string[]) {
+  return keys.some(key => identity === key || (identity.startsWith(key + ":") &&
+    /^sha256:[a-f0-9]{64}$/.test(identity.slice(key.length + 1))));
+}
+
 export function cacheCandidates(store: PatchStore, bindingId: string) {
   const rows = store.changesForBinding(bindingId).flatMap(change => {
     if (change.state !== "APPLIED") return [];
@@ -36,7 +42,8 @@ export function cacheCandidates(store: PatchStore, bindingId: string) {
     if (!measurement) return [];
     const plan = store.readPlan(change.planId)?.plan;
     if (!plan || plan.payload.bindingId !== bindingId || plan.planDigest !== change.planDigest || !plan.payload.ruleIds.includes("CD006")) return [];
-    return cacheReview(measurement.effect).map(row => {
+    const keys = plan.payload.edits.filter(e => e.ruleId === "CD006").map(jobKeyOf).filter((key): key is string => !!key);
+    return cacheReview(measurement.effect).filter(row => matchesCacheTarget(row.identity, keys)).map(row => {
       const fingerprint = digestOf([cd009, change.changeId, row.identity, row.directory, row.manager, row.reason]);
       return { ...row, ruleId: cd009.id, ruleVersion: cd009.version, changeId: change.changeId, provenance: change.provenance,
         workflowPath: change.workflowPath, workflowHash: change.after.hash, fingerprint,

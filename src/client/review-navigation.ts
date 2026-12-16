@@ -37,6 +37,7 @@ export function filtered<T>(items: readonly T[], fields: (item: T) => Query, que
 
 export interface Priority {
   sharedRuns?: string[];
+  criticalShare?: number | null;
   score: number | null;
   seconds: number | null;
   runs: number | null;

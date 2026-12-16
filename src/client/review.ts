@@ -254,6 +254,7 @@ function normalizeReport(value: unknown): ReviewReport | null {
         } : null;
         return [{
           priority: p ? {
+            criticalShare: typeof p.criticalShare === "number" ? p.criticalShare : null,
             sharedRuns: Array.isArray(p.sharedRuns) ? p.sharedRuns.filter((v): v is string => typeof v === "string") : [],
             seconds: typeof p.seconds === "number" ? p.seconds : null,
             score: typeof p.score === "number" ? p.score : null,

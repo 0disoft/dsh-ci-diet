@@ -8,10 +8,10 @@ export function parseGoal(value?: string): Goal {
 }
 
 // Ordinal groups only. Never add scores or compare seconds and bytes.
-export function tier(goal: Goal, id: string, priority?: { risk: string; patchability: string; seconds: number | null } | null) {
+export function tier(goal: Goal, id: string, priority?: { criticalShare?: number | null; risk: string; patchability: string; seconds: number | null } | null) {
   if (goal === "cost") return 0;
   if (goal === "storage") return id === "CD008" ? 2 : 0;
-  if (goal === "latency") return id === "CD004" ? 3 : id === "CD006" ? 2 : id === "CD005" ? 1 : 0;
+  if (goal === "latency") return id === "CD004" ? 3 + (priority?.criticalShare ?? 0) : id === "CD006" ? 2 : id === "CD005" ? 1 : 0;
   if (priority?.risk !== "standard" || priority.patchability !== "eligible") return 0;
   return priority.seconds === null ? 1 : 2;
 }

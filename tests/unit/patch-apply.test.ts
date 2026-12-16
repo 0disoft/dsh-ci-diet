@@ -1627,3 +1627,15 @@ test("digest follows a moved cache step and declines ambiguous matches", () => {
   assert.equal(check("      - run: npm ci\n"), "removed");
   assert.equal(check(setup + setup), "unknown");
 });
+
+test("a changed patch algorithm requires a fresh preview even after approval", async t => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  f.store.savePlan(f.plan, { coverageWriteAllowed: true, reportId: null, patchVersions: { CD001: "9.9.9" } });
+  approvePlan({ store: f.store, planId: f.plan.planId, confirmation: approvalConfirmation(f.plan),
+    subjectId: "tester", channel: "human-cli", now: f.now });
+  const result = await applyPlan({ store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" });
+  assert.equal(result.state, "not_applied");
+  assert.deepEqual(result.reasons, ["RULE_NOT_ALLOWED"]);
+  assert.equal(readFileSync(f.file, "utf8"), f.text);
+});

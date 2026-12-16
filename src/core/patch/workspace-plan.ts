@@ -4,6 +4,7 @@ import { createLocalBinding } from "../scan/binding.ts";
 import { discoverWorkflows } from "../scan/discover.ts";
 import { runStaticScan } from "../scan/scan.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
+import { RULE_METADATA } from "../rules/registry.ts";
 import type { PatchRule } from "./eligibility.ts";
 import { buildRequestedPlan, type RequestedPlanResult } from "./request-plan.ts";
 import type { PatchStore } from "./store.ts";
@@ -98,5 +99,6 @@ export function prepareWorkspacePlan(store: Pick<PatchStore, "findBindingByRoot"
 export function savePreparedPlan(store: Pick<PatchStore, "saveBinding" | "saveAttestation" | "savePlanIfAbsent">, prepared: Extract<WorkspacePlanResult, { ok: true }>) {
   if (prepared.reportId === null) store.saveBinding(prepared.binding);
   store.saveAttestation(prepared.attestation);
-  return store.savePlanIfAbsent(prepared.plan, { coverageWriteAllowed: true, reportId: prepared.reportId, finding: prepared.finding });
+  const patchVersions = Object.fromEntries(prepared.plan.payload.ruleIds.map(id => [id, RULE_METADATA[id].patch.version]));
+  return store.savePlanIfAbsent(prepared.plan, { patchVersions, coverageWriteAllowed: true, reportId: prepared.reportId, finding: prepared.finding });
 }

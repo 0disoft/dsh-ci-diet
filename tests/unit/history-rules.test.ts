@@ -6,7 +6,7 @@ import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
 import { latestEvaluations } from "../../src/core/review/findings.ts";
 import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../../src/core/review/portfolio-quality.ts";
-import { RULE_VERSION } from "../../src/core/version.ts";
+import { RULE_METADATA } from "../../src/core/rules/registry.ts";
 import { reviewRuleQuality } from "../../src/core/review/quality.ts";
 import { createLocalBinding } from "../../src/core/scan/binding.ts";
 import { ReviewService } from "../../src/dsh/host/review.ts";
@@ -799,7 +799,7 @@ test("CD002 measures successful repeats separately from savings and splits disti
 test("portfolio gates count distinct decisions within a single rule version", () => {
   const rows = Array.from({ length: 30 }, (_, i): QualityCandidate => ({
     repositoryId: String(i % 5), repository: "owner/repo" + (i % 5), fingerprint: String(i),
-    ruleId: "CD003", ruleVersion: RULE_VERSION, verdict: i < 3 ? "false_positive" : "valid",
+    ruleId: "CD003", ruleVersion: RULE_METADATA.CD003.version, verdict: i < 3 ? "false_positive" : "valid",
   }));
   const first = rows[0]!;
   const result = portfolioQuality([...rows, first, { ...first, ruleVersion: "old" },

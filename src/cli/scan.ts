@@ -56,6 +56,9 @@ export function scan(io: CliRuntime, options: Options, locale: Locale): number {
     lines.push(t("cli.scan.summary", { findings: report.findings.length }));
   }
   if (skipped.length > 0) lines.push(t("cli.scan.incomplete"));
+  if (options.command === "analyze") {
+    for (const file of skipped.slice(0, 10)) lines.push(file.reason + " · " + JSON.stringify(file.path));
+  }
   lines.push(t("cli.scan.staticNote"));
   if (options.out !== null) lines.push(t("cli.scan.written", { path: resolve(io.context.cwd, options.out) }));
 
