@@ -7,11 +7,12 @@ import { criticalWork, timingGraphOf } from "./critical-work.ts";
 import { isAnalyzable, type WorkflowDefinition } from "../workflow/model.ts";
 type Unavailable = { readonly reason: string };
 type Timing = number | Unavailable;
-type PathWork = { readonly millis: number; readonly jobs: readonly string[] } | Unavailable;
+
 export type TimingMetric = "queueSeconds" | "executionSpanSeconds" | "criticalPathWorkSeconds";
 
 interface WorkflowPaths {
   runs: number;
+  readonly matrix: Map<string, { spreads: number[]; work: number[] }>;
   readonly occurrences: Map<string, number>;
 }
 
@@ -30,7 +31,7 @@ function issueReason({ reason, workflowPath, jobKey, callerKey }: AttributionIss
     + workflowPath + (jobKey === undefined ? "" : "#jobs." + jobKey) + ")";
 }
 
-function criticalPath(run: HistoryRun, jobs: readonly HistoryJob[]): PathWork {
+export function criticalPath(run: HistoryRun, jobs: readonly HistoryJob[]) {
   const definition = run.definition;
   if (definition === null || run.definitionResolution !== "resolved" || run.definitionEvidence === undefined || !isAnalyzable(definition)) {
     return { reason: "UNVERIFIED_WORKFLOW_DEFINITION" };
@@ -45,8 +46,9 @@ function criticalPath(run: HistoryRun, jobs: readonly HistoryJob[]): PathWork {
     durations.set(match.instance.key, job.durationMillis);
   }
   if (durations.size !== instanceCount) return { reason: "MISSING_JOB_INSTANCES" };
-  const path = criticalWork(timingGraphOf(graph), durations);
-  return path === null ? { reason: "INVALID_JOB_GRAPH" } : { millis: path.duration, jobs: path.groups };
+  const timingGraph = timingGraphOf(graph);
+  const path = criticalWork(timingGraph, durations);
+  return path === null ? { reason: "INVALID_JOB_GRAPH" } : { millis: path.duration, jobs: path.groups, timingGraph, durations, attributions };
 }
 
 function summarise(values: readonly Timing[], total: number, measurement: string, includeExclusions = false) {
@@ -86,14 +88,22 @@ export function analyseHistoryTimings(history: HistoryBundle): HistoryTimings {
       : ends.reduce<number>((last, end) => Math.max(last, end ?? 0), 0));
 
     const path = criticalPath(run, jobs);
-    if ("reason" in path) {
-      paths.push(path);
+    if (path.reason !== undefined) {
+      paths.push({ reason: path.reason });
       continue;
     }
     paths.push(path.millis);
     const key = workflowTimingKey(run.definition!);
-    const counts = byDefinition.get(key) ?? { runs: 0, occurrences: new Map<string, number>() };
+    const counts = byDefinition.get(key) ?? { runs: 0, matrix: new Map<string, { spreads: number[]; work: number[] }>(), occurrences: new Map<string, number>() };
     counts.runs++;
+    for (const group of path.timingGraph.ordered) {
+      if (group.legs.length < 2 || !group.legs.every(leg => typeof leg === "string")) continue;
+      const values = group.legs.map(leg => path.durations.get(leg as string)!);
+      const entry = counts.matrix.get(group.key) ?? { spreads: [], work: [] };
+      entry.spreads.push((Math.max(...values) - Math.min(...values)) / 1000);
+      entry.work.push(values.reduce((sum,n) => sum + n, 0) / 1000);
+      counts.matrix.set(group.key, entry);
+    }
     for (const job of path.jobs) counts.occurrences.set(job, (counts.occurrences.get(job) ?? 0) + 1);
     byDefinition.set(key, counts);
   }

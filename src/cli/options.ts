@@ -345,12 +345,12 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   };
 }
 
-export function actionOptions(argv: readonly string[], allowed: readonly string[], command: "billing" | "review") {
+export function actionOptions(argv: readonly string[], allowed: readonly string[], command: "billing" | "review" | "simulate") {
   const options = new Map<string, string>();
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i]!;
     if (!allowed.includes(flag) || options.has(flag)) {
-      throw new Error((command === "billing" ? "BILLING_INVALID_OPTION:" : "INVALID_REVIEW_OPTION:") + flag);
+      throw new Error((command === "billing" ? "BILLING_INVALID_OPTION:" : "INVALID_" + command.toUpperCase() + "_OPTION:") + flag);
     }
     if (flag === "--json" || flag === "--show-hidden") {
       options.set(flag, "true");

@@ -1,3 +1,4 @@
+import { median } from "../savings/median.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { workflowTimingKey } from "../analysis/history-timings.ts";
@@ -61,6 +62,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
       const countText = combinationCount === null ? "an unknown number of" : String(combinationCount);
       const shape = describeMatrix(matrix);
       const criticalRuns = timing?.occurrences.get(job.key) ?? 0;
+      const observed = timing?.matrix?.get(job.key);
       const pathNote = timing === undefined ? "" : " This job was on a longest work path in " + criticalRuns + "/" + timing.runs + " verified first attempts.";
       findings.push(
         buildFinding({
@@ -89,6 +91,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
               job: job.key,
               ...(combinationCount === null ? {} : { count: combinationCount }),
               ...(combinationCount === null || shape === "" ? {} : { shape }),
+              ...(observed ? { spread: String(median(observed.spreads)), runnerWork: String(median(observed.work)) } : {}),
               ...(timing === undefined ? {} : { criticalRuns, evaluatedRuns: timing.runs }),
             },
           },

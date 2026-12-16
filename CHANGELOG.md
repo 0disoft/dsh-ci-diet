@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.34.0 - Unreleased
+
+- Simulate verified job reductions and report observed matrix spread.
+
 ## 0.33.0 - Unreleased
 
 - Add offline CD009 cache reviews and conservative pip setup hints.

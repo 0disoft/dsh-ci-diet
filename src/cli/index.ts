@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { simulateCommand } from "./simulate.ts";
 import { digestCommand } from "./digest.ts";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,7 @@ export type { CliContext, CliOutput } from "./context.ts";
 export async function executeCli(argv: readonly string[], overrides: Partial<CliContext> = {}): Promise<number> {
   const context = { ...processContext(), ...overrides };
   const io = createRuntime(context);
+  if (argv[0] === "simulate") return simulateCommand(argv, context);
   if (argv[0] === "measure") return measureCommand(argv.slice(1), context);
   if (argv[0] === "review") return reviewCommand(argv.slice(1), context);
   if (argv[0] === "billing") return billingCommand(argv.slice(1), context);

@@ -27,5 +27,9 @@ export function localizedFinding(finding: Finding, locale: Locale): LocalizedFin
   if (localized && finding.ruleId === "CD004" && typeof criticalRuns === "number" && typeof evaluatedRuns === "number") {
     text += " " + t("finding.CD004.criticalPath", { criticalRuns, evaluatedRuns }, locale);
   }
+  const { spread, runnerWork } = message.params ?? {};
+  if (finding.ruleId === "CD004" && typeof spread === "string" && typeof runnerWork === "string") {
+    text += " " + t("finding.CD004.spread", { spread, runnerWork }, locale);
+  }
   return { title, text };
 }

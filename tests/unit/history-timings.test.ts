@@ -235,3 +235,15 @@ jobs:
     assert.deepEqual(result.attributions.map(row => row.ok && row.instance.matrix), [{ os: "linux" }, { os: "win" }]);
   }
 });
+
+import { simulate } from "../../src/core/analysis/simulate.ts";
+test("scenario recomputes tied paths and sums matrix work separately", () => {
+  const history = evidence([baseline, { ...baseline, runId: "102", attempt: 2 }]);
+  const matrix = simulate(history, "ci.yml", "build", 50);
+  assert.equal(matrix.excluded, 1);
+  assert.equal(matrix.scenarios[0]?.completionReductionSeconds, 0);
+  assert.equal(matrix.scenarios[0]?.runnerReductionSeconds, 60);
+  assert.equal(simulate(history, path, "start", 50).scenarios[0]?.completionReductionSeconds, 5);
+  assert.deepEqual(analyseHistoryTimings(history).byDefinition.get(workflowTimingKey(matrixWorkflow))?.matrix.get("build")?.spreads, [10]);
+  assert.throws(() => simulate(history, path, "start", 101));
+});
