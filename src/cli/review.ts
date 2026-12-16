@@ -17,6 +17,7 @@ import { ID_PATTERN } from "../core/support/store-files.ts";
 import { type CliContext, writeCommandError, workspacePaths } from "./context.ts";
 
 const HELP = [
+  "ci-diet next [--goal cost|latency|storage|quick-wins] [--limit 5] [--json]",
   "Usage: ci-diet review <list|history|quality|cache|dashboard|record> [--cwd <path>] [--state-dir <path>] [--config <file>] [--json]",
   "       ci-diet review list [--show-hidden] [--goal cost|latency|storage|quick-wins]",
   "       ci-diet review record --report <id> --finding <id> --verdict <valid|false_positive|deferred>",
@@ -33,10 +34,10 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
   try {
     if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) { context.stdout.write(HELP); return 0; }
     const action = argv[0];
-    if (action !== "dashboard" && action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
+    if (action !== "next" && action !== "dashboard" && action !== "cache" && action !== "list" && action !== "history" && action !== "quality" && action !== "record") throw new Error("INVALID_REVIEW_ACTION");
     const common = ["--cwd", "--state-dir", "--config", "--json"];
     const allowed = action === "record" ? [...common, "--report", "--finding", "--verdict", "--reason", "--suppress-days"]
-      : action === "dashboard" ? [...common, "--reconciliation"] : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
+      : action === "next" ? [...common, "--limit", "--goal"] : action === "dashboard" ? [...common, "--reconciliation"] : action === "list" ? [...common, "--show-hidden", "--goal"] : common;
     const options = actionOptions(argv, allowed, "review");
     const goal = parseGoal(options.get("--goal"));
     const { root, stateDir } = workspacePaths(context, options);
@@ -50,8 +51,15 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     const output = (value: unknown, lines: readonly string[]) => context.stdout.write(options.has("--json")
       ? JSON.stringify(value, null, 2) + "\n" : lines.join("\n") + "\n");
 
+    if (action === "next") {
+      const limit = Number(options.get("--limit") ?? 5);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("LIMIT_1_TO_100");
+      const tasks = dashboard(store, binding, config.storage.workflowMaxBytes, undefined, goal, now).tasks.slice(0, limit);
+      output({ goal, tasks }, tasks.length ? tasks.map(t => printable([t.stage,t.id,t.file,t.command].join(" · "))) : ["No pending actions."]);
+      return 0;
+    }
     if (action === "dashboard") {
-      const report = dashboard(store, binding, config.storage.workflowMaxBytes, options.get("--reconciliation"));
+      const report = dashboard(store, binding, config.storage.workflowMaxBytes, options.get("--reconciliation"), goal, now);
       output(report, [Object.entries(report.counts).map(([k,v]) => k + " " + v).join(" · "),
         ...(report.billing ? ["Matched net usage USD " + report.billing.matchedNetUsd] : []),
         ...report.changes.map(row => printable([row.changeId, row.file, row.outcome, row.stage, row.command].join(" · ")))]);

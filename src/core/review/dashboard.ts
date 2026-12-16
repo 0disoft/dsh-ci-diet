@@ -1,3 +1,6 @@
+import { prioritize } from "../analysis/priorities.ts";
+import { findingReview, workflowSourceReader } from "./findings.ts";
+import type { Goal } from "../../shared/goals.ts";
 import { timingReadiness } from "../analysis/measurement-confidence.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { auditChanges } from "../analysis/regression.ts";
@@ -14,7 +17,7 @@ export function followUp(row: Audit, readiness?: "ready" | "collect") {
   return { stage: readiness ?? "check-samples", command: measure + " --suggest" };
 }
 
-export function dashboard(store: PatchStore, binding: RepositoryBinding, maxBytes: number, reconciliation?: string) {
+export function dashboard(store: PatchStore, binding: RepositoryBinding, maxBytes: number, reconciliation?: string, goal: Goal = "cost", now = new Date()) {
   const id = binding.bindingId;
   const reports = currentFindingReports(store, id);
   const findings = new Set(reports.flatMap(r => r.findings.map(f => f.fingerprint)));
@@ -37,9 +40,28 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
       || !reports.some(report => report.reportId === record.model?.reportId)) throw new Error("BILLING_SCOPE_MISMATCH");
     billing = { id: reconciliation, matchedNetUsd: record.source.matched.netUsd, scope: record.scope };
   }
-  const counts = { candidates: findings.size, reviewed: [...findings].filter(key => decisions.has(key)).length,
+  const read = workflowSourceReader(binding, maxBytes);
+  const seen = new Set<string>();
+  let reviewed = 0, deferred = 0;
+  const pending = reports.flatMap(report => prioritize(report, goal).flatMap(({ finding }) => {
+    if (seen.has(finding.fingerprint)) return [];
+    seen.add(finding.fingerprint);
+    const { record, suppression } = findingReview(finding, decisions, now, read);
+    if (record && record.evaluation.verdict !== "deferred") { reviewed++; return []; }
+    if (record) deferred++;
+    if (suppression === "active") return [];
+    return [{ stage: "candidates", id: finding.findingId, file: finding.workflowPath,
+      command: "ci-diet review list --goal " + goal, rule: finding.ruleId }];
+  }));
+  const used = new Set(store.changesForBinding(id).filter(row => row.state !== "NOT_APPLIED").map(row => row.planId));
+  const approvals = store.plansForBinding(id).flatMap(({plan}) =>
+    plan.status.state === "preview" && !used.has(plan.planId) && !plan.payload.blockers.length &&
+    Date.parse(plan.payload.expiresAt) > now.getTime() ? [{ stage: "approvals", id: plan.planId, file: plan.payload.workflowPath, command: "ci-diet plans" }] : []);
+  const tasks = ["review","ready","collect"].flatMap(stage => changes.filter(row => row.stage === stage)
+    .map(row => ({ stage, id: row.changeId, file: row.file, command: row.command })));
+  const counts = { candidates: findings.size, reviewed, deferred, approvals: approvals.length,
     applied: changes.length, measured: changes.filter(row => row.measuredAt).length,
     ready: changes.filter(row => row.stage === "ready").length, collect: changes.filter(row => row.stage === "collect").length,
     review: changes.filter(row => row.stage === "review").length, monitor: changes.filter(row => row.stage === "monitor").length };
-  return { counts, changes, billing };
+  return { counts, changes, billing, tasks: [...tasks, ...approvals, ...pending] };
 }

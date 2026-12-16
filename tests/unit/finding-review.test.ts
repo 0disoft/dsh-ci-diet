@@ -170,3 +170,14 @@ test("guided analysis and goal review share offline dashboard and quality eviden
   assert.equal(JSON.parse((await first.cli(["review", "quality", "--json"])).stdout).observed[0].rule, "CD006@0.1.0");
   assert.equal((await first.cli(["review", "cache"])).code, 0);
 });
+
+test("next respects suppression and deferred decisions remain open", async t => {
+  const first = setup(t).workspace("tasks");
+  const report = await first.scan();
+  assert.equal(JSON.parse((await first.cli(["next","--json","--limit","1"])).stdout).tasks.length,1);
+  await first.cli(["review","record","--report",report.reportId,"--finding",report.findings[0]!.findingId,"--verdict","deferred","--reason","later","--suppress-days","2"]);
+  const view = JSON.parse((await first.cli(["review","dashboard","--json"])).stdout);
+  assert.equal(view.counts.reviewed,0);
+  assert.equal(view.counts.deferred,1);
+  assert.equal(view.tasks.length,0);
+});

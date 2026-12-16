@@ -133,6 +133,7 @@ type Section = "plans" | "changes" | "history" | "plan" | "change";
 type Pages = { plans: string; changes: string; history: string; historyCount: number; planCount: number; changeCount: number };
 
 export interface ReviewData {
+  readonly tasks?: readonly string[];
   readonly dashboard?: Record<string, unknown>;
   readonly pages: Pages | null;
   readonly root: string;
@@ -341,6 +342,8 @@ function normalizeReview(value: unknown): ReviewData | null {
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
     qualityReport: normalizeReport(value.qualityReport),
+    tasks: Array.isArray(value.tasks) ? value.tasks.flatMap(task => isRecord(task)
+      ? [[task.stage,task.file,task.id,task.command].map(v => textOf(v)).join(" · ")] : []) : [],
     dashboard: isRecord(value.dashboard) ? value.dashboard : undefined,
     qualityRules: normalizeQuality(value.qualityRules),
     reviewError: typeof value.reviewError === "string" ? value.reviewError : null,
@@ -772,7 +775,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
         React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
           onClick: () => void load(sessionId, generationRef.current, false, false, undefined, true) }, t("dashboard.title")),
-        ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key))));
+        ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key)),
+        ...(review.tasks ?? []).map((item,i) => React.createElement("p", {key:i,className:"ci-diet-review-wrap"}, item))));
       if (!review.localApplyEnabled) {
         bodyChildren.push(React.createElement(
           "div",

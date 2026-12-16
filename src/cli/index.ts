@@ -66,6 +66,7 @@ export async function executeCli(argv: readonly string[], overrides: Partial<Cli
   const io = createRuntime(context);
   if (argv[0] === "simulate") return simulateCommand(argv, context);
   if (argv[0] === "measure") return measureCommand(argv.slice(1), context);
+  if (argv[0] === "next") return reviewCommand(argv, context);
   if (argv[0] === "review") return reviewCommand(argv.slice(1), context);
   if (argv[0] === "billing") return billingCommand(argv.slice(1), context);
   if (argv[0] === "compare") return compareCommand(argv.slice(1), context);

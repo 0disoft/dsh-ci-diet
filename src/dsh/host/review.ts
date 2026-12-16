@@ -228,8 +228,9 @@ export class ReviewService {
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
+      const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
-        ...(request.dashboard && binding ? { dashboard: dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes).counts } : {}),
+        ...(progress ? { dashboard: progress.counts, tasks: progress.tasks.slice(0, 50) } : {}),
         report: browserReport(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links),
         staticReport: browserReport(secondary ?? null, "static", latest, now, readSource, links),
         qualityReport: browserReport(quality?.view ?? null, "quality", latest, now, readSource, links),
