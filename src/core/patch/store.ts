@@ -153,12 +153,12 @@ function backupManifestHash(directory: string): string | null {
   }
 }
 
-function planLocation({ plan }: StoredPlan) {
-  return { id: plan.planId, bindingId: plan.payload.bindingId, at: plan.payload.createdAt };
+function planLocation({ plan, meta }: StoredPlan) {
+  return { link: findingOrigin(meta.finding, plan.payload.bindingId)?.fingerprint, id: plan.planId, bindingId: plan.payload.bindingId, at: plan.payload.createdAt };
 }
 
 function changeLocation(change: AppliedChange) {
-  return { id: change.changeId, bindingId: change.bindingId, at: change.updatedAt };
+  return { link: change.planId + ":" + change.state, id: change.changeId, bindingId: change.bindingId, at: change.updatedAt };
 }
 
 export class PatchStore {
@@ -392,7 +392,8 @@ export class PatchStore {
 
   private publishPlan(plan: PatchPlan, meta?: PlanMeta): void {
     const id = requireId(plan.planId, "planId");
-    this.journal.publish("plans", { id, bindingId: plan.payload.bindingId, at: plan.payload.createdAt }, () => {
+    const origin = meta ? findingOrigin(meta.finding, plan.payload.bindingId) : this.readPlanFinding(id, plan.payload.bindingId);
+    this.journal.publish("plans", { id, link: origin?.fingerprint, bindingId: plan.payload.bindingId, at: plan.payload.createdAt }, () => {
       if (meta !== undefined) this.writeJsonUnlocked(this.path("plans", id + ".meta.json"), meta);
       this.writeJsonUnlocked(this.path("plans", id + ".json"), plan);
     }, () => this.listPlans().map(planLocation));
@@ -445,6 +446,31 @@ export class PatchStore {
       // The lock is already held; do not reacquire it or rewrite metadata.
       this.publishPlan(plan);
     });
+  }
+
+  // Display only. Mutation paths always read the original records.
+  lifecycleIndex(bindingId: string) {
+    const plans = this.journal.links("plans", bindingId);
+    const changes = this.journal.links("changes", bindingId);
+    if (!plans || !changes) return null;
+    const rows = new Map<string, { planIds: string[]; changes: {changeId:string;state:string;measuredAt:null}[] }>();
+    const origin = new Map(plans.map(p => [p.id, p.link]));
+    for (const plan of plans) {
+      if (!plan.link) continue;
+      const row = rows.get(plan.link) ?? {planIds: [], changes: []};
+      row.planIds.push(plan.id);
+      rows.set(plan.link, row);
+    }
+    for (const change of changes.sort((a,b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))) {
+      const [id,state] = change.link?.split(":") ?? [];
+      if (!id || !state || !ID_PATTERN.test(id)) return null;
+      const fingerprint = origin.has(id) ? origin.get(id) : this.readPlanFinding(id,bindingId)?.fingerprint;
+      if (!fingerprint) continue;
+      const row = rows.get(fingerprint) ?? {planIds: [], changes: []};
+      row.changes.push({ changeId: change.id, state, measuredAt: null });
+      rows.set(fingerprint,row);
+    }
+    return rows;
   }
 
   planPage(bindingId: string, after?: string) {

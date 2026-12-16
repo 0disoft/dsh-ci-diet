@@ -78,9 +78,41 @@ function jobDigestOf(run: HistoryRun, partialAttempts: ReadonlySet<string>): str
   }));
 }
 
+export function sampleIndex(history: HistoryBundle) {
+  const partialAttempts = new Set(history.missingScopes.filter((scope) => scope.family === "jobs")
+    .map((scope) => (scope.runId ?? "*") + ":" + (scope.attempt ?? "*")));
+  const paths = new Map<string, HistoryRun[]>();
+  const digests = new Map<HistoryRun, string | null>();
+  for (const run of history.runs) {
+    const bucket = paths.get(run.workflowPath) ?? [];
+    bucket.push(run);
+    paths.set(run.workflowPath, bucket);
+  }
+  const groups = new Map<string, ReturnType<typeof group>>();
+  function group(path: string) {
+    const runs = (paths.get(path) ?? [])
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || Number(b.runId) - Number(a.runId));
+  const branchRuns = new Map<string, HistoryRun[]>();
+  const branchKey = (run: HistoryRun) => JSON.stringify([run.headBranch, run.event]);
+  for (const run of runs) {
+    const key = branchKey(run), bucket = branchRuns.get(key) ?? [];
+    bucket.push(run);
+    branchRuns.set(key, bucket);
+  }
+    return { runs, branchRuns, branchKey };
+  }
+  return { history, forPath(path: string) {
+    if (!groups.has(path)) groups.set(path, group(path));
+    return groups.get(path)!;
+  }, digest(run: HistoryRun) {
+    if (!digests.has(run)) digests.set(run, jobDigestOf(run, partialAttempts));
+    return digests.get(run)!;
+  } };
+}
+
 /** Derive the cutover before filtering job shapes so unrelated legs cannot hide a rollback. */
 export function suggestChangeSamples(change: AppliedChange, history: HistoryBundle | null,
-  options: { readonly historyReportId?: string; readonly selected?: SelectedRunIds } = {}): ChangeSampleSuggestion {
+  options: { readonly index?: ReturnType<typeof sampleIndex>; readonly historyReportId?: string; readonly selected?: SelectedRunIds } = {}): ChangeSampleSuggestion {
   const empty = { before: [], after: [], scope: null, verified: null, excluded: [], excludedCount: 0, historyThrough: history?.requestedTo ?? null };
   if (change.state !== "APPLIED") throw new Error("CHANGE_NOT_APPLIED");
   if (history === null) return { state: "history-required", ...empty };
@@ -90,19 +122,10 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
     excludedCount++;
     if (excluded.length < MAX_EXCLUSIONS) excluded.push({ id, phase, reason });
   };
-  const partialAttempts = new Set(history.missingScopes.filter((scope) => scope.family === "jobs")
-    .map((scope) => (scope.runId ?? "*") + ":" + (scope.attempt ?? "*")));
   const cohorts = new Map<string, Cohort>();
   const transitions = new Map<string, ChangeTransition | string>();
-  const runs = history.runs.filter((run) => run.workflowPath === change.workflowPath)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || Number(b.runId) - Number(a.runId));
-  const branchRuns = new Map<string, HistoryRun[]>();
-  const branchKey = (run: HistoryRun) => JSON.stringify([run.headBranch, run.event]);
-  for (const run of runs) {
-    const key = branchKey(run), bucket = branchRuns.get(key) ?? [];
-    bucket.push(run);
-    branchRuns.set(key, bucket);
-  }
+  const index = options.index?.history === history ? options.index : sampleIndex(history);
+  const { runs, branchRuns, branchKey } = index.forPath(change.workflowPath);
   for (const run of runs) {
     const { definition, definitionEvidence: proof } = run;
     const phase = phaseOf(change, definition?.sha256);
@@ -127,7 +150,7 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
     }
     if (typeof transition === "string") { exclude(run.runId, phase, transition); continue; }
     if (createdAt === null || !sampleFitsTransition(phase, createdAt, scope, transition)) { exclude(run.runId, phase, "OUTSIDE_CHANGE_TRANSITION"); continue; }
-    const jobDigest = jobDigestOf(run, partialAttempts);
+    const jobDigest = index.digest(run);
     if (jobDigest === null) { exclude(run.runId, phase, "JOB_SCOPE_UNVERIFIED"); continue; }
     const key = scopeId + ":" + jobDigest;
     const cohort = cohorts.get(key) ?? { transition, jobDigest, before: [], after: [] };

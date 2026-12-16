@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.39.0 - Unreleased
+
+- Index lifecycle links and reuse history grouping per dashboard
+
 ## 0.38.0 - Unreleased
 
 - Share actionable review queues between CLI and DSH

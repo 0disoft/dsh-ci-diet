@@ -197,8 +197,8 @@ export class ReviewService {
       const selectedChange = section === "change" && binding ? reader.readChange(request.id!) : null;
       if (section === "plan" && (!selectedPlan || selectedPlan.plan.payload.bindingId !== binding?.bindingId)) throw new Error("PLAN_NOT_FOUND");
       if (section === "change" && (!selectedChange || selectedChange.bindingId !== binding?.bindingId)) throw new Error("CHANGE_NOT_FOUND");
-      // Full lifecycle joins still require the complete journal.
-      const pageOnly = compact && !reports.length && !request.quality && !selectedPlan && !selectedChange && section !== "history";
+      const indexed = binding && compact && reports.length && !request.quality ? reader.lifecycleIndex(binding.bindingId) : null;
+      const pageOnly = compact && (!reports.length || indexed !== null) && !request.quality && !selectedPlan && !selectedChange && section !== "history";
       const pp = pageOnly && binding && section !== "changes" ? reader.planPage(binding.bindingId, after) : null;
       const cp = pageOnly && binding && section !== "plans" ? reader.changePage(binding.bindingId, after) : null;
       const plans = pp ? pp.items : selectedPlan ? [selectedPlan] : !binding || section === "change" || section === "changes" ? [] : reader.plansForBinding(binding.bindingId);
@@ -226,7 +226,7 @@ export class ReviewService {
       const quality = binding === null || section !== undefined || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest);
       const needsLinks = reports.length > 0 || quality !== null || historyPage.items.length > 0;
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
-        : findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
+        : indexed ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,

@@ -4,7 +4,7 @@ import { ReportIndex } from "../report/index-cache.ts";
 import { ID_PATTERN } from "../support/store-files.ts";
 
 type Kind = "plans" | "changes";
-interface Entry { at: string; id: string; bindingId: string }
+interface Entry { link?: string; at: string; id: string; bindingId: string }
 interface Group { bindingId: string; ids: Entry[] }
 
 function groupByBinding(entries: readonly Entry[]): Group[] {
@@ -21,16 +21,16 @@ function groupByBinding(entries: readonly Entry[]): Group[] {
 // Only decode the selected binding on reads. IDs cannot contain ':' or ','.
 // Store epoch milliseconds once per entry, without repeating binding IDs.
 function encode(group: Group) {
-  return group.bindingId + "," + group.ids.map(row => Date.parse(row.at) + ":" + row.id).join(",");
+  return group.bindingId + "," + group.ids.map(row => Date.parse(row.at) + ":" + row.id + "|" + (row.link ?? "")).join(",");
 }
 
 function decode(value: string): Group {
   const [bindingId, ...entries] = value.split(",");
   if (!bindingId || !ID_PATTERN.test(bindingId) || !entries.length) throw new Error("INVALID_GROUP");
   const ids = entries.map(pair => {
-    const match = /^(-?\d{1,16}):([A-Za-z0-9_-]+)$/.exec(pair);
+    const match = /^(-?\d{1,16}):([A-Za-z0-9_-]+)\|([A-Za-z0-9_:-]*)$/.exec(pair);
     if (!match) throw new Error("INVALID_LOCATION");
-    return { bindingId, id: match[2]!, at: new Date(Number(match[1])).toISOString() };
+    return { bindingId, id: match[2]!, link: match[3]!, at: new Date(Number(match[1])).toISOString() };
   });
   return { bindingId, ids };
 }
@@ -53,6 +53,11 @@ export class JournalIndex {
       const prefix = bindingId + ",";
       return stored.filter(row => row.startsWith(prefix)).map(decode);
     } catch { return null; }
+  }
+
+  links(kind: Kind, bindingId: string) {
+    const groups = this.read(kind, bindingId);
+    return groups ? groups.find(group => group.bindingId === bindingId)?.ids ?? [] : null;
   }
 
   page<T>(kind: Kind, bindingId: string, after: string | undefined, locate: (item: T) => Entry, read: (id: string) => T | null) {
