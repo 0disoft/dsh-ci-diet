@@ -1,3 +1,4 @@
+import { MIN_TIMINGS, medianInterval } from "../analysis/measurement-confidence.ts";
 import { jobKeyOf } from "../workflow/edit-path.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
 import type { PatchStore } from "../patch/store.ts";
@@ -5,15 +6,19 @@ import { digestOf } from "../../shared/cdj1.ts";
 import { findingIdFromFingerprint } from "../analysis/fingerprint.ts";
 import { isAnalyzable, type WorkflowDefinition } from "../workflow/model.ts";
 
-export const cd009 = { id: "CD009", version: "0.1.0", patch: false } as const;
+export const cd009 = { id: "CD009", version: "0.2.0", patch: false } as const;
 
 // A cache interval is not a runner-time confidence interval. Only flag
 // repeated observations; never project invoice savings or remove a cache.
 export function cacheVerdict(verified: boolean, before: number | null, after: number | null,
-  samples: number, warm: number, cold: number, cache: number | null, install: number | null) {
+  samples: number, warm: number, cold: number, cache: number | null, install: number | null,
+  interval?: { lower: number; upper: number } | null, policy = { seconds: 1, relative: 0.05 }) {
   const delta = before === null || after === null ? null : before - after;
-  if (!verified || samples < 7 || delta === null) return { reason: "MEASURE_MORE", reductionSeconds: null };
-  const reason = delta < 0 ? "SLOWER_SUBTOTAL" : delta === 0 ? "NO_OBSERVED_GAIN"
+  if (!verified || samples < MIN_TIMINGS || delta === null) return { reason: "MEASURE_MORE", reductionSeconds: null };
+  const floor = Math.max(policy.seconds, (before ?? 0) * policy.relative);
+  const reason = Math.abs(delta) < floor ? "NEGLIGIBLE"
+    : interval === null || (interval && interval.lower <= 0 && interval.upper >= 0) ? "INCONCLUSIVE"
+    : delta < 0 ? "OBSERVED_REGRESSION"
     : warm + cold >= 7 && warm / (warm + cold) < 0.2 ? "LOW_REUSE"
     : cache !== null && install !== null && cache > install && cache >= 2 ? "CACHE_OVERHEAD" : "OBSERVED_GAIN";
   return { reason, reductionSeconds: delta };
@@ -22,10 +27,17 @@ export function cacheVerdict(verified: boolean, before: number | null, after: nu
 export function cacheReview(effect: ChangeEffect) {
   return effect.cache.map(row => {
     const { before, after } = row;
+    const totals = (phase: typeof effect.before) => phase.runs.flatMap(run =>
+      !phase.timingRunIds.includes(run.id) ? [] : (run.observation?.jobs ?? []).flatMap(job => {
+        const c = job.cacheTiming;
+        return job.workflowIdentity === row.jobIdentity && c?.manager === row.manager && c.directory === row.directory
+          ? [c.setupSeconds + c.installSeconds + c.cacheSeconds] : [];
+      }));
+    const interval = medianInterval(totals(effect.before), totals(effect.after));
     const verdict = cacheVerdict(effect.comparisonStatus === "verified-transition" && !effect.confidence.reason
       && effect.confidence.environmentMatchRate === 1, before.medianTotalSeconds, after.medianTotalSeconds,
-      Math.min(before.samples, after.samples), after.warm.samples, after.cold.samples, after.medianCacheSeconds, after.medianInstallSeconds);
-    return { ...verdict, job: row.jobName, identity: row.jobIdentity, manager: row.manager, directory: row.directory,
+      Math.min(before.samples, after.samples), after.warm.samples, after.cold.samples, after.medianCacheSeconds, after.medianInstallSeconds, interval);
+    return { ...verdict, interval: verdict.reductionSeconds === null ? null : interval, job: row.jobName, identity: row.jobIdentity, manager: row.manager, directory: row.directory,
       before, after, states: row.states };
   });
 }
@@ -47,7 +59,7 @@ export function cacheCandidates(store: PatchStore, bindingId: string) {
       const fingerprint = digestOf([cd009, change.changeId, row.identity, row.directory, row.manager, row.reason]);
       return { ...row, ruleId: cd009.id, ruleVersion: cd009.version, changeId: change.changeId, provenance: change.provenance,
         workflowPath: change.workflowPath, workflowHash: change.after.hash, fingerprint,
-        findingId: findingIdFromFingerprint(fingerprint), reviewable: !["MEASURE_MORE", "OBSERVED_GAIN"].includes(row.reason) };
+        findingId: findingIdFromFingerprint(fingerprint), reviewable: !["MEASURE_MORE", "OBSERVED_GAIN", "NEGLIGIBLE", "INCONCLUSIVE"].includes(row.reason) };
     });
   });
   return { reportId: "cache_" + digestOf(JSON.stringify(rows)).slice(7,31), rows };

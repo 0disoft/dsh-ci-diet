@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.37.0 - Unreleased
+
+- Calibrate cache judgments and unify confidence readiness
+
 ## 0.36.0 - Unreleased
 
 - Summarize local optimization progress, evidence and next steps in reviews and digests.

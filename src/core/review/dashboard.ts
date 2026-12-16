@@ -1,3 +1,4 @@
+import { timingReadiness } from "../analysis/measurement-confidence.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { auditChanges } from "../analysis/regression.ts";
 import { suggestChangeSamples, isVerifiedTimingSample } from "../analysis/change-samples.ts";
@@ -25,8 +26,9 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
     const applied = store.readChange(row.changeId);
     if (!applied || applied.bindingId !== id || applied.state !== "APPLIED") throw new Error("CHANGE_UPDATED");
     const samples = suggestChangeSamples(applied, evidence?.history ?? null, { historyReportId: evidence?.report.reportId });
-    const count = Math.min(samples.before.filter(isVerifiedTimingSample).length, samples.after.filter(isVerifiedTimingSample).length);
-    return { ...row, ...followUp(row, samples.state === "ready" && count >= 7 ? "ready" : "collect"), timingsPerPhase: count };
+    const { count, reason } = timingReadiness(samples.before.filter(isVerifiedTimingSample).map(r => r.headSha),
+      samples.after.filter(isVerifiedTimingSample).map(r => r.headSha), samples.verified !== null);
+    return { ...row, ...followUp(row, reason === null ? "ready" : "collect"), timingsPerPhase: count, readinessReason: reason };
   });
   let billing = null;
   if (reconciliation) {

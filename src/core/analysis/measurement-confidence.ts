@@ -42,15 +42,29 @@ export function measurementConfidence(effect: {
   const pairs = effect.comparisons.length;
   const matchingPairs = effect.comparisons.filter(pair => pair.comparable).length;
   const left = bounds(before.rows), right = bounds(after.rows);
-  const shas = [...before.rows, ...after.rows].map(row => row.sha);
-  const reason = effect.comparisonStatus === "blocked" ? "COMPARISON_BLOCKED"
-    : effect.comparisonStatus !== "verified-transition" ? "TRANSITION_REQUIRED"
-      : !left || !right ? "SEVEN_TIMINGS_PER_PHASE_REQUIRED"
-        : shas.some(sha => !sha) || new Set(shas).size !== shas.length ? "DISTINCT_COMMITS_REQUIRED" : null;
+  const reason = effect.comparisonStatus === "blocked" ? "COMPARISON_BLOCKED" :
+    timingReadiness(before.rows.map(r => r.sha), after.rows.map(r => r.sha), effect.comparisonStatus === "verified-transition").reason;
   return { before: before.summary, after: after.summary, pairs, matchingPairs,
     environmentMatchRate: pairs ? matchingPairs / pairs : null,
     medianReductionInterval: !left || !right || reason !== null ? null : {
       confidence: 0.95, lowerSeconds: left.low - right.high, upperSeconds: left.high - right.low,
       method: "bonferroni-median-order-statistics", assumption: "INDEPENDENT_REPRESENTATIVE_RUNS_WITHIN_PHASE",
     }, reason };
+}
+
+export const MIN_TIMINGS = 7;
+
+export function timingReadiness(before: readonly (string | undefined)[], after: readonly (string | undefined)[], verified: boolean, matched = true) {
+  const commits = [...before, ...after];
+  const count = Math.min(before.length, after.length);
+  const reason = !verified ? "TRANSITION_REQUIRED" : !matched ? "ENVIRONMENT_MISMATCH"
+    : count < MIN_TIMINGS ? "SEVEN_TIMINGS_PER_PHASE_REQUIRED"
+    : commits.some(sha => !sha) || new Set(commits).size !== commits.length ? "DISTINCT_COMMITS_REQUIRED" : null;
+  return { count, reason };
+}
+
+export function medianInterval(before: number[], after: number[]) {
+  const limits = (xs: number[]) => bounds(xs.sort((a,b) => a-b).map(seconds => ({ seconds })));
+  const a = limits([...before]), b = limits([...after]);
+  return a && b ? { lower: a.low - b.high, upper: a.high - b.low } : null;
 }

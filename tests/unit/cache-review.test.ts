@@ -20,3 +20,9 @@ test("cache reviews exclude untouched jobs and accept matching matrix legs", () 
   assert.equal(matchesCacheTarget("test:sha256:" + "a".repeat(64), ["test"]), true);
   assert.equal(matchesCacheTarget("lint", ["test"]), false);
 });
+import { tier } from "../../src/shared/goals.ts";
+test("ignore timestamp noise and qualify variable cache totals", () => {
+  assert.equal(cacheVerdict(true, 10, 10.01, 7, 0, 0, 0, 1).reason, "NEGLIGIBLE");
+  assert.equal(cacheVerdict(true, 10, 14, 8, 0, 0, 0, 1, { lower: -7, upper: 2 }).reason, "INCONCLUSIVE");
+  assert.ok(tier("latency","CD004",{criticalShare:0,risk:"standard",patchability:"review-only",seconds:null}) < tier("latency","CD006"));
+});
