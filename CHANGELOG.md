@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.35.0 - Unreleased
+
+- Improve sampling diversity and show versioned review uncertainty across rules.
+
 ## 0.34.0 - Unreleased
 
 - Simulate verified job reductions and report observed matrix spread.

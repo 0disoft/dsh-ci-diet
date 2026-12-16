@@ -19,3 +19,17 @@ export function decisionStats(verdicts: Record<Verdict, number>) {
   const decided = decisions.reduce((sum, verdict) => sum + verdicts[verdict], 0);
   return { decided, falsePositiveRate: decided === 0 ? null : verdicts.false_positive / decided };
 }
+
+// Wilson score interval for the share of false positives among decided
+// candidates. Review selection bias remains possible even at large n.
+export function qualitySummary(verdicts: Record<Verdict, number>) {
+  const { decided, falsePositiveRate } = decisionStats(verdicts);
+  const total = decided + verdicts.unreviewed + verdicts.deferred;
+  const common = { decided, falsePositiveRate, undecidedShare: total ? 1 - decided / total : null };
+  if (falsePositiveRate === null) return { ...common, interval95: null };
+  const z = 1.959963984540054;
+  const denominator = 1 + z * z / decided;
+  const center = (falsePositiveRate + z * z / (2 * decided)) / denominator;
+  const radius = z * Math.sqrt(falsePositiveRate * (1 - falsePositiveRate) / decided + z * z / (4 * decided ** 2)) / denominator;
+  return { ...common, interval95: { lower: Math.max(0, center - radius), upper: Math.min(1, center + radius) } };
+}

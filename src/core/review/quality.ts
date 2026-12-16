@@ -1,7 +1,7 @@
 import { digestOf } from "../../shared/cdj1.ts";
 import type { AnalysisReport, Config, Finding, RepositoryBinding } from "../contracts/schema.ts";
 import type { PatchStore } from "../patch/store.ts";
-import { decisionStats, emptyVerdicts, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
+import { qualitySummary, emptyVerdicts, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
 import { discoverWorkflows } from "../scan/discover.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
 import type { FindingReviewRecord } from "./store.ts";
@@ -33,8 +33,8 @@ export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">
       verdicts[record?.evaluation.verdict ?? "unreviewed"]++;
     }
     return {
-      findings, ruleId: rule.id, samples, reasons, outcomes: evaluation.results.flatMap((result) => result.reasons),
-      candidates: findings.length, verdicts, ...decisionStats(verdicts),
+      findings, ruleId: rule.id, ruleVersion: rule.version, samples, reasons, outcomes: evaluation.results.flatMap((result) => result.reasons),
+      candidates: findings.length, verdicts, ...qualitySummary(verdicts),
     };
   });
   const findings: Finding[] = results.flatMap((result) => result.findings);

@@ -143,18 +143,14 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
       const matching = ids.map((id) => samples.find((run) => run.id === id));
       return matching.every((run) => run !== undefined) ? matching : [];
     }
-    const picked = samples.slice(0, MAX_PHASE_SAMPLES);
-    if (!picked.some(isVerifiedTimingSample)) {
-      const timed = samples.find(isVerifiedTimingSample);
-      if (timed !== undefined) picked[picked.length - 1] = timed;
-    }
-    return picked;
+    return diverseSamples(samples);
   }
 
   let before: SuggestedRun[] = [], after: SuggestedRun[] = [];
   for (const cohort of cohorts.values()) {
     const left = selectPhase(cohort.before, requested?.before), right = selectPhase(cohort.after, requested?.after);
-    const score = Math.min(left.filter(isVerifiedTimingSample).length, right.filter(isVerifiedTimingSample).length);
+    const score = Math.min(new Set(left.filter(isVerifiedTimingSample).map(r => r.headSha)).size,
+      new Set(right.filter(isVerifiedTimingSample).map(r => r.headSha)).size);
     if (score > best) { selected = cohort; best = score; before = left; after = right; }
   }
   for (const cohort of cohorts.values()) {
@@ -170,4 +166,22 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
   const facts = { before, after, transition: selected.transition, jobDigest: selected.jobDigest };
   return { state: "ready", before, after, excluded, excludedCount, scope: selected.transition.scope, historyThrough: history.requestedTo,
     verified: { ...facts, proposalId: sampleProposalId(facts) } };
+}
+
+// The caller supplies newest-first, environment-matched observations.
+// Keep a spread across the window without selecting on measured duration.
+export function diverseSamples(samples: readonly SuggestedRun[]): SuggestedRun[] {
+  const commits = new Set<string>();
+  const unique = samples.filter(run => {
+    if (!isVerifiedTimingSample(run) || !run.headSha || commits.has(run.headSha)) return false;
+    commits.add(run.headSha);
+    return true;
+  });
+  const picked = new Set(unique.length <= MAX_PHASE_SAMPLES ? unique :
+    Array.from({ length: MAX_PHASE_SAMPLES }, (_, i) => unique[Math.round(i * (unique.length - 1) / (MAX_PHASE_SAMPLES - 1))]!));
+  for (const run of samples) {
+    if (picked.size >= MAX_PHASE_SAMPLES) break;
+    if (!isVerifiedTimingSample(run) || !run.headSha) picked.add(run);
+  }
+  return samples.filter(run => picked.has(run));
 }

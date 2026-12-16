@@ -1,3 +1,4 @@
+import { observedQuality } from "../core/review/observed-quality.ts";
 import { cacheCandidates, pipHints } from "../core/rules/cd009.ts";
 import { discoverWorkflows } from "../core/scan/discover.ts";
 import { parseWorkflow } from "../core/workflow/parse.ts";
@@ -85,7 +86,13 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     }
     const readSource = workflowSourceReader(binding, config.storage.workflowMaxBytes);
     const quality = action === "quality" ? reviewRuleQuality(store, binding, config, latest) : null;
-    if (action === "quality" && quality === null) throw new Error("HISTORY_REQUIRED: run sync --network --quality first");
+    const observed = action === "quality" ? observedQuality(store, binding.bindingId, latest) : [];
+    const qualityLines = observed.map(r => r.rule + " · " + r.decided + " decisions · false positives (95% Wilson): " +
+      (r.interval95 ? [r.interval95.lower, r.interval95.upper].map(x => (x * 100).toFixed(1) + "%").join(" – ") : "insufficient decisions"));
+    if (action === "quality" && quality === null) {
+      output({ observed, supplemental: "HISTORY_REQUIRED" }, [...qualityLines, "For supplemental rules run ci-diet sync --network --quality"]);
+      return 0;
+    }
     const reports = quality === null ? currentFindingReports(store, binding.bindingId) : [quality.view];
     const links = findingLifecycle(store, binding.bindingId, store.plansForBinding(binding.bindingId), store.changesForBinding(binding.bindingId));
     const linkText = (fingerprint: string) => {
@@ -119,8 +126,8 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
       "  " + rule.outcomes.join(", "),
     ]);
     output({ bindingId: binding.bindingId, reports: rows, ...(quality === null ? {} : {
-      historyReportId: quality.historyReportId, gate: quality.gate, rules: quality.rules,
-    }) }, rows.length === 0 ? ["No reports found. Run scan or sync first."] : [...summaries, ...rows.flatMap((report) => [
+      observed, historyReportId: quality.historyReportId, gate: quality.gate, rules: quality.rules,
+    }) }, rows.length === 0 ? ["No reports found. Run scan or sync first."] : [...qualityLines, ...summaries, ...rows.flatMap((report) => [
       report.reportId + " · " + report.findings.length + " shown · " + report.hidden + " hidden",
       ...report.findings.map((finding) => "  " + (finding.priority.score === null ? "[review: " + finding.priority.reason + "] "
         : "[priority " + finding.priority.score.toFixed(1) + "] ") + finding.findingId + " " + finding.ruleId + " " + printable(finding.workflowPath) +

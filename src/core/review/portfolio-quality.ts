@@ -1,7 +1,7 @@
 import type { Config, Finding } from "../contracts/schema.ts";
 import type { HistoryEvidence } from "../report/store.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
-import { decisionStats, emptyVerdicts, isDecision, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
+import { qualitySummary, emptyVerdicts, isDecision, QUALITY_RULES, RULE_QUALITY_GATE } from "./quality-policy.ts";
 import type { FindingReviewRecord, ReviewVerdict } from "./store.ts";
 
 export interface QualityCandidate {
@@ -60,7 +60,7 @@ export function portfolioQuality(candidates: readonly QualityCandidate[], unavai
       if (row.verdict === "false_positive") repo.falsePositives++;
       repositories.set(row.repositoryId, repo);
     }
-    const { decided, falsePositiveRate } = decisionStats(verdicts);
+    const { decided, falsePositiveRate, interval95, undecidedShare } = qualitySummary(verdicts);
     const distribution = [...repositories.values()].sort((a, b) => b.decided - a.decided || a.repository.localeCompare(b.repository));
     const decidedRepositories = distribution.filter(row => row.decided > 0).length;
     const largestShare = decided ? distribution[0]!.decided / decided : null;
@@ -71,7 +71,7 @@ export function portfolioQuality(candidates: readonly QualityCandidate[], unavai
       ...(falsePositiveRate !== null && falsePositiveRate > gate.maxFalsePositiveRate ? ["FALSE_POSITIVE_RATE_TOO_HIGH"] : []),
     ];
     return { ruleId: rule.id, ruleVersion: rule.version, candidates: seen.size, verdicts, decided, duplicates, differentVersion,
-      decidedRepositories, distribution, largestShare, falsePositiveRate, blockers,
+      decidedRepositories, distribution, largestShare, falsePositiveRate, interval95, undecidedShare, blockers,
       recommendation: blockers.length ? "hold" : "consider-enabling" };
   });
   return { gate, unavailable, duplicateCheckouts, rules };
