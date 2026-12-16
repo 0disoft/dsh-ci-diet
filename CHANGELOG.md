@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.29.0 - Unreleased
+
+- Version detection and patch capabilities independently per rule.
+
 ## 0.28.0 - Unreleased
 
 - Use the published latest tag for installation and add guided local and network analysis.

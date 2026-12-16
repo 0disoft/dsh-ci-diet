@@ -2,7 +2,7 @@ import { repeatedRuns } from "./repeated-runs.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
 import { isAnalyzable } from "../workflow/index.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 import { historyInputHash } from "./history-utils.ts";
@@ -25,7 +25,7 @@ function evaluateCd002(context: RuleContext): RuleEvaluation {
     findings.push(
       buildFinding({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD002.version,
         workflowPath: workflow.path,
         workflowHash: workflow.sha256,
         title: "Workflow " + workflow.path + " runs on both push and pull_request",
@@ -62,7 +62,7 @@ function evaluateCd002(context: RuleContext): RuleEvaluation {
     results: [
       ruleResult({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD002.version,
         inputHash,
         outcome: findings.length > 0 ? "candidate" : "no_finding",
         reasons,
@@ -76,10 +76,10 @@ function evaluateCd002(context: RuleContext): RuleEvaluation {
 
 function skipped(inputHash: string, reasons: readonly string[]): RuleEvaluation {
   return {
-    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_VERSION, inputHash, outcome: "skipped", reasons })],
+    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_METADATA.CD002.version, inputHash, outcome: "skipped", reasons })],
     findings: [],
     removals: [],
   };
 }
 
-export const cd002: DetectionRule = { id: RULE_ID, version: RULE_VERSION, evaluate: evaluateCd002 };
+export const cd002: DetectionRule = { id: RULE_ID, version: RULE_METADATA.CD002.version, evaluate: evaluateCd002 };

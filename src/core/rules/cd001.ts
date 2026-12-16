@@ -7,7 +7,7 @@ import type { RuleRemoval } from "./types.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 import { analyzableRuns, historyInputHash, jobLooksRisky, millis } from "./history-utils.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 
 const RULE_ID = "CD001";
 
@@ -206,7 +206,7 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
       const degraded = composition.level !== "full";
       const finding = buildFinding({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD001.version,
         workflowPath: run.workflowPath,
         workflowHash: definition.sha256,
         title: "Pull request #" + pullRequest + " left a superseded run on " + run.workflowPath,
@@ -277,7 +277,7 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
     results: [
       ruleResult({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD001.version,
         inputHash,
         outcome: findings.length > 0 ? "finding" : "no_finding",
         reasons: [...composition.reasons, ...(findings.length > 0 ? ["SUPERSEDED_PR_RUN"] : ["NO_SUPERSEDED_PR_RUN"])],
@@ -291,10 +291,10 @@ function evaluateCd001(context: RuleContext): RuleEvaluation {
 
 function skipped(inputHash: string, reasons: readonly string[]): RuleEvaluation {
   return {
-    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_VERSION, inputHash, outcome: "skipped", reasons })],
+    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_METADATA.CD001.version, inputHash, outcome: "skipped", reasons })],
     findings: [],
     removals: [],
   };
 }
 
-export const cd001: DetectionRule = { id: RULE_ID, version: RULE_VERSION, evaluate: evaluateCd001 };
+export const cd001: DetectionRule = { id: RULE_ID, version: RULE_METADATA.CD001.version, evaluate: evaluateCd001 };

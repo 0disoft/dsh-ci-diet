@@ -3,7 +3,7 @@ import type { HistoryRun } from "../history/model.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { knownSeconds, unknownSeconds } from "../savings/metrics.ts";
 import { isAnalyzable } from "../workflow/index.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 import { historyInputHash, jobSeconds } from "./history-utils.ts";
@@ -107,7 +107,7 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
       findings.push(
         buildFinding({
           ruleId: RULE_ID,
-          ruleVersion: RULE_VERSION,
+          ruleVersion: RULE_METADATA.CD003.version,
           workflowPath: run.workflowPath,
           workflowHash: run.definition.sha256,
           title: "Documentation-only pull request #" + number + " ran heavy checks",
@@ -148,7 +148,7 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
     results: [
       ruleResult({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD003.version,
         inputHash,
         outcome: findings.length > 0 ? "candidate" : "no_finding",
         reasons: [...composition.reasons, ...(findings.length > 0 ? ["DOCS_ONLY_HEAVY_RUN"] : ["NO_DOCS_ONLY_HEAVY_RUN"])],
@@ -162,10 +162,10 @@ function evaluateCd003(context: RuleContext): RuleEvaluation {
 
 function skipped(inputHash: string, reasons: readonly string[]): RuleEvaluation {
   return {
-    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_VERSION, inputHash, outcome: "skipped", reasons })],
+    results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_METADATA.CD003.version, inputHash, outcome: "skipped", reasons })],
     findings: [],
     removals: [],
   };
 }
 
-export const cd003: DetectionRule = { id: RULE_ID, version: RULE_VERSION, evaluate: evaluateCd003 };
+export const cd003: DetectionRule = { id: RULE_ID, version: RULE_METADATA.CD003.version, evaluate: evaluateCd003 };

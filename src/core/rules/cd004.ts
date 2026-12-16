@@ -3,7 +3,7 @@ import { composeCoverage } from "../analysis/coverage.ts";
 import { workflowTimingKey } from "../analysis/history-timings.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
 import { describeMatrix, expandMatrix, isAnalyzable } from "../workflow/index.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 
@@ -29,7 +29,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
 
   if (composition.level === "skip") {
     return {
-      results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_VERSION, inputHash, outcome: "skipped", reasons: composition.reasons })],
+      results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_METADATA.CD004.version, inputHash, outcome: "skipped", reasons: composition.reasons })],
       findings: [],
       removals: [],
     };
@@ -65,7 +65,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
       findings.push(
         buildFinding({
           ruleId: RULE_ID,
-          ruleVersion: RULE_VERSION,
+          ruleVersion: RULE_METADATA.CD004.version,
           workflowPath: workflow.path,
           workflowHash: workflow.sha256,
           title: "Matrix on job \"" + job.key + "\" has " + countText + " static combinations",
@@ -119,7 +119,7 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
     results: [
       ruleResult({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD004.version,
         inputHash,
         outcome: findings.length > 0 ? "candidate" : "no_finding",
         reasons: [...composition.reasons, ...reasons],
@@ -131,4 +131,4 @@ function evaluateCd004(context: RuleContext): RuleEvaluation {
   };
 }
 
-export const cd004: DetectionRule = { id: RULE_ID, version: RULE_VERSION, evaluate: evaluateCd004 };
+export const cd004: DetectionRule = { id: RULE_ID, version: RULE_METADATA.CD004.version, evaluate: evaluateCd004 };

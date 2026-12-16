@@ -9,13 +9,17 @@ import { cd006 } from "./cd006.ts";
 import { cd008 } from "./cd008.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 
-import { DEFAULT_ENABLED_RULES } from "./registry.ts";
+import { RULE_METADATA, DEFAULT_ENABLED_RULES } from "./registry.ts";
 export { DEFAULT_ENABLED_RULES, HISTORY_RULES } from "./registry.ts";
 
 const implementations = {
   CD001: cd001, CD002: cd002, CD003: cd003, CD004: cd004, CD005: cd005, CD006: cd006, CD008: cd008,
 } satisfies Record<RuleId, DetectionRule>;
-export const RULES: readonly DetectionRule[] = RULE_IDS.map(id => implementations[id]);
+export const RULES: readonly DetectionRule[] = RULE_IDS.map(id => {
+  const rule = implementations[id];
+  if (rule.id !== id || rule.version !== RULE_METADATA[id].version) throw new Error("INVALID_RULE_REGISTRATION:" + id);
+  return rule;
+});
 
 export function evaluateRules(context: RuleContext, enabledRules: readonly RuleId[] = DEFAULT_ENABLED_RULES): RuleEvaluation[] {
   const enabled = new Set(enabledRules);

@@ -1,7 +1,7 @@
 import { t } from "../../shared/i18n/index.ts";
 import type { HistoryBundle, HistoryRun } from "../history/model.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 import type { WorkflowDefinition } from "../workflow/model.ts";
 import { analyzableRuns, jobSeconds, millis } from "./history-utils.ts";
 import { buildFinding } from "./types.ts";
@@ -51,7 +51,7 @@ function review(samples: Sample[]) {
     span: Math.round((samples[samples.length - 1]!.at - at) / 1000),
   };
   return buildFinding({
-    ruleId: "CD002", ruleVersion: RULE_VERSION, workflowPath: run.workflowPath, workflowHash: definition.sha256,
+    ruleId: "CD002", ruleVersion: RULE_METADATA.CD002.version, workflowPath: run.workflowPath, workflowHash: definition.sha256,
     title: t(titleKey, params, "en"), renderedText: t(textKey, params, "en"), message: { titleKey, textKey, params },
     evidenceLevel: "observed", patchability: "review-only",
     evidenceRefs: samples.map(sample => "run:" + sample.run.runId),

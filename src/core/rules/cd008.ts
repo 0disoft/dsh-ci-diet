@@ -4,7 +4,7 @@ import type { Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
 import { isAnalyzable } from "../workflow/index.ts";
-import { RULE_VERSION } from "../version.ts";
+import { RULE_METADATA } from "./registry.ts";
 import { buildFinding, ruleResult } from "./types.ts";
 import type { DetectionRule, RuleContext, RuleEvaluation } from "./types.ts";
 import { PROPOSED_RETENTION_DAYS } from "../policy/constants.ts";
@@ -43,7 +43,7 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
 
   if (composition.level === "skip") {
     return {
-      results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_VERSION, inputHash, outcome: "skipped", reasons: composition.reasons })],
+      results: [ruleResult({ ruleId: RULE_ID, ruleVersion: RULE_METADATA.CD008.version, inputHash, outcome: "skipped", reasons: composition.reasons })],
       findings: [],
       removals: [],
     };
@@ -88,7 +88,7 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
         findings.push(
           buildFinding({
             ruleId: RULE_ID,
-            ruleVersion: RULE_VERSION,
+            ruleVersion: RULE_METADATA.CD008.version,
             workflowPath: workflow.path,
             workflowHash: workflow.sha256,
             title: "Upload step in job \"" + job.key + "\" keeps artifacts for " + current,
@@ -146,7 +146,7 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
     results: [
       ruleResult({
         ruleId: RULE_ID,
-        ruleVersion: RULE_VERSION,
+        ruleVersion: RULE_METADATA.CD008.version,
         inputHash,
         outcome: findings.length > 0 ? "candidate" : "no_finding",
         reasons: [...composition.reasons, ...reasons],
@@ -158,4 +158,4 @@ function evaluateCd008(context: RuleContext): RuleEvaluation {
   };
 }
 
-export const cd008: DetectionRule = { id: RULE_ID, version: RULE_VERSION, evaluate: evaluateCd008 };
+export const cd008: DetectionRule = { id: RULE_ID, version: RULE_METADATA.CD008.version, evaluate: evaluateCd008 };

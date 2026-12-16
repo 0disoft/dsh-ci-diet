@@ -28,3 +28,14 @@ test("history collection requests only the additional evidence enabled rules nee
     wantsChangedFiles: false, wantsProtection: true, wantsRetention: true,
   });
 });
+
+import { RULE_METADATA } from "../../src/core/rules/registry.ts";
+import { ruleVersionOf } from "../../src/core/config/pr-policy.ts";
+for (const rule of RULES) {
+  test(rule.id + " exposes an independent detection version and consistent patch policy", () => {
+    const spec = RULE_METADATA[rule.id];
+    assert.equal(rule.version, spec.version);
+    if (spec.pr) assert.equal(ruleVersionOf(rule.id), rule.version);
+    if (spec.patch) assert.match(spec.patch.version, /^\d+\.\d+\.\d+$/);
+  });
+}
