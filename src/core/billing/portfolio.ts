@@ -2,7 +2,7 @@ import type { PatchStore } from "../patch/store.ts";
 import type { PortfolioCollection, PortfolioRow } from "../portfolio/store.ts";
 import { sameHistoryWindow } from "../history/window.ts";
 import { ENGINE_VERSION } from "../version.ts";
-import { parseUsageDecimal, usageDecimal } from "./decimal.ts";
+import { parseUsageTotal, usageDecimal } from "./decimal.ts";
 import type { BillingAccount, GithubUsage, UsageRow } from "./github-usage.ts";
 import { billingReconciliationId, reconcileGithubUsage, usageRepository } from "./reconcile.ts";
 
@@ -48,18 +48,18 @@ function period(reader: Reader, usage: GithubUsage, account: BillingAccount, col
       ? reader.readRetainedHistoryEvidence(row.bindingId, row.candidate) : null;
     const rows = groups.get(repository) ?? [];
     const { source, model, buckets } = reconcileGithubUsage({ sha256: usage.sha256, rows }, { ...scope, repository }, evidence);
-    for (const item of source.excluded) exclude(item.reason, item.rows, parseUsageDecimal(item.netUsd)!);
+    for (const item of source.excluded) exclude(item.reason, item.rows, parseUsageTotal(item.netUsd));
     for (const bucket of buckets) {
       if (bucket.status !== "compared" || bucket.model?.baselineListUsd == null || bucket.model.estimatedListSavingsUsd === null) continue;
       priced++;
-      modeled += parseUsageDecimal(bucket.model.baselineListUsd)!;
-      savings += parseUsageDecimal(bucket.model.estimatedListSavingsUsd)!;
+      modeled += parseUsageTotal(bucket.model.baselineListUsd);
+      savings += parseUsageTotal(bucket.model.estimatedListSavingsUsd);
     }
     sourceRows += source.inScope.rows;
-    net += parseUsageDecimal(source.inScope.netUsd)!;
-    gross += parseUsageDecimal(source.inScope.grossUsd)!;
-    discount += parseUsageDecimal(source.inScope.discountUsd)!;
-    matched += parseUsageDecimal(source.matched.netUsd)!;
+    net += parseUsageTotal(source.inScope.netUsd);
+    gross += parseUsageTotal(source.inScope.grossUsd);
+    discount += parseUsageTotal(source.inScope.discountUsd);
+    matched += parseUsageTotal(source.matched.netUsd);
     const measurements = !evidence ? [] : reader.changesForBinding(evidence.binding.bindingId).flatMap(change => {
       const saved = reader.readMeasurement(change.changeId, change);
       if (!saved || Date.parse(saved.measuredAt) < start || Date.parse(saved.measuredAt) >= end) return [];
@@ -108,7 +108,7 @@ export function reconcilePortfolio(reader: Reader, usage: GithubUsage, account: 
     }
   }
   const difference = (key: "netUsd" | "discountUsd") => !before || blockers.size ? null
-    : usageDecimal(parseUsageDecimal(after.billed[key])! - parseUsageDecimal(before.billed[key])!);
+    : usageDecimal(parseUsageTotal(after.billed[key]) - parseUsageTotal(before.billed[key]));
   const result = { schemaVersion: 1 as const, kind: "portfolio" as const, engineVersion: ENGINE_VERSION,
     account, sha256: usage.sha256, currency: "USD", evidence: "github-metered-usage-csv",
     verifiedCausalSavings: false, before, after, comparison: before ? {

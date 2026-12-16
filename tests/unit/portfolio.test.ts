@@ -454,6 +454,11 @@ test("billing portfolio compares exact net USD across pinned collections without
   assert.deepEqual(result.before.repositories[0].measurements, []);
   assert.equal(result.after.comparedModel.pricedBuckets, 2);
   assert.equal(result.verifiedCausalSavings, false);
+  const large = "2026-12-09,Actions,actions_linux,1,minutes,5e29,0,5e29,owner,two";
+  writeFileSync(usage, [...lines, large, large].join("\n"));
+  const totals = await compare();
+  assert.equal(totals.after.billed.netUsd, "1" + "0".repeat(30) + ".029");
+  assert.equal(totals.comparison.netChangeUsd, "9".repeat(30) + ".989");
   writeFileSync(usage, lines.slice(0, -1).join("\n"));
   const missing = await compare();
   assert.equal(missing.comparison.netChangeUsd, null);

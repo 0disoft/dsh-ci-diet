@@ -222,3 +222,15 @@ test("offline CLI reconciliation reuses the same immutable result under concurre
   writeFileSync(saved, JSON.stringify({ ...result, source: { ...result.source, total: { ...result.source.total, netUsd: "99" } } }));
   await assert.rejects(cli("billing", "report", "--id", result.reconciliationId, "--state-dir", stateDir), /STATE_INVALID/);
 });
+
+test("billing breakdown accepts totals wider than a single CSV field", t => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-billing-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const large = row({ quantity: "5e29", gross: "5e29", net: "5e29" });
+  const usage = readGithubUsage(Buffer.from([header, large, large].join("\n")));
+  const breakdown = billingBreakdown(reconcileGithubUsage(usage, scope, model(root)));
+  const total = "1" + "0".repeat(30);
+  assert.equal(breakdown.skus[0]?.minutes, total);
+  assert.equal(breakdown.skus[0]?.netUsd, total);
+  assert.throws(() => readGithubUsage(Buffer.from(header + "\n" + row({ net: total }))), /BILLING_CSV_NUMBER/);
+});

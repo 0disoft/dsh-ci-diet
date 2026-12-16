@@ -6,7 +6,7 @@ import type { simulateJobs } from "./simulate.ts";
 import { scenarioJobs } from "./simulate.ts";
 import { jobKeyOf } from "../workflow/edit-path.ts";
 import { timingTopologyKey } from "./critical-work.ts";
-import { parseUsageDecimal, usageDecimal } from "../billing/decimal.ts";
+import { parseUsageTotal, usageDecimal } from "../billing/decimal.ts";
 import type { BillingReconciliation } from "../billing/reconcile.ts";
 
 export type Forecast = ReturnType<typeof simulateJobs> & {
@@ -79,9 +79,9 @@ export function billingBreakdown(record: BillingReconciliation) {
   for (const bucket of record.buckets) {
     if (bucket.status !== "compared" || !bucket.source) continue;
     const group = skus.get(bucket.sku) ?? { minutes: 0n, net: 0n, discount: 0n };
-    group.minutes += parseUsageDecimal(bucket.source.quantityMinutes)!;
-    group.net += parseUsageDecimal(bucket.source.netUsd)!;
-    group.discount += parseUsageDecimal(bucket.source.discountUsd)!;
+    group.minutes += parseUsageTotal(bucket.source.quantityMinutes);
+    group.net += parseUsageTotal(bucket.source.netUsd);
+    group.discount += parseUsageTotal(bucket.source.discountUsd);
     skus.set(bucket.sku, group);
   }
   return {

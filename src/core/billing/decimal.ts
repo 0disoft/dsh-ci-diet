@@ -3,6 +3,17 @@ const UNIT = 10n ** BigInt(PLACES);
 
 /** CSV decimals and modeled microdollar rates share an exact fixed-point scale. */
 export function parseUsageDecimal(text: string): bigint | null {
+  return parseDecimal(text, 30);
+}
+
+/** Up to 100,000 CSV rows can add five integer digits to a serialized total. */
+export function parseUsageTotal(text: string): bigint {
+  const value = parseDecimal(text, 35);
+  if (value === null) throw new Error("INVALID_USAGE_TOTAL");
+  return value;
+}
+
+function parseDecimal(text: string, maxIntegerDigits: number): bigint | null {
   if (text.length > 64) return null;
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d{1,2}))?$/i.exec(text);
   if (match === null) return null;
@@ -12,7 +23,7 @@ export function parseUsageDecimal(text: string): bigint | null {
   if (digits === "") return 0n;
   const trailingZeros = (whole + fraction).length - (whole + fraction).replace(/0+$/, "").length;
   const exponent = Number(match[4] ?? 0) - fraction.length + trailingZeros;
-  if (exponent < -PLACES || digits.length + exponent > 30) return null;
+  if (exponent < -PLACES || digits.length + exponent > maxIntegerDigits) return null;
   const value = BigInt(digits) * (10n ** BigInt(PLACES + exponent));
   return match[1] === "-" ? -value : value;
 }
