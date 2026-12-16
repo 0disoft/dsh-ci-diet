@@ -270,3 +270,12 @@ test("joint changes unlock a tied critical path and isolate different branches",
   assert.throws(()=>simulateJobs(h,path,[{job:"build",reducePercent:20},{job:"build",leg:"build 18",reducePercent:20}]),/OVERLAPPING/);
   assert.equal(simulateJobs(h,path,[{job:"build",leg:"build 18",reducePercent:20}]).scenarios[0]?.runnerReductionSeconds,3);
 });
+
+test("critical runs distinguish a shorter matrix leg from a longest leg tied with lint", () => {
+  const history = evidence([baseline]);
+  const count = (leg: string) =>
+    simulateJobs(history, path, [{ job: "build", leg, reducePercent: 20 }]).scenarios[0]?.criticalRuns;
+  assert.equal(count("build 18"), 0);
+  assert.equal(count("build 24"), 1);
+  assert.equal(simulate(history, path, "build", 20).scenarios[0]?.criticalRuns, 1);
+});

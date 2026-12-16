@@ -112,7 +112,7 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
         return c.job === node.job.key &&
           (c.caller ?? "") === calls.join("/") &&
           (!c.leg || c.leg === jobs[i]!.name)
-          ? [{ key: node.key, name: jobs[i]!.name, root: calls[0] ?? c.job }]
+          ? [{ key: node.key, name: jobs[i]!.name }]
           : [];
       }),
     );
@@ -163,7 +163,7 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
           const saved = duration * (changes[i]!.reducePercent / 100);
           times.set(target.key, duration - saved);
           runner += saved;
-          critical ||= v.jobs.includes(target.root);
+          critical ||= v.criticalLeaves.includes(target.key);
           if (duration > longest) {
             longest = duration;
             slowest = target.name;

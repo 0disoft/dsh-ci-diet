@@ -48,7 +48,7 @@ export function criticalPath(run: HistoryRun, jobs: readonly HistoryJob[]) {
   if (durations.size !== instanceCount) return { reason: "MISSING_JOB_INSTANCES" };
   const timingGraph = timingGraphOf(graph);
   const path = criticalWork(timingGraph, durations);
-  return path === null ? { reason: "INVALID_JOB_GRAPH" } : { millis: path.duration, jobs: path.groups, timingGraph, durations, attributions };
+  return path === null ? { reason: "INVALID_JOB_GRAPH" } : { millis: path.duration, jobs: path.groups, criticalLeaves: path.jobs, timingGraph, durations, attributions };
 }
 
 function summarise(values: readonly Timing[], total: number, measurement: string, includeExclusions = false) {
