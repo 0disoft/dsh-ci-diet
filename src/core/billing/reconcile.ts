@@ -160,7 +160,8 @@ function modelUsage(model: ReturnType<typeof modelEvidence>, scope: BillingScope
       exclude("MODEL_JOB_TIMESTAMPS_UNVERIFIED");
       continue;
     }
-    const date = start.slice(0, 10), endDay = end.slice(0, 10);
+    // The completion instant is excluded from the job's elapsed time.
+    const date = start.slice(0, 10), endDay = new Date(Date.parse(end) - 1).toISOString().slice(0, 10);
     if (endDay < scope.from || date > scope.to) continue;
     if (date !== endDay) {
       exclude("MODEL_JOB_CROSSES_UTC_DAY");

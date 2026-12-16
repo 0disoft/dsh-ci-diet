@@ -54,7 +54,7 @@ const csv = Buffer.from("\uFEFF" + [
   row({ date: "2026-10-21", sku: "actions_linux_arm", gross: ".005", net: ".005" }),
 ].join("\r\n") + "\r\n");
 
-function model(root: string) {
+function model(root: string, windowsStart = "2026-10-20T23:59:00Z") {
   const binding = createLocalBinding(root, "2026-10-22T01:00:00Z", { repositoryFullName: "acme/app" }).binding;
   const job = (jobId: string, sku: string, startedAt: string, durationMillis: number): HistoryJob => ({
     jobId, sku, runId: "100", attempt: 1, name: jobId, workflowPath: ".github/workflows/ci.yml", startedAt, durationMillis,
@@ -65,7 +65,7 @@ function model(root: string) {
     job("1", "actions_linux", "2026-10-20T04:00:00Z", 90_000),
     job("2", "actions_linux", "2026-10-19T23:01:00-05:00", 30_000),
     job("3", "actions_macos", "2026-10-20T04:00:00Z", 35_000),
-    job("4", "actions_windows", "2026-10-20T23:59:00Z", 120_000),
+    job("4", "actions_windows", windowsStart, 120_000),
     job("5", "actions_windows", "2026-10-20T04:00:00Z", 90_000),
     job("6", "actions_linux", "2026-10-21T04:00:00Z", 30_000),
   ];
@@ -233,4 +233,20 @@ test("billing breakdown accepts totals wider than a single CSV field", t => {
   assert.equal(breakdown.skus[0]?.minutes, total);
   assert.equal(breakdown.skus[0]?.netUsd, total);
   assert.throws(() => readGithubUsage(Buffer.from(header + "\n" + row({ net: total }))), /BILLING_CSV_NUMBER/);
+});
+
+test("a job ending at UTC midnight consumes minutes only on the preceding day", t => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-billing-midnight-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dates = { ...scope, from: "2026-10-19", to: "2026-10-20" };
+  const usage = readGithubUsage(Buffer.from([header, ...[dates.from, dates.to].map(date =>
+    row({ date, sku: "actions_windows", quantity: "2" }))].join("\n")));
+  const compare = (start: string) => reconcileGithubUsage(usage, dates, model(root, start)).buckets
+    .filter(bucket => bucket.sku === "actions_windows");
+  const exact = compare("2026-10-19T23:58:00Z");
+  assert.deepEqual(exact.map(b => [b.date, b.status, b.model?.baselineMinutes]), [
+    [dates.from, "compared", 2], [dates.to, "compared", 2],
+  ]);
+  const crossing = compare("2026-10-19T23:58:00.001Z");
+  assert.deepEqual(crossing.map(b => b.reason), ["MODEL_JOB_CROSSES_UTC_DAY", "MODEL_JOB_CROSSES_UTC_DAY"]);
 });
