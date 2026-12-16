@@ -126,6 +126,7 @@ function matrixLiteral(node: Node | null | undefined): Node | null | undefined {
 
 function readMatrix(matrixNode: Node | null | undefined): MatrixPlan | null {
   if (matrixNode === null || matrixNode === undefined) return null;
+  const yamlMapping = isMap(matrixNode);
   matrixNode = matrixLiteral(matrixNode);
   if (!isMap(matrixNode)) return { axes: [], include: [], exclude: [], dynamic: true };
   const axes: MatrixAxis[] = [];
@@ -138,7 +139,8 @@ function readMatrix(matrixNode: Node | null | undefined): MatrixPlan | null {
       dynamic = true;
       continue;
     }
-    const value = matrixLiteral(pair.value as Node | null);
+    const entry = pair.value as Node | null;
+    const value = yamlMapping ? matrixLiteral(entry) : entry;
     if (name === "include" || name === "exclude") {
       if (!isSeq(value)) {
         dynamic = true;

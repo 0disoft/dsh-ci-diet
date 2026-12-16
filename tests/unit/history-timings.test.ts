@@ -295,3 +295,23 @@ test("forecast groups use the PR base branch only for pull request events", () =
   const pulls = simulate(evidence([pullRun("102", "main"), pullRun("103", "release")]), path, "start", 50);
   assert.deepEqual(pulls.scenarios.map(s => [s.baseBranch, s.samples]), [["main", 1], ["release", 1]]);
 });
+
+test("decoded matrix strings cannot supply a second fromJSON expression", () => {
+  for (const data of [
+    { node: "${{ fromJSON('[18,20]') }}" },
+    { include: `\${{ fromJSON('[{"node":18}]') }}` },
+    { node: [18, 20], exclude: `\${{ fromJSON('[{"node":20}]') }}` },
+  ]) {
+    const literal = JSON.stringify(data).replaceAll("'", "''").replace("$", "\\u0024");
+    const definition = parseWorkflow(path, `on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: \${{ fromJSON('${literal}') }}`);
+    assert.equal(definition.jobs[0]?.matrix?.dynamic, true);
+    const result = attributeWorkflowJobs(definition, [{ name: "test (18)" }]);
+    assert.equal(result.issues[0]?.reason, "UNRESOLVED_MATRIX");
+    assert.equal(result.attributions[0]?.ok, false);
+  }
+});
