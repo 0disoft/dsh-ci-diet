@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.30.0 - Unreleased
+
+- Read compact journal pages from a validated time index and split snapshot pointer parsing.
+
 ## 0.29.0 - Unreleased
 
 - Version detection and patch capabilities independently per rule.

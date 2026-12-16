@@ -153,11 +153,11 @@ function backupManifestHash(directory: string): string | null {
 }
 
 function planLocation({ plan }: StoredPlan) {
-  return { id: plan.planId, bindingId: plan.payload.bindingId };
+  return { id: plan.planId, bindingId: plan.payload.bindingId, at: plan.payload.createdAt };
 }
 
 function changeLocation(change: AppliedChange) {
-  return { id: change.changeId, bindingId: change.bindingId };
+  return { id: change.changeId, bindingId: change.bindingId, at: change.updatedAt };
 }
 
 export class PatchStore {
@@ -391,7 +391,7 @@ export class PatchStore {
 
   private publishPlan(plan: PatchPlan, meta?: PlanMeta): void {
     const id = requireId(plan.planId, "planId");
-    this.journal.publish("plans", { id, bindingId: plan.payload.bindingId }, () => {
+    this.journal.publish("plans", { id, bindingId: plan.payload.bindingId, at: plan.payload.createdAt }, () => {
       if (meta !== undefined) this.writeJsonUnlocked(this.path("plans", id + ".meta.json"), meta);
       this.writeJsonUnlocked(this.path("plans", id + ".json"), plan);
     }, () => this.listPlans().map(planLocation));
@@ -444,6 +444,14 @@ export class PatchStore {
       // The lock is already held; do not reacquire it or rewrite metadata.
       this.publishPlan(plan);
     });
+  }
+
+  planPage(bindingId: string, after?: string) {
+    return this.journal.page("plans", bindingId, after, planLocation, id => this.readPlan(id));
+  }
+
+  changePage(bindingId: string, after?: string) {
+    return this.journal.page("changes", bindingId, after, changeLocation, id => this.readChange(id));
   }
 
   plansForBinding(bindingId: string): StoredPlan[] {

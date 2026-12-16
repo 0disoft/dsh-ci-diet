@@ -194,10 +194,14 @@ export class ReviewService {
       const selectedChange = section === "change" && binding ? reader.readChange(request.id!) : null;
       if (section === "plan" && (!selectedPlan || selectedPlan.plan.payload.bindingId !== binding?.bindingId)) throw new Error("PLAN_NOT_FOUND");
       if (section === "change" && (!selectedChange || selectedChange.bindingId !== binding?.bindingId)) throw new Error("CHANGE_NOT_FOUND");
-      const plans = selectedPlan ? [selectedPlan] : !binding || section === "change" || section === "changes" ? [] : reader.plansForBinding(binding.bindingId);
-      const changes = selectedChange ? [selectedChange] : !binding || section === "plans" ? [] : reader.changesForBinding(binding.bindingId);
-      const planPage = compact ? reviewPage(plans, ({ plan }) => [plan.payload.createdAt, plan.planId], after) : { items: plans, next: null };
-      const changePage = compact ? reviewPage(changes, change => [change.updatedAt, change.changeId], after) : { items: changes, next: null };
+      // Full lifecycle joins still require the complete journal.
+      const pageOnly = compact && !reports.length && !request.quality && !selectedPlan && !selectedChange && section !== "history";
+      const pp = pageOnly && binding && section !== "changes" ? reader.planPage(binding.bindingId, after) : null;
+      const cp = pageOnly && binding && section !== "plans" ? reader.changePage(binding.bindingId, after) : null;
+      const plans = pp ? pp.items : selectedPlan ? [selectedPlan] : !binding || section === "change" || section === "changes" ? [] : reader.plansForBinding(binding.bindingId);
+      const changes = cp ? cp.items : selectedChange ? [selectedChange] : !binding || section === "plans" ? [] : reader.changesForBinding(binding.bindingId);
+      const planPage = pp ? pp : compact ? reviewPage(plans, ({ plan }) => [plan.payload.createdAt, plan.planId], after) : { items: plans, next: null };
+      const changePage = cp ? cp : compact ? reviewPage(changes, change => [change.updatedAt, change.changeId], after) : { items: changes, next: null };
       const measurements = new Map((compact && !selectedChange ? [] : changes).map(change =>
         [change.changeId, reader.readMeasurement(change.changeId, change)]));
       const usedPlans = new Set(changes.filter(change => change.state !== "NOT_APPLIED").map(change => change.planId));
@@ -228,7 +232,7 @@ export class ReviewService {
         qualityRules: quality?.rules ?? [], reviewError,
         ...(compact ? { pages: {
           plans: planPage.next, changes: changePage.next, history: historyPage.next,
-          planCount: plans.length, changeCount: changes.length, historyCount: records.length,
+          planCount: pp?.count ?? plans.length, changeCount: cp?.count ?? changes.length, historyCount: records.length,
         } } : {}),
         reviewHistory: historyPage.items.map(record => ({ ...record, lifecycle: links.get(record.evaluation.fingerprint) ?? null })),
         plans: (section === "history" ? [] : planPage.items).map(stored => {
