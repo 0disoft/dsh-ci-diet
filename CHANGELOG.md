@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.40.0 - Unreleased
+
+- Separate job and definition collection, checkpoint storage and scheduling
+
 ## 0.39.0 - Unreleased
 
 - Index lifecycle links and reuse history grouping per dashboard

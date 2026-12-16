@@ -1,24 +1,23 @@
 import type { Config, Dimension, MissingScope } from "../contracts/schema.ts";
 import { assertValidDocument } from "../contracts/validate.ts";
-import { workflowFilePath, cachedWorkflowParser } from "./definitions.ts";
-import type { WorkflowDefinition } from "../workflow/model.ts";
+import { collectJobs, failureReason, missingScope } from "./collect-jobs.ts";
+import { evidenceReaders } from "./evidence-readers.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
 import { RequestBudget } from "../../adapters/github/budget.ts";
 import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/transport.ts";
 import { GitHubClient } from "../../adapters/github/client.ts";
 import type { GitHubRun } from "../../adapters/github/client.ts";
-import { isCommitSha, readLocalWorkflowCalls, resolveWorkflowEvidence } from "../../adapters/github/workflow-evidence.ts";
+import { readLocalWorkflowCalls, resolveWorkflowEvidence } from "../../adapters/github/workflow-evidence.ts";
 import { incrementalWindow, indexRun, SyncObservations, type CheckpointStore } from "./checkpoint.ts";
-import { durationMillisBetween, skuForLabels } from "./model.ts";
 import { DEFAULT_SYNC_DEADLINE_MS } from "../policy/constants.ts";
 import { collectionNeeds, DEFAULT_ENABLED_RULES } from "../rules/registry.ts";
 import { withDeadline } from "../support/deadline.ts";
 import { mapWithConcurrency } from "../support/concurrency.ts";
 import { validCollectionWindow, type HistoryWindow } from "./window.ts";
-import type { ArtifactRecord, HistoryBundle, HistoryJob, HistoryPull, HistoryRun, ProtectionSnapshot, RetentionSnapshot } from "./model.ts";
+import type { ArtifactRecord, HistoryBundle, HistoryPull, HistoryRun, ProtectionSnapshot, RetentionSnapshot } from "./model.ts";
 
 const PAGE_SIZE = 100;
-const JOB_PAGE_SIZE = 100;
+
 const MAX_ARTIFACT_PAGES = 3;
 
 
@@ -33,28 +32,6 @@ export interface SyncResult {
 
 function isoSeconds(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-/** Keep the machine code with the human message when a collection step degrades. */
-function failureReason(error: unknown, fallback: string): string {
-  if (error instanceof GitHubError) return error.code + ": " + error.message;
-  return error instanceof Error ? error.message : fallback;
-}
-
-function missingScope(partial: Omit<MissingScope, "runId" | "attempt" | "path" | "pullRequest" | "branch" | "from" | "to"> & Partial<MissingScope>): MissingScope {
-  return {
-    family: partial.family,
-    resource: partial.resource,
-    runId: partial.runId ?? null,
-    attempt: partial.attempt ?? null,
-    path: partial.path ?? null,
-    pullRequest: partial.pullRequest ?? null,
-    branch: partial.branch ?? null,
-    from: partial.from ?? null,
-    to: partial.to ?? null,
-    reason: partial.reason,
-    resumable: partial.resumable,
-  };
 }
 
 export interface SyncOptions {
@@ -244,113 +221,7 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   const workflowPaths = new Map<number, string>();
   for (const workflow of workflows) workflowPaths.set(workflow.id, workflow.path);
 
-  interface CollectedRun {
-    readonly run: GitHubRun;
-    readonly workflowPath: string;
-    readonly attempts: number;
-    readonly jobs: HistoryJob[];
-    readonly pullRequestNumbers: readonly number[];
-    readonly jobsFetched: number;
-    readonly jobsPageTruncated: boolean;
-    readonly runMissingScopes: readonly MissingScope[];
-  }
-
-  const collectedRuns = await mapWithConcurrency(runs, concurrency, async (run): Promise<CollectedRun> => {
-    signal?.throwIfAborted();
-    const workflowPath = workflowFilePath(run, workflowPaths);
-    const pullRequestNumbers = (run.pull_requests ?? []).map((pull) => pull.number);
-    const jobs: HistoryJob[] = [];
-    const runMissingScopes: MissingScope[] = [];
-    let fetched = 0;
-    let pageTruncated = false;
-    const attempts = Math.max(1, run.run_attempt);
-    for (let attempt = attempts; attempt >= 1; attempt -= 1) {
-      signal?.throwIfAborted();
-      const key = JSON.stringify([API_VERSION, "jobs", run.id, attempt, workflowPath, run.head_sha, run.created_at]);
-      const finalized = isCommitSha(run.head_sha) && (attempt < attempts || run.status === "completed" && typeof run.conclusion === "string");
-      const cached = finalized ? observations.cached(key) : undefined;
-      if (cached?.kind === "jobs" && cached.jobs.every((job) => job?.runId === String(run.id) && job.attempt === attempt && job.workflowPath === workflowPath)) {
-        for (const job of cached.jobs) jobs.push(job);
-        fetched += cached.jobs.length;
-        observations.reused.attempts++;
-        continue;
-      }
-      const jobIds = new Set<number>();
-      let paginationChanged = false;
-      let reportedJobCount = 0;
-      let totalStable = true;
-      let expectedJobs: number | null = null;
-      let allTerminal = true;
-      const firstJob = jobs.length;
-      try {
-        for (let page = 1; page <= 10; page += 1) {
-          const result = await effectiveClient.attemptJobs(run.id, attempt, page, JOB_PAGE_SIZE);
-          signal.throwIfAborted();
-          // Count against the largest total for this attempt, not a later,
-          // smaller page total or another attempt's independently listed jobs.
-          if (result.totalCount !== null && Number.isSafeInteger(result.totalCount) && result.totalCount >= 0) {
-            if (expectedJobs !== null && expectedJobs !== result.totalCount) totalStable = false;
-            expectedJobs = result.totalCount;
-            reportedJobCount = Math.max(reportedJobCount, result.totalCount);
-          } else totalStable = false;
-          const previousCount = jobIds.size;
-          for (const job of result.items) {
-            if (job.status !== "completed" || typeof job.conclusion !== "string" || !Number.isSafeInteger(job.id) || job.id < 1) allTerminal = false;
-            // Keep one observation per attempt/job, so overlapping pages cannot
-            // inflate timeout cohorts or scenario evidence.
-            if (jobIds.has(job.id)) {
-              paginationChanged = true;
-              continue;
-            }
-            jobIds.add(job.id);
-            fetched += 1;
-            const durationMillis = job.started_at === null ? null : durationMillisBetween(job.started_at, job.completed_at);
-            if (job.conclusion === "success" && durationMillis === null) allTerminal = false;
-            jobs.push({
-              jobId: String(job.id),
-              runId: String(run.id),
-              attempt,
-              name: job.name,
-              workflowPath,
-              conclusion: job.conclusion,
-              startedAt: job.started_at ?? "",
-              completedAt: job.completed_at,
-              durationMillis,
-              labels: job.labels ?? [],
-              runnerName: job.runner_name ?? null,
-              sku: skuForLabels(job.labels ?? []),
-            });
-          }
-          if (!result.hasNext) {
-            if (!paginationChanged && jobIds.size < reportedJobCount) {
-              runMissingScopes.push(missingScope({ family: "jobs", resource: "actions.runs.jobs", runId: String(run.id), attempt, reason: "JOB_COLLECTION_INCOMPLETE", resumable: true }));
-            }
-            if (finalized && allTerminal && totalStable && !paginationChanged && jobIds.size > 0 && expectedJobs === jobIds.size) {
-              observations.record({ kind: "jobs", key, at: now.getTime(), jobs: jobs.slice(firstJob) });
-            }
-            break;
-          }
-          if (jobIds.size === previousCount) {
-            paginationChanged = true;
-            break;
-          }
-          if (page === 10) {
-            pageTruncated = true;
-            runMissingScopes.push(missingScope({ family: "jobs", resource: "actions.runs.jobs", runId: String(run.id), attempt, reason: "JOB_PAGE_LIMIT_REACHED", resumable: true }));
-          }
-        }
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (error instanceof GitHubError && error.code === "AUTH_REQUIRED") throw error;
-        runMissingScopes.push(missingScope({ family: "jobs", resource: "actions.runs.jobs", runId: String(run.id), attempt, reason: failureReason(error, "JOBS_UNAVAILABLE"), resumable: true }));
-      }
-      if (paginationChanged) {
-        runMissingScopes.push(missingScope({ family: "jobs", resource: "actions.runs.jobs", runId: String(run.id), attempt, reason: "JOB_PAGINATION_CHANGED", resumable: true }));
-      }
-    }
-    return { run, workflowPath, attempts, jobs, pullRequestNumbers, jobsFetched: fetched, jobsPageTruncated: pageTruncated, runMissingScopes };
-  }, { signal });
-
+  const collectedRuns = await collectJobs(runs,concurrency,workflowPaths,effectiveClient,observations,signal,now);
   // Merge per-run results in the repository order the listing returned.
   for (const entry of collectedRuns) {
     jobsFetched += entry.jobsFetched;
@@ -361,50 +232,7 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   budget.finish("jobs");
   observations.flush();
 
-  const parseDefinition = cachedWorkflowParser();
-  const workflowsByRef = new Map<string, Promise<WorkflowDefinition>>();
-  const parentsByRef = new Map<string, Promise<readonly string[] | null>>();
-  function readDefinition(path: string, ref: string): Promise<WorkflowDefinition> {
-    const key = JSON.stringify([API_VERSION, "content", path, ref]);
-    const existing = workflowsByRef.get(key);
-    if (existing !== undefined) return existing;
-    const reading = (async () => {
-      signal.throwIfAborted();
-      const cached = observations.cached(key);
-      if (cached?.kind === "content") {
-        observations.reused.definitions++;
-        return parseDefinition(path, cached.text);
-      }
-      const content = await effectiveClient.contents(path, ref);
-      signal.throwIfAborted();
-      if (content === null) throw new Error("WORKFLOW_CONTENT_UNAVAILABLE");
-      const definition = parseDefinition(path, content.text);
-      observations.record({ kind: "content", key, at: now.getTime(), text: content.text });
-      return definition;
-    })();
-    workflowsByRef.set(key, reading);
-    return reading;
-  }
-  function readParents(ref: string): Promise<readonly string[] | null> {
-    const key = JSON.stringify([API_VERSION, "parents", ref]);
-    const existing = parentsByRef.get(key);
-    if (existing !== undefined) return existing;
-    const reading = (async () => {
-      signal.throwIfAborted();
-      const cached = observations.cached(key);
-      if (cached?.kind === "parents" && cached.parents.every(isCommitSha)) {
-        observations.reused.commits++;
-        return cached.parents;
-      }
-      const parents = await effectiveClient.commitParents(ref);
-      signal.throwIfAborted();
-      if (parents !== null) observations.record({ kind: "parents", key, at: now.getTime(), parents });
-      return parents;
-    })();
-    parentsByRef.set(key, reading);
-    return reading;
-  }
-
+  const { readDefinition, readParents } = evidenceReaders(effectiveClient, observations, signal, now);
   const resolvedDefinitions = await mapWithConcurrency(collectedRuns, concurrency, async ({ run, workflowPath }) => {
     try {
       if (!/^\.github\/workflows\/[^/]+\.ya?ml$/i.test(workflowPath)) throw new Error("WORKFLOW_PATH_UNVERIFIABLE");

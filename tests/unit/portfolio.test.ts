@@ -612,3 +612,11 @@ test("200 row delta checkpoints replay cleanly and reduce serialized bytes", t =
   t.diagnostic(JSON.stringify({ full, bytes }));
   assert.ok(bytes < full * 0.4);
 });
+
+import { schedule, requestShare, nextPressure } from "../../src/core/portfolio/scheduling.ts";
+test("bounded scheduling reserves a turn for expensive repositories", () => {
+  const queue = schedule([1,2,3,4,5,6,7,8].map(previous => ({previous})));
+  assert.equal(queue[3]?.previous,8);
+  assert.equal(requestShare(4,3,10,30,0),2);
+  assert.equal(nextPressure(0.5,true,0,false),0.5);
+});

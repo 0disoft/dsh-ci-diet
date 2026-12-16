@@ -1,3 +1,4 @@
+import { checkpointStore } from "../history/checkpoint-store.ts";
 import { JournalIndex } from "./journal-index.ts";
 import { savedMeasurementOf, type SavedMeasurement } from "../analysis/saved-measurement.ts";
 import type { ChangeEffect } from "../analysis/change-effect.ts";
@@ -6,7 +7,7 @@ import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, open
 import { dirname, join, sep } from "node:path";
 import type { AnalysisReport, AppliedChange, Attestation, PatchPlan, PlanStatus, RepositoryBinding } from "../contracts/schema.ts";
 import type { HistoryBundle } from "../history/model.ts";
-import { CHECKPOINT_MAX_BYTES, checkpointText, readCheckpoint, type CheckpointItem, type CheckpointStore } from "../history/checkpoint.ts";
+import { type CheckpointStore } from "../history/checkpoint.ts";
 import { assertValidDocument, validationErrors } from "../contracts/validate.ts";
 import type { DocumentKind } from "../contracts/validate.ts";
 import { digestOf } from "../../shared/cdj1.ts";
@@ -605,32 +606,9 @@ export class PatchStore {
 
   /** Separate from committed snapshots. Only the sync collector can consume this cache. */
   syncCheckpoint(workspaceRoot: string, repository: string, cacheDays: number): CheckpointStore {
-    const scope = digestOf({ workspaceRoot, repository: repository.toLowerCase() }).slice("sha256:".length);
-    const directory = this.path("cache");
-    const path = join(directory, "sync-" + scope + ".json");
-    const cap = this.limits?.cacheMaxBytes ?? 0;
-    const limit = cap > 0 ? Math.min(CHECKPOINT_MAX_BYTES, cap) : CHECKPOINT_MAX_BYTES;
-    const read = (repositoryId: string, now: Date): CheckpointItem[] => {
-      try {
-        if (!lstatSync(directory).isDirectory()) return [];
-        const entry = lstatSync(path);
-        if (!entry.isFile() || entry.size > limit) return [];
-        return readCheckpoint(this.readJson<unknown>(path), repositoryId, ageCutoff(now, cacheDays));
-      } catch { return []; }
-    };
-    return { read, merge: (repositoryId, now, items) => {
-      if (items.length === 0) return;
-      this.withWriteLock(() => {
-        if (existsSync(directory) && !lstatSync(directory).isDirectory()) throw new Error("SYNC_CACHE_UNAVAILABLE");
-        const merged = new Map(read(repositoryId, now).map((item) => [item.key, item]));
-        for (const item of items) {
-          const existing = merged.get(item.key);
-          if (existing === undefined || existing.at <= item.at) merged.set(item.key, item);
-        }
-        const text = checkpointText(repositoryId, [...merged.values()], limit);
-        if (Buffer.byteLength(text, "utf8") <= limit) this.writeTextUnlocked(path, text);
-      });
-    } };
+    return checkpointStore(workspaceRoot, repository, now => ageCutoff(now,cacheDays), this.path("cache"),
+      this.limits?.cacheMaxBytes ?? 0, { read: path => this.readJson(path), lock: fn => this.withWriteLock(fn),
+        write: (path,text) => this.writeTextUnlocked(path,text) });
   }
 
   changesForBinding(bindingId: string): AppliedChange[] {

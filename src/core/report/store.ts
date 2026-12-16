@@ -1,3 +1,4 @@
+import { readReportPointer } from "./snapshot-pointer.ts";
 import { parseSnapshotPointer, type SnapshotPointer } from "./snapshot-pointer.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
@@ -210,7 +211,7 @@ export class ReportStore {
 
   latestReport(): AnalysisReport | null {
     const snapshotLatest = this.latestSnapshotReport(null);
-    const pointer = this.readReportPointer(this.latestReportPointer());
+    const pointer = readReportPointer(this.latestReportPointer());
     const pointerReport = pointer === null ? null : this.readReportPointerReport(pointer, null);
     if (pointerReport !== null) {
       // Compare the validated standalone pointer with the current generation
@@ -234,7 +235,7 @@ export class ReportStore {
     // A binding id is a file name here, so only pattern-safe ids get a pointer;
     // other schema-valid ids still work through the scan below.
     if (ID_PATTERN.test(bindingId)) {
-      const pointer = this.readReportPointer(this.latestReportPointerFor(bindingId));
+      const pointer = readReportPointer(this.latestReportPointerFor(bindingId));
       if (pointer !== null && pointer.bindingId === bindingId) {
         pointerReport = this.readReportPointerReport(pointer, bindingId);
       }
@@ -677,32 +678,11 @@ export class ReportStore {
   }
 
   /** A malformed or missing pointer is simply a cache miss; the scan is authoritative. */
-  private readReportPointer(path: string): ReportPointer | null {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      return null;
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      return null;
-    }
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (typeof record.reportId !== "string" || !ID_PATTERN.test(record.reportId)) return null;
-    if (typeof record.generatedAt !== "string" || !Number.isFinite(Date.parse(record.generatedAt))) return null;
-    if (typeof record.bindingId !== "string" || record.bindingId.length === 0) return null;
-    return { reportId: record.reportId, generatedAt: record.generatedAt, bindingId: record.bindingId };
-  }
-
   private writeReportPointersUnlocked(report: AnalysisReport, repairPath?: string): void {
     const record: ReportPointer = { reportId: report.reportId, generatedAt: report.generatedAt, bindingId: report.bindingId };
     for (const path of this.reportPointerPaths(report)) {
       if (path !== repairPath) {
-        const current = this.readReportPointer(path);
+        const current = readReportPointer(path);
         // Newest wins even when an older report is saved last (out-of-order sync).
         if (current !== null && Date.parse(current.generatedAt) > Date.parse(record.generatedAt)) continue;
       }
