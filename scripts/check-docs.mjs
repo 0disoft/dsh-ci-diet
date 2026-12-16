@@ -174,3 +174,11 @@ if (failures.length > 0) {
 console.log(
   `docs ok: ${counts.files} files, ${counts.links} links, ${counts.specEntries} spec entries, ${READMES.length} READMEs with matching examples, 0 hangul outside allowlist`,
 );
+
+for (const file of READMES) {
+  const markdown = await readFile(join(root, file), "utf8");
+  const installs = markdown.match(/dsh-ci-diet@[^\s`]+/g) ?? [];
+  if (installs.length < 3 || installs.some(spec => spec !== "dsh-ci-diet@latest")) {
+    throw new Error(file + " must use the published npm latest tag for installation");
+  }
+}

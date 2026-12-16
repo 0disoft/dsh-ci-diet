@@ -3,6 +3,10 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.28.0 - Unreleased
+
+- Use the published latest tag for installation and add guided local and network analysis.
+
 ## 0.27.1 - 2026-12-15
 
 - Remove the DSH upper bound while keeping the minimum at 0.2.1-rc.2.

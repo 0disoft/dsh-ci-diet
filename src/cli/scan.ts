@@ -1,3 +1,4 @@
+import { nextAction } from "../shared/next-action.ts";
 import { resolve } from "node:path";
 import { runStaticScan } from "../core/scan/scan.ts";
 import { lookupGithubRemote } from "../core/scan/binding.ts";
@@ -58,6 +59,7 @@ export function scan(io: CliRuntime, options: Options, locale: Locale): number {
   lines.push(t("cli.scan.staticNote"));
   if (options.out !== null) lines.push(t("cli.scan.written", { path: resolve(io.context.cwd, options.out) }));
 
+  if (options.command === "analyze") lines.push("→ " + nextAction(report.coverage, options.network, report.findings.length));
   io.reportText(outputJson("report", report, options.contract), options, lines);
 
   for (const warning of warnings) io.writeErr(warning + "\n");
@@ -182,6 +184,7 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
   lines.push(t("cli.sync.note"));
   if (options.out !== null) lines.push(t("cli.sync.written", { path: resolve(io.context.cwd, options.out) }));
 
+  if (options.command === "analyze") lines.push("→ " + nextAction(report.coverage, options.network, report.findings.length));
   io.reportText(outputJson("report", report, options.contract), options, lines);
 
   if (options.requireComplete && isIncomplete(report.coverage)) {

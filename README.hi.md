@@ -19,24 +19,24 @@ CI Diet alpha चरण का CLI और DeepSeek Harness (DSH) plugin है�
 CLI के लिए Node `^22.19.0 || >=24.0.0` चाहिए।
 
 ```bash
-npm install --global dsh-ci-diet@0.19.0
+npm install --global dsh-ci-diet@latest
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.19.0
+dsh plugin --profile web add dsh-ci-diet@latest
 dsh --profile web
 ```
 
-Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@0.19.0` इस्तेमाल करें।
+Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@latest` इस्तेमाल करें।
 
-## स्रोत से v0.27.1 चलाएँ
+## स्रोत से v0.28.0 चलाएँ
 
-`v0.27.1` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
+`v0.28.0` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.27.1.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.28.0.tgz
 ```
 
 नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।

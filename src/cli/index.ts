@@ -40,6 +40,7 @@ interface Command {
 }
 
 const commands = new Map<string, Command>([
+  ["analyze", { help: "cli.usage", run: (io, options, locale) => (options.network ? sync : scan)(io, options, locale) }],
   ["scan", { help: "cli.usage", run: scan }],
   ["sync", { help: "cli.sync.help", run: sync }],
   ["digest", { help: "cli.digest.help", run: digestCommand }],
@@ -126,7 +127,7 @@ if (invokedDirectly(process.argv[1])) {
   const argv = process.argv.slice(2);
   // Mutating commands finish their journal and network commands kill their gh
   // child before leaving. Everything else stops once the signal is forwarded.
-  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "sync" || arg === "compare" || arg === "measure" || arg === "portfolio" || arg === "digest");
+  const deferred = argv.some((arg) => arg === "apply" || arg === "revert" || arg === "analyze" || arg === "sync" || arg === "compare" || arg === "measure" || arg === "portfolio" || arg === "digest");
   const controller = new AbortController();
   let interrupted = false;
   let graceTimer: NodeJS.Timeout | null = null;

@@ -290,7 +290,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     || (command !== "portfolio" && command !== "digest" && (checkouts.length > 0 || portfolioFrom !== null || portfolioTo !== null || portfolioMaxAgeHours !== null
       || portfolioProfilePath !== null || portfolioResumeId !== null || portfolioCollectionId !== null || portfolioComparePrevious
       || portfolioRequestLimit !== null))) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
-  if (contract !== null && (!["scan", "sync", "report", "portfolio", "pr-check"].includes(command) || format === "html")) {
+  if (contract !== null && (!["analyze", "scan", "sync", "report", "portfolio", "pr-check"].includes(command) || format === "html")) {
     throw new UsageError("INCOMPATIBLE_OUTPUT_CONTRACT");
   }
   const effectiveCwd = resolve(context.cwd, cwd);

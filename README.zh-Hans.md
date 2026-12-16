@@ -19,24 +19,24 @@ CI Diet 是 alpha 阶段的 CLI 和 DeepSeek Harness（DSH）插件。它会读�
 CLI 需要 Node `^22.19.0 || >=24.0.0`。
 
 ```bash
-npm install --global dsh-ci-diet@0.19.0
+npm install --global dsh-ci-diet@latest
 ci-diet --version
-dsh plugin --profile web add dsh-ci-diet@0.19.0
+dsh plugin --profile web add dsh-ci-diet@latest
 dsh --profile web
 ```
 
-插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@0.19.0`。
+插件会注册 DSH 工具以及 **Settings → CI Diet** 和 **CI Diet 审查** 页面。仅安装不会扫描仓库、节省 runner 分钟或修改 workflow。如果没有全局安装 CLI，可以把 `ci-diet` 换成 `npx dsh-ci-diet@latest`。
 
-## 从源码试用 v0.27.1
+## 从源码试用 v0.28.0
 
-在项目根目录中使用 Bun 构建`v0.27.1` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
+在项目根目录中使用 Bun 构建`v0.28.0` 源码。版本详情请参阅[变更日志](CHANGELOG.md)。
 
 ```bash
 bun install --frozen-lockfile
 bun run build
 node dist/cli/index.js --version
 npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.27.1.tgz
+dsh plugin --profile web add ./dsh-ci-diet-0.28.0.tgz
 ```
 
 若要使用源码构建的 CLI 运行下方示例，请将 `ci-diet` 替换为 `node /path/to/dsh-ci-diet/dist/cli/index.js`，并在要分析的仓库中运行。

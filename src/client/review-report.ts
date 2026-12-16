@@ -1,3 +1,4 @@
+import { nextAction } from "../shared/next-action.ts";
 import * as React from "react";
 import type { ReviewFinding, ReviewMetric, ReviewReport } from "./review.ts";
 
@@ -99,6 +100,7 @@ export function overview(report: ReviewReport, count: number, top: string | unde
     top ? React.createElement("p", { className: "ci-diet-group-desc" }, t("view.ranked") + " · " + top) : null,
     React.createElement("h3", { className: "ci-diet-review-subhead" }, t("coverage.title")),
     coverage,
+    React.createElement("code", null, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
     React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
     React.createElement(
       "div",
