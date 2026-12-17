@@ -3,71 +3,78 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.44.0 - Unreleased
+## 0.44.0 - 2026-12-17
 
-- Report rolling impact with scoped billing and forecast errors
+- Report rolling impact with scoped billing and forecast errors. Keep results
+  for available repositories when a portfolio checkout is missing.
+- Match simulations to individual critical jobs and PR base branches.
+  Compute projected durations without rebuilding the critical path for each variant.
+- Preserve billing totals across large CSV imports and assign jobs ending
+  exactly at UTC midnight to the preceding day.
+- Honor `--format json` for CLI scans, keep nested matrix expressions unresolved,
+  and count cache changes exactly at the configured threshold.
 
-## 0.43.0 - Unreleased
+### Included from 0.43.0
 
 - Evaluate combined changes by environment and visualize critical work
 
-## 0.42.0 - Unreleased
+### Included from 0.42.0
 
 - Audit retry work and verified failure recoveries by job and runner
 
-## 0.41.0 - Unreleased
+### Included from 0.41.0
 
 - Catalog advisory phases and preserve review continuity without inheriting decisions
 
-## 0.40.0 - Unreleased
+### Included from 0.40.0
 
 - Separate job and definition collection, checkpoint storage and scheduling
 
-## 0.39.0 - Unreleased
+### Included from 0.39.0
 
 - Index lifecycle links and reuse history grouping per dashboard
 
-## 0.38.0 - Unreleased
+### Included from 0.38.0
 
 - Share actionable review queues between CLI and DSH
 
-## 0.37.0 - Unreleased
+### Included from 0.37.0
 
 - Calibrate cache judgments and unify confidence readiness
 
-## 0.36.0 - Unreleased
+### Included from 0.36.0
 
 - Summarize local optimization progress, evidence and next steps in reviews and digests.
 
-## 0.35.0 - Unreleased
+### Included from 0.35.0
 
 - Improve sampling diversity and show versioned review uncertainty across rules.
 
-## 0.34.0 - Unreleased
+### Included from 0.34.0
 
 - Simulate verified job reductions and report observed matrix spread.
 
-## 0.33.0 - Unreleased
+### Included from 0.33.0
 
 - Add offline CD009 cache reviews and conservative pip setup hints.
 
-## 0.32.0 - Unreleased
+### Included from 0.32.0
 
 - Order CLI and DSH reviews by optimization goal and flag shared run evidence.
 
-## 0.31.0 - Unreleased
+### Included from 0.31.0
 
 - Checkpoint changed portfolio rows and adapt collection shares to recent work.
 
-## 0.30.0 - Unreleased
+### Included from 0.30.0
 
 - Read compact journal pages from a validated time index and split snapshot pointer parsing.
 
-## 0.29.0 - Unreleased
+### Included from 0.29.0
 
 - Version detection and patch capabilities independently per rule.
 
-## 0.28.0 - Unreleased
+### Included from 0.28.0
 
 - Use the published latest tag for installation and add guided local and network analysis.
 
