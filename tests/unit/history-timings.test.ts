@@ -158,6 +158,12 @@ jobs:
   assert.deepEqual(mac.definitionRefs, run.definitionEvidence.refs);
   assert.equal(new Set(attributions.map((row) => row.ok && row.instance.key)).size, rows.length);
   const result = analyseHistoryTimings(evidence([restored.runs[0]!]));
+  const scenario = simulateJobs(restored, path, [
+    { caller: "check", job: "test", reducePercent: 50 },
+    { job: "lint", reducePercent: 50 },
+  ]).scenarios[0]!;
+  assert.equal(scenario.projectedSeconds, 13, "prepare 3 + mac setup 4 + mac test 4 + finish 2");
+  assert.deepEqual(scenario.choices.map(choice => choice.completionReductionSeconds), [4, 2, 0]);
   assert.equal(result.metrics.criticalPathWorkSeconds.value, 17, "prepare 3 + max(linux 2+5, mac 4+8, lint 10) + finish 2");
   assert.deepEqual(Object.fromEntries(result.byDefinition.get(workflowTimingKey(parent))!.occurrences), { prepare: 1, check: 1, finish: 1 });
 

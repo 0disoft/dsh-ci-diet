@@ -1,5 +1,5 @@
 import { digestOf } from "../../shared/cdj1.ts";
-import { criticalWork, timingTopologyKey } from "./critical-work.ts";
+import { type TimingGraph, timingTopologyKey } from "./critical-work.ts";
 import { criticalPath } from "./history-timings.ts";
 import type { HistoryBundle } from "../history/model.ts";
 import { median } from "../savings/median.ts";
@@ -36,6 +36,24 @@ export function scenarioJobs(value: unknown): Reduction[] {
 
 export function simulate(history: HistoryBundle, workflow: string, job: string, percent: number) {
   return { ...simulateJobs(history, workflow, [{ job, reducePercent: percent }]), job, percent };
+}
+
+// criticalPath already verified the graph and every leaf. Variants change only
+// durations, so a forward pass suffices without reconstructing the critical path.
+function projectedMillis(graph: TimingGraph, times: ReadonlyMap<string, number>): number {
+  const finishes = new Map<string, number>();
+  let longest = 0;
+  for (const { key, needs, legs } of graph.ordered) {
+    let start = 0, duration = 0;
+    for (const parent of needs) start = Math.max(start, finishes.get(parent)!);
+    for (const leg of legs) {
+      duration = Math.max(duration, typeof leg === "string" ? times.get(leg)! : projectedMillis(leg, times));
+    }
+    const finish = start + duration;
+    finishes.set(key, finish);
+    longest = Math.max(longest, finish);
+  }
+  return longest;
 }
 
 export function simulateJobs(history: HistoryBundle, workflow: string, input: Reduction[]) {
@@ -168,10 +186,9 @@ export function simulateJobs(history: HistoryBundle, workflow: string, input: Re
             slowest = target.name;
           }
         }
-      const projected = criticalWork(v.timingGraph, times)!;
       group.samples[index]!.push({
         baseline: v.millis / 1000,
-        projected: projected.duration / 1000,
+        projected: projectedMillis(v.timingGraph, times) / 1000,
         runner: runner / 1000,
         critical,
         slowest,
