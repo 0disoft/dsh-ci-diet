@@ -1,5 +1,5 @@
 import { unresolvedMatrix } from "../workflow/jobkey.ts";
-import { digestOf } from "../../shared/cdj1.ts";
+import { workflowInputHash } from "./history-utils.ts";
 import type { Finding } from "../contracts/schema.ts";
 import { composeCoverage } from "../analysis/coverage.ts";
 import { notApplicableSeconds } from "../savings/metrics.ts";
@@ -33,13 +33,7 @@ function retentionState(entries: readonly { key: string; kind: string; literal: 
 
 function evaluateCd008(context: RuleContext): RuleEvaluation {
   const composition = composeCoverage(context.coverage, RULE_ID);
-  const inputHash = digestOf({
-    ruleId: RULE_ID,
-    workflows: context.workflows
-      .filter(isAnalyzable)
-      .map((workflow) => ({ path: workflow.path, sha256: workflow.sha256 }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-  });
+  const inputHash = workflowInputHash(context, RULE_ID);
 
   if (composition.level === "skip") {
     return {

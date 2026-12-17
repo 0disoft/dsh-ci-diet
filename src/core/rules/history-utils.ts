@@ -54,14 +54,24 @@ export function jobLooksRisky(job: WorkflowJob): boolean {
   return false;
 }
 
-/** Rule input hash: workflow hashes plus the observed run set. */
-export function historyInputHash(context: RuleContext, ruleId: string): string {
-  return digestOf({
+function workflowInputs(context: RuleContext, ruleId: string) {
+  return {
     ruleId,
     workflows: context.workflows
       .filter(isAnalyzable)
       .map((workflow) => ({ path: workflow.path, sha256: workflow.sha256 }))
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  };
+}
+
+export function workflowInputHash(context: RuleContext, ruleId: string): string {
+  return digestOf(workflowInputs(context, ruleId));
+}
+
+/** Rule input hash: workflow hashes plus the observed run set. */
+export function historyInputHash(context: RuleContext, ruleId: string): string {
+  return digestOf({
+    ...workflowInputs(context, ruleId),
     runs: (context.history?.runs ?? [])
       .map((run) => ({ runId: run.runId, headSha: run.headSha, attempt: run.attempt, ...(ruleId === "CD003" ? { pullDiffs: run.pullDiffs ?? [] } : {}) }))
       .sort((a, b) => (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0)),
