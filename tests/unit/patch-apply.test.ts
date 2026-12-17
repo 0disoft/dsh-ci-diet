@@ -1653,16 +1653,22 @@ test("impact counts applied changes through the period boundary and drops revert
   assert.equal(report(0, "monthly").counts.applied, 0);
   const { change } = await applyPlan({ store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" });
   assert.ok(change && change.state === "APPLIED");
+  const reads = t.mock.method(f.store, "readMeasurement");
   assert.equal(report(-1, "monthly").counts.applied, 0);
+  assert.equal(reads.mock.callCount(), 0);
   assert.equal(report(0, "monthly").counts.applied, 1);
   for (const [period, days] of [["monthly", 30], ["quarterly", 90]] as const) {
     const boundary = days * 86_400_000;
+    reads.mock.resetCalls();
     const included = report(boundary, period);
+    assert.equal(reads.mock.callCount(), 1);
+    assert.equal(included.repositories[0]?.changes[0]?.observedMedianSeconds, null);
     assert.deepEqual(included.gaps, []);
     assert.deepEqual(included.repositories[0]?.changes.map(c => c.changeId), [change.changeId]);
     assert.deepEqual(included.counts, { applied: 1, maintained: 1, measured: 0, regressions: 0, improved: 0 });
     assert.deepEqual(included.rates, { maintained: 1, measured: 0, regressions: 0 });
     const expired = report(boundary + 1, period);
+    assert.equal(reads.mock.callCount(), 1, "expired entries do not load measurements");
     assert.equal(expired.counts.applied, 0);
     assert.deepEqual(expired.rates, { maintained: null, measured: null, regressions: null });
   }

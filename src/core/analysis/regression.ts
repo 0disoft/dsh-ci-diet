@@ -100,12 +100,18 @@ export function timingDrift(effect: ChangeEffect) {
       && increaseTicks >= 10 * ticksPerSecond && increaseTicks * 5 >= initialTicks };
 }
 
-export function auditChanges(store: PatchStore, bindingId: string, root: string, maxBytes: number, checkBinding = false) {
+export function auditChanges(store: PatchStore, bindingId: string, root: string, maxBytes: number, checkBinding = false,
+  impactWindow?: { from: number; through: number }) {
   const changes = store.changesForBinding(bindingId).filter(change => change.state === "APPLIED");
   if (!changes.length) return [];
   if (checkBinding && createLocalBinding(root, changes[0]!.updatedAt).binding.bindingId !== bindingId) {
     throw new Error("CHECKOUT_BINDING_CHANGED");
   }
+  const selected = impactWindow === undefined ? changes : changes.filter(change => {
+    const applied = Date.parse(change.updatedAt);
+    return applied >= impactWindow.from && applied <= impactWindow.through;
+  });
+  if (!selected.length) return [];
   const files = discoverWorkflows(root, { maxBytes });
   const hashes = new Map<string, string>();
   function inspect(change: AppliedChange): State {
@@ -126,7 +132,7 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
       || parseWorkflow(file.path, backup.afterText).sha256 !== change.after.hash) return "unknown";
     return targetState(backup.afterText, file.text, plan.payload.edits);
   }
-  return changes.map(change => {
+  return selected.map(change => {
     const state = inspect(change);
     const measurement = store.readMeasurement(change.changeId, change);
     const timing = measurement ? timingDrift(measurement.effect) : null;
@@ -136,6 +142,8 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
       : interval.upperSeconds < 0 ? "slower" : "inconclusive";
     return { outcome, confidenceReason: confidence?.reason ?? null, changeId: change.changeId, file: change.workflowPath, appliedAt: change.updatedAt, state,
       measuredAt: measurement?.measuredAt ?? null, timing,
-      review: outcome === "slower" || state === "removed" || state === "modified" || timing?.degraded === true };
+      review: outcome === "slower" || state === "removed" || state === "modified" || timing?.degraded === true,
+      ...(impactWindow ? { observedMedianSeconds: measurement?.effect.comparisonStatus === "verified-transition"
+        ? measurement.effect.observedMedianReductionSeconds : null } : {}) };
   });
 }

@@ -129,18 +129,7 @@ export function impact(
       return [];
     }
     seen.add(key);
-    const changes = auditChanges(store, id, path, maxBytes, true)
-      .filter((c) => Date.parse(c.appliedAt) >= start && Date.parse(c.appliedAt) <= now.getTime())
-      .map((c) => {
-        const measurement = store.readMeasurement(c.changeId);
-        return {
-          ...c,
-          observedMedianSeconds:
-            measurement?.effect.comparisonStatus === "verified-transition"
-              ? measurement.effect.observedMedianReductionSeconds
-              : null,
-        };
-      });
+    const changes = auditChanges(store, id, path, maxBytes, true, { from: start, through: now.getTime() });
     return [{ repository: name, bindingId: id, changes }];
   });
   const rows = repositories.flatMap((r) => r.changes);
