@@ -1,3 +1,4 @@
+import { missingScope } from "../../src/core/history/collect-jobs.ts";
 import { readLocalWorkflowCalls } from "../../src/adapters/github/workflow-evidence.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -314,4 +315,40 @@ jobs:
     assert.equal(result.issues[0]?.reason, "UNRESOLVED_MATRIX");
     assert.equal(result.attributions[0]?.ok, false);
   }
+});
+
+test("CD010 requires two distinct recovered runs and separates incomplete retry evidence", () => {
+  const definition = parseWorkflow(path, "on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n");
+  const recovered = (runId: string, attempts: number): HistoryRun => ({
+    ...baseline, definition, runId, attempt: attempts,
+    jobs: Array.from({ length: attempts }, (_, i) => ({
+      ...job("check", 10, 20, Number(runId) * 10 + i), runId, attempt: i + 1,
+      conclusion: i % 2 === 0 ? "failure" : "success",
+    })).reverse(),
+  });
+  const first = recovered("100", 4);
+  const second = recovered("101", 2);
+  const single = retries(evidence([first]));
+  assert.deepEqual(single.rows[0]?.recoveredRuns, ["100"]);
+  assert.equal(single.rows[0]?.failures, 1);
+  assert.equal(single.rows[0]?.instabilityCandidate, false);
+
+  const history = evidence([second, first]);
+  const both = retries(history);
+  assert.equal(both.partial, false);
+  assert.equal(both.rows.length, 1);
+  assert.equal(both.rows[0]?.attempts, 4);
+  assert.deepEqual(both.rows[0]?.recoveredRuns, ["100", "101"]);
+  assert.equal(both.rows[0]?.instabilityCandidate, true);
+  assert.equal(both.observedRetrySeconds, 40);
+  assert.equal(both.unverifiedSeconds, 0);
+
+  const gap = missingScope({ family: "jobs", resource: "actions.runs.jobs", runId: second.runId,
+    attempt: 1, reason: "JOB_COLLECTION_INCOMPLETE", resumable: true });
+  const partial = retries({ ...history, missingScopes: [gap] });
+  assert.equal(partial.partial, true);
+  assert.equal(partial.observedRetrySeconds, 40);
+  assert.equal(partial.unverifiedSeconds, 10);
+  assert.deepEqual(partial.rows, single.rows);
+  assert.equal(partial.rows[0]?.retrySeconds, 30);
 });
