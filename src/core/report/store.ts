@@ -3,7 +3,7 @@ import { parseSnapshotPointer, type SnapshotPointer } from "./snapshot-pointer.t
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { reportMode } from "../analysis/report.ts";
+import { historyIdentity, matchesHistoryIdentity, reportMode } from "../analysis/report-id.ts";
 import type { AnalysisReport, RepositoryBinding } from "../contracts/schema.ts";
 import { assertValidDocument, type DocumentKind } from "../contracts/validate.ts";
 import type { HistoryBundle } from "../history/model.ts";
@@ -274,10 +274,8 @@ export class ReportStore {
     const history = this.readHistory(legacyPath);
     if (binding === null || binding.bindingId !== id || history === null
       || binding.repositoryFullName.toLowerCase() !== history.repositoryFullName.toLowerCase()) return null;
-    const source = "history:" + history.repositoryFullName + "@" + history.requestedFrom + ".." + history.requestedTo;
-    const runHash = digestOf({ history: history.runs.map((run) => run.runId).sort() });
-    const report = this.scanLatestReport(id, (candidate) => candidate.normalizedInputs.sourceRefs.includes(source)
-      && candidate.inputHashes.includes(runHash) && candidate.coverage.requestedFrom === history.requestedFrom
+    const identity = historyIdentity(history);
+    const report = this.scanLatestReport(id, (candidate) => matchesHistoryIdentity(candidate, identity) && candidate.coverage.requestedFrom === history.requestedFrom
       && candidate.coverage.requestedTo === history.requestedTo);
     return report === null ? null : { binding, history, report };
   }
@@ -383,9 +381,8 @@ export class ReportStore {
     if (binding === null || binding.bindingId !== id || history === null
       || history.repositoryFullName.toLowerCase() !== binding.repositoryFullName.toLowerCase()
       || !sameHistoryWindow(historyWindowOf(history), candidate.window)) return null;
-    const source = "history:" + history.repositoryFullName + "@" + history.requestedFrom + ".." + history.requestedTo;
-    const runHash = digestOf({ history: history.runs.map((run) => run.runId).sort() });
-    return report.normalizedInputs.sourceRefs.includes(source) && report.inputHashes.includes(runHash) ? { report, history, binding } : null;
+    const identity = historyIdentity(history);
+    return matchesHistoryIdentity(report, identity) ? { report, history, binding } : null;
   }
 
   private snapshotPointerPath(bindingId: string): string {

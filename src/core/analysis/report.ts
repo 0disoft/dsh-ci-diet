@@ -1,7 +1,6 @@
 /** Build an observed report from GitHub run history and the local workflows. */
-import { digestOf } from "../../shared/cdj1.ts";
 import { buildCoverage } from "./coverage.ts";
-import { reportIdFor } from "./report-id.ts";
+import { historyIdentity, reportIdFor } from "./report-id.ts";
 import { assertValidDocument } from "../contracts/validate.ts";
 import type { AnalysisReport, Config, JobInput, RepositoryBinding, RuleResult } from "../contracts/schema.ts";
 import { PRICING_SNAPSHOT } from "../data/index.ts";
@@ -29,9 +28,7 @@ export interface HistoryReportResult {
   readonly evaluations: readonly RuleEvaluation[];
 }
 
-export function reportMode(report: AnalysisReport): "static" | "history" {
-  return report.normalizedInputs.sourceRefs.some((ref) => ref.startsWith("history:")) ? "history" : "static";
-}
+export { reportMode } from "./report-id.ts";
 
 function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]): JobInput[] {
   const byId = new Map<string, { durationMillis: number; attempt: number; sku: string | null }>();
@@ -103,13 +100,14 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
   const removals = evaluations.flatMap((evaluation) => evaluation.removals);
   const jobs = jobsFrom(input.history, removals);
   const { metrics } = computeReportMetrics(jobs, { unavailableReason: "HISTORY_EMPTY", billing: input.config.billing ?? null });
+  const { source, runHash } = historyIdentity(input.history);
   const inputHashes = input.workflows
     .map((workflow) => workflow.sha256)
-    .concat(digestOf({ history: input.history.runs.map((run) => run.runId).sort() }))
+    .concat(runHash)
     .sort();
   const sourceRefs = input.workflows
     .map((workflow) => "workflow:" + workflow.path + "@" + workflow.sha256)
-    .concat("history:" + input.history.repositoryFullName + "@" + input.history.requestedFrom + ".." + input.history.requestedTo)
+    .concat(source)
     .sort();
   const content: Omit<AnalysisReport, "reportId"> = {
     schemaVersion: 2,

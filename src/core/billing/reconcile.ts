@@ -1,3 +1,4 @@
+import { historyIdentity, matchesHistoryIdentity } from "../analysis/report-id.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { loadPricingSnapshot } from "../data/index.ts";
 import type { HistoryJob } from "../history/model.ts";
@@ -108,11 +109,10 @@ function daySku({ date, sku }: ScopeKey): string {
 function modelEvidence(evidence: HistoryEvidence | null, repository: string) {
   if (evidence === null) return null;
   const { binding, report, history } = evidence;
-  const source = "history:" + history.repositoryFullName + "@" + history.requestedFrom + ".." + history.requestedTo;
-  const runHash = digestOf({ history: history.runs.map((run) => run.runId).sort() });
+  const identity = historyIdentity(history);
   if (report.provenance !== "observed" || binding.bindingId !== report.bindingId
     || binding.repositoryFullName.toLowerCase() !== repository || history.repositoryFullName.toLowerCase() !== repository
-    || !report.normalizedInputs.sourceRefs.includes(source) || !report.inputHashes.includes(runHash)
+    || !matchesHistoryIdentity(report, identity)
     || Date.parse(report.coverage.requestedFrom) !== Date.parse(history.requestedFrom)
     || Date.parse(report.coverage.requestedTo) !== Date.parse(history.requestedTo)) throw new Error("BILLING_MODEL_SCOPE_MISMATCH");
   const pricing = loadPricingSnapshot(JSON.stringify(report.pricingSnapshot));
