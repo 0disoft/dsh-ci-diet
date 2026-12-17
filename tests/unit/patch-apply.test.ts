@@ -1,6 +1,7 @@
+import { impact } from "../../src/core/analysis/impact.ts";
 import { auditChanges, targetState } from "../../src/core/analysis/regression.ts";
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1638,4 +1639,37 @@ test("a changed patch algorithm requires a fresh preview even after approval", a
   assert.equal(result.state, "not_applied");
   assert.deepEqual(result.reasons, ["RULE_NOT_ALLOWED"]);
   assert.equal(readFileSync(f.file, "utf8"), f.text);
+});
+
+test("impact counts applied changes through the period boundary and drops reverted entries", async t => {
+  const f = setup(WORKFLOW, "CD005");
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "--quiet"], { cwd: f.root });
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/owner/repo.git"], { cwd: f.root });
+  const report = (elapsed: number, period: "monthly" | "quarterly") =>
+    impact(f.store, [f.root], 524288, new Date(f.now.getTime() + elapsed), period);
+  approvePlan({ store: f.store, planId: f.plan.planId, confirmation: approvalConfirmation(f.plan),
+    subjectId: "tester", channel: "human-cli", now: f.now });
+  assert.equal(report(0, "monthly").counts.applied, 0);
+  const { change } = await applyPlan({ store: f.store, planId: f.plan.planId, now: f.now, subjectId: "tester" });
+  assert.ok(change && change.state === "APPLIED");
+  assert.equal(report(-1, "monthly").counts.applied, 0);
+  assert.equal(report(0, "monthly").counts.applied, 1);
+  for (const [period, days] of [["monthly", 30], ["quarterly", 90]] as const) {
+    const boundary = days * 86_400_000;
+    const included = report(boundary, period);
+    assert.deepEqual(included.gaps, []);
+    assert.deepEqual(included.repositories[0]?.changes.map(c => c.changeId), [change.changeId]);
+    assert.deepEqual(included.counts, { applied: 1, maintained: 1, measured: 0, regressions: 0, improved: 0 });
+    assert.deepEqual(included.rates, { maintained: 1, measured: 0, regressions: 0 });
+    const expired = report(boundary + 1, period);
+    assert.equal(expired.counts.applied, 0);
+    assert.deepEqual(expired.rates, { maintained: null, measured: null, regressions: null });
+  }
+  const now = new Date(f.now.getTime() + 1000);
+  assert.equal((await revertChange({ store: f.store, changeId: change.changeId, now })).state, "REVERTED");
+  const reverted = report(1000, "monthly");
+  assert.deepEqual(reverted.repositories[0]?.changes, []);
+  assert.equal(reverted.counts.applied, 0);
+  assert.equal(reverted.rates.maintained, null);
 });
