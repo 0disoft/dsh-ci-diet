@@ -625,3 +625,30 @@ test("bounded scheduling reserves a turn for expensive repositories", () => {
   assert.equal(requestShare(4,3,10,30,0),2);
   assert.equal(nextPressure(0.5,true,0,false),0.5);
 });
+
+test("impact preserves available repositories when a portfolio checkout disappears", async t => {
+  const env = testCheckouts(t);
+  const ready = env.checkout("one");
+  const missing = join(env.root, "missing");
+  const profile = join(env.root, "impact.json");
+  const state = ["--state-dir", env.options.stateDir];
+  const context = { cwd: env.root, stdout: { write() {} }, stderr: { write() {} } };
+  assert.equal(await executeCli(["scan", "--cwd", ready, ...state], context), 0);
+  const run = async (checkouts: string[], expected: number) => {
+    writeFileSync(profile, JSON.stringify({ version: 1, checkouts }));
+    let output = "";
+    const code = await executeCli(["impact", "--portfolio", profile, "--json", ...state],
+      { ...context, stdout: { write(text) { output += text; } } });
+    assert.equal(code, expected);
+    return JSON.parse(output);
+  };
+  const complete = await run([ready], 0);
+  assert.equal(complete.repositories.length, 1);
+  const partial = await run([missing, ready], 3);
+  assert.deepEqual(partial.repositories, complete.repositories);
+  assert.deepEqual(partial.counts, complete.counts);
+  assert.deepEqual(partial.gaps, ["GIT_CHECKOUT_UNAVAILABLE ENOENT " + JSON.stringify(missing)]);
+  const empty = await run([missing], 3);
+  assert.deepEqual(empty.repositories, []);
+  assert.deepEqual(empty.gaps, partial.gaps);
+});

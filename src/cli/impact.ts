@@ -45,7 +45,18 @@ export function impactCommand(argv: readonly string[], context: CliContext) {
       ? loadPortfolioProfile(resolve(context.cwd, profile), DEFAULT_CONFIG)
       : null;
     const config = settings?.config ?? DEFAULT_CONFIG;
-    const paths = (settings?.paths ?? [root]).map((p) => realpathSync.native(p));
+    const paths: string[] = [];
+    const unavailable: string[] = [];
+    for (const path of settings?.paths ?? [root]) {
+      try {
+        paths.push(realpathSync.native(path));
+      } catch (error) {
+        const code = error instanceof Error && "code" in error ? error.code : undefined;
+        if (!settings || typeof code !== "string" || !["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"].includes(code))
+          throw error;
+        unavailable.push("GIT_CHECKOUT_UNAVAILABLE " + code + " " + JSON.stringify(path));
+      }
+    }
     const file = args.get("--forecast");
     let forecast: Forecast | undefined;
     if (file) {
@@ -62,6 +73,7 @@ export function impactCommand(argv: readonly string[], context: CliContext) {
       period,
       { forecast, changeId: args.get("--change"), reconciliation: args.get("--reconciliation") },
     );
+    report.gaps.push(...unavailable);
     const lines = [
       "CI Diet · " + period,
       report.from + " → " + report.through,
@@ -100,7 +112,7 @@ export function impactCommand(argv: readonly string[], context: CliContext) {
             "</pre>"
           : text;
     writeNewOutput(context, context.cwd, args.get("--out"), result + "\n");
-    return report.gaps.includes("MISSING_BINDING") ? 3 : 0;
+    return unavailable.length > 0 || report.gaps.includes("MISSING_BINDING") ? 3 : 0;
   } catch (error) {
     writeCommandError(context, error);
     return 1;
