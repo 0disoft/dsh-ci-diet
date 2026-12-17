@@ -26,3 +26,17 @@ test("ignore timestamp noise and qualify variable cache totals", () => {
   assert.equal(cacheVerdict(true, 10, 14, 8, 0, 0, 0, 1, { lower: -7, upper: 2 }).reason, "INCONCLUSIVE");
   assert.ok(tier("latency","CD004",{criticalShare:0,risk:"standard",patchability:"review-only",seconds:null}) < tier("latency","CD006"));
 });
+
+test("cache changes exactly at the percentage or seconds floor remain material", () => {
+  const verdict = (before: number, after: number, percent = 5, seconds = 1) =>
+    cacheVerdict(true, before, after, 8, 8, 0, 0, 2, { lower: before - after, upper: before - after },
+      { seconds, relative: percent / 100 }).reason;
+  assert.equal(verdict(100, 107, 7), "OBSERVED_REGRESSION");
+  assert.equal(verdict(100, 93, 7), "OBSERVED_GAIN");
+  assert.equal(verdict(100, 106.9995, 7), "NEGLIGIBLE");
+  assert.equal(verdict(100, 107, 7.001), "NEGLIGIBLE");
+  assert.equal(verdict(24, 25.2), "OBSERVED_REGRESSION");
+  assert.equal(verdict(24, 25.1995), "NEGLIGIBLE");
+  assert.equal(verdict(10, 11.2, 5, 1.2), "OBSERVED_REGRESSION");
+  assert.equal(verdict(10, 11.1995, 5, 1.2), "NEGLIGIBLE");
+});

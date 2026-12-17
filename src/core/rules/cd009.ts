@@ -17,7 +17,9 @@ export function cacheVerdict(verified: boolean, before: number | null, after: nu
   const delta = before === null || after === null ? null : before - after;
   if (!verified || samples < MIN_TIMINGS || delta === null) return { reason: "MEASURE_MORE", reductionSeconds: null };
   const floor = Math.max(policy.seconds, (before ?? 0) * policy.relative);
-  const reason = Math.abs(delta) < floor ? "NEGLIGIBLE"
+  // Both subtraction and percentage scaling can round an exact threshold crossing down.
+  const roundingError = 4 * Number.EPSILON * Math.max(before ?? 0, after ?? 0, floor);
+  const reason = floor - Math.abs(delta) > roundingError ? "NEGLIGIBLE"
     : interval === null || (interval && interval.lower <= 0 && interval.upper >= 0) ? "INCONCLUSIVE"
     : delta < 0 ? "OBSERVED_REGRESSION"
     : warm + cold >= MIN_TIMINGS && warm / (warm + cold) < 0.2 ? "LOW_REUSE"
