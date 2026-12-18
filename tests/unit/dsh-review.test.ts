@@ -1,3 +1,4 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { measureChangeEffect } from "../../src/core/analysis/change-effect.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -481,4 +482,66 @@ test("journal catalogs rebuild from originals without repairing files during rev
   const updated = await f.call("load", { compact: true });
   assert.ok("changes" in updated && updated.changes[0]?.state === "REVERTED");
   assert.doesNotThrow(() => JSON.parse(readFileSync(changes, "utf8")));
+});
+
+test("DSH 0.3 review accepts the authenticated desktop owner without a browser presence stream", async t => {
+  const f = fixture(t);
+  const ctx = new Context();
+  type Peer = { id: string; principal: { kind: string }; signal?: AbortSignal };
+  type Route = { kind: string; auth: string; path: string;
+    handler(req: IncomingMessage, res: ServerResponse, peer?: Peer): Promise<void> };
+  const owner = { id: "private-desktop", principal: { kind: "owner" } };
+  let peer: Peer | undefined = owner;
+  const sessions: string[] = [];
+  let mount: (route: Route) => void;
+  const mounted = new Promise<Route>(resolve => { mount = resolve; });
+  const dispose = [
+    ctx.provide("sessions", { get(id: string) { sessions.push(id); return { header: { cwd: f.root } }; } }),
+    ctx.provide("connection", { admit(req: IncomingMessage) {
+      return req.headers.cookie === "dsh-desktop-session=fixture" ? { peer: owner } : { rejection: 401 };
+    } }),
+    ctx.provide("connection.authentication", {}),
+    ctx.provide("deviceHub", {
+      hasPresence: (p: Peer) => p.id === "active-browser",
+      lookup: (p: Peer) => p.id === "bound-desktop" ? { kind: "desktop" } : undefined,
+    }),
+    ctx.provide("webServer", { register(route: Route) { mount(route); return () => {}; } }),
+  ];
+  t.after(async () => { for (const release of dispose.reverse()) await release(); });
+  registerReview(ctx, () => ({ engine: { ...f.engine, stateDir: join(f.root, "empty") }, localApplyEnabled: true }));
+  const route = await mounted;
+  assert.equal(route.kind, "exact");
+  assert.equal(route.auth, "required");
+  assert.equal(route.path, "/api/ci-diet-review");
+  const server = createServer((req, res) => { void route.handler(req, res, peer); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port + route.path;
+  const load = (cookie = "", extra = {}) => fetch(url, {
+    method: "POST", headers: { "content-type": "application/json", cookie, ...extra },
+    body: JSON.stringify({ type: "client-request", rpcId: "test", method: REVIEW_ENDPOINT,
+      payload: { action: "load", sessionId: "desktop", compact: true } }),
+  });
+  const cookie = "dsh-desktop-session=fixture";
+  for (peer of [undefined, { ...owner }, { ...owner, signal: AbortSignal.abort() },
+    { id: "bound-desktop", principal: { kind: "guest" } }]) {
+    assert.equal((await load(cookie)).status, 403);
+  }
+  peer = owner;
+  for (const invalid of ["", "dsh-desktop-session=invalid", cookie + "; extra=1"]) {
+    assert.equal((await load(invalid)).status, 403);
+  }
+  assert.equal((await load(cookie, { authorization: "Bearer fixture" })).status, 403);
+  assert.deepEqual(sessions, []);
+  for (peer of [owner, { ...owner, id: "bound-desktop" }, { ...owner, id: "active-browser" }]) {
+    const response = await load(peer === owner ? cookie : "");
+    assert.equal(response.status, 200);
+    assert.partialDeepStrictEqual(await response.json(), {
+      type: "server-response", rpcId: "test",
+      result: { ok: true, value: { root: f.root, bindingId: null, localApplyEnabled: true } },
+    });
+  }
+  assert.deepEqual(sessions, ["desktop", "desktop", "desktop"]);
 });
