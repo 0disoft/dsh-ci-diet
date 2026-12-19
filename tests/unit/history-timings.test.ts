@@ -358,3 +358,32 @@ test("CD010 requires two distinct recovered runs and separates incomplete retry 
   assert.deepEqual(partial.rows, single.rows);
   assert.equal(partial.rows[0]?.retrySeconds, 30);
 });
+
+import { costDrivers, decompose } from "../../src/core/analysis/cost-drivers.ts";
+import { PRICING_SNAPSHOT } from "../../src/core/data/index.ts";
+
+test("automatic comparison uses equal windows, isolates retry costs and replays observed matrix legs", () => {
+  const second = { ...baseline, runId: "101", attempt: 2, createdAt: stamp(60),
+    jobs: [...matrixJobs.map(job => ({ ...job, runId: "101", jobId: "9" + job.jobId })),
+      { ...job("lint", 70, 90, 80), attempt: 2, runId: "101" }] };
+  const history = evidence([baseline, second]);
+  const result = costDrivers(history, PRICING_SNAPSHOT);
+  const rate = PRICING_SNAPSHOT.rows.find(row => row.sku === "actions_linux")!.usdPerMinuteMicro;
+  assert.equal(result.midpoint, stamp(60));
+  assert.equal(result.before.matrixJobs, 6);
+  assert.equal(result.after.retrySeconds, 20);
+  assert.equal(result.deltaMicroUsd?.retries, rate);
+  assert.equal(result.deltaMicroUsd?.total, rate);
+  assert.ok(result.matrix.some(row => row.leg === "build 24" && row.medianRunnerSeconds === 25));
+  assert.equal(costDrivers(evidence([baseline]), PRICING_SNAPSHOT).deltaMicroUsd, null);
+  assert.equal(costDrivers({ ...history, coverage: { ...history.coverage, history: { ...history.coverage.history, status: "partial" } } },
+    PRICING_SNAPSHOT).deltaMicroUsd, null);
+  assert.ok(result.before.firstMicroUsd !== null && result.before.retryMicroUsd !== null);
+  const a = { ...result.before, firstMicroUsd: result.before.firstMicroUsd, retryMicroUsd: result.before.retryMicroUsd };
+  const b = { ...result.after, runs: 3, jobs: 16, matrixJobs: 12, minutes: 30, firstMicroUsd: 400000, retryMicroUsd: rate };
+  const delta = decompose(a, b)!;
+  const { total, ...parts } = delta;
+  assert.equal(Object.values(parts).reduce<number>((n, part) => n + (part ?? 0), 0), total);
+  assert.equal(decompose(a, { ...b, unpriced: 1 }), null);
+  assert.equal(decompose(a, { ...b, unmatched: 1 })?.matrixSize, null);
+});

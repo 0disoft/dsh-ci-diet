@@ -1,7 +1,7 @@
 import { isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
-import { displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
+import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
 import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
 import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
@@ -137,6 +137,7 @@ type Pages = { plans: string; changes: string; history: string; historyCount: nu
 export interface ReviewData {
   readonly retries?: readonly string[];
   readonly tasks?: readonly string[];
+  readonly costs?: readonly { key: string; text: string; microUsd: number | null }[];
   readonly dashboard?: Record<string, unknown>;
   readonly pages: Pages | null;
   readonly root: string;
@@ -354,6 +355,9 @@ function normalizeReview(value: unknown): ReviewData | null {
       ? [[r.path,r.job,String(r.seconds)+"s",String(r.recoveries)+" ↻",r.verdict].join(" · ")] : []) : undefined,
     tasks: Array.isArray(value.tasks) ? value.tasks.flatMap(task => isRecord(task)
       ? [[task.stage,task.file,task.id,task.command].map(v => textOf(v)).join(" · ")] : []) : [],
+    costs: Array.isArray(value.costs) ? value.costs.flatMap(row =>
+      isRecord(row) && typeof row.key === "string" && typeof row.text === "string"
+        ? [{ key: row.key, text: row.text, microUsd: typeof row.microUsd === "number" && Number.isSafeInteger(row.microUsd) ? row.microUsd : null }] : []) : undefined,
     dashboard: isRecord(value.dashboard) ? value.dashboard : undefined,
     qualityRules: normalizeQuality(value.qualityRules),
     reviewError: typeof value.reviewError === "string" ? value.reviewError : null,
@@ -560,7 +564,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
-    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability"): Promise<void> {
+    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability", costs = false): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
@@ -568,6 +572,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         action: "load", compact: true,
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
+        ...(costs ? { costs } : {}),
         ...(dashboard ? { dashboard } : {}),
         ...(reliability ? { reliability } : {}),
       });
@@ -783,6 +788,21 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
       ));
 
+      if (active === "overview" && review.bindingId && review.report?.mode === "history") {
+        const locale = t("currency.locale");
+        const currency = displayCurrency(locale, review.displayCurrency);
+        bodyChildren.push(React.createElement("section", { key: "costs", className: "ci-diet-group" },
+          React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+            onClick: () => void load(sessionId, generationRef.current, false, false, undefined, false, false, true) }, t("advice.title")),
+          review.costs ? React.createElement("p", { className: "ci-diet-group-desc" }, t("advice.note")) : null,
+          review.costs ? React.createElement("div", { className: "ci-diet-meta" }, ...review.costs.map((row, i) => {
+            const usd = row.microUsd === null ? null : (row.microUsd / 1e6).toFixed(6);
+            const local = usd && convertedUsd(usd.replace(/^-/, ""), currency, locale);
+            return metaRow(t("advice." + row.key), [row.text, usd && usd + " USD",
+              local && (usd?.startsWith("-") ? "−" : "") + local].filter(Boolean).join(" · "), "advice" + i);
+          })) : null,
+          review.costs && currency !== "USD" ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, locale)) : null));
+      }
       if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
         React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
           onClick: () => void load(sessionId, generationRef.current, false, false, undefined, true) }, t("dashboard.title")),

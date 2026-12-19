@@ -1,4 +1,5 @@
 import { retries } from "../../core/rules/cd010.ts";
+import { adviceRows, costAdvice } from "../../core/analysis/cost-advice.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
 import { prioritize } from "../../core/analysis/priorities.ts";
 import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
@@ -45,6 +46,7 @@ interface ReviewRequest {
   expectedAttempts?: number[];
   proposalId?: string;
   quality?: boolean;
+  costs?: boolean;
   dashboard?: boolean;
   reliability?: boolean;
   compact?: boolean;
@@ -99,7 +101,7 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
@@ -113,6 +115,7 @@ function requestOf(value: unknown): ReviewRequest {
   if ((record.action === "prepare" || record.action === "evaluate")
     && (typeof record.reportId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.reportId))) throw new Error("INVALID_REQUEST");
   if (record.reliability !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.reliability !== "boolean")) throw new Error("INVALID_REQUEST");
+  if (record.costs !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.costs !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.dashboard !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.dashboard !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.quality !== undefined && (record.action !== "load" || typeof record.quality !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.action === "evaluate" && (!REVIEW_VERDICTS.some((verdict) => verdict === record.verdict)
@@ -238,12 +241,12 @@ export class ReviewService {
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
-      const evidence = settings.billingUsage && binding && primary && reportMode(primary) === "history"
+      const evidence = (settings.billingUsage || request.costs) && binding && primary && reportMode(primary) === "history"
         ? reader.readHistoryEvidence(binding.bindingId) : null;
       const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
       const scope = history && usageScope(history);
       const month = now.toISOString().slice(0, 7);
-      const monthlyUsage = (scope && reader.billing.usage.read(scope, month))
+      const monthlyUsage = !settings.billingUsage ? undefined : (scope && reader.billing.usage.read(scope, month))
         ?? (scope && history && history.requestedTo.slice(0, 7) !== month
           ? reader.billing.usage.read(scope, history.requestedTo.slice(0, 7)) : null)
         ?? history?.monthlyUsage;
@@ -251,6 +254,8 @@ export class ReviewService {
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
         ...(monthlyUsage ? { monthlyUsage } : {}),
+        ...(request.costs ? { costs: history && evidence ? adviceRows(costAdvice(reader, evidence, now,
+          settings.engine.config.storage.workflowMaxBytes, settings.billingUsage === true)) : [{ key: "sync", text: "" }] } : {}),
         displayCurrency: settings.displayCurrency ?? "auto",
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,

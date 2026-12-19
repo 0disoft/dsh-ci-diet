@@ -378,7 +378,7 @@ export function actionOptions(argv: readonly string[], allowed: readonly string[
     if (!allowed.includes(flag) || options.has(flag)) {
       throw new Error((command === "billing" ? "BILLING_INVALID_OPTION:" : "INVALID_" + command.toUpperCase() + "_OPTION:") + flag);
     }
-    if (flag === "--json" || flag === "--show-hidden") {
+    if (flag === "--json" || flag === "--show-hidden" || flag === "--auto" || flag === "--billing-usage") {
       options.set(flag, "true");
       continue;
     }

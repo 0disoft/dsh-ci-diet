@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.49.0 - Unreleased
+
+- Generate offline cost recommendations from saved Actions history in Harness
+  review or via `ci-diet simulate --auto`. Compare equal halves of the window,
+  separate retry work and runner mix, and optionally compare discount shares.
+- Combine eligible removal intervals before rounding each job. Keep retry,
+  cache and hypothetical matrix observations outside the savings total.
+
 ## 0.48.0 - Unreleased
 
 - Reuse scoped GitHub Actions usage for up to six hours within a UTC month.

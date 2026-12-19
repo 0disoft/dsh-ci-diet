@@ -904,11 +904,40 @@ network option contact GitHub.
 ci-diet analyze
 ci-diet analyze --network
 ci-diet review list --goal latency
+ci-diet simulate --auto
 ci-diet simulate --workflow ci.yml --job test --reduce-percent 30
 ci-diet review cache --json
 ci-diet review quality --json
 ci-diet review dashboard --json
 ```
+
+**Automatic cost advice.** After history sync, open **CI Diet review → Overview →
+Analyze costs and savings** or run `ci-diet simulate --auto --json`. Both read
+the current local history and report without network requests or workflow
+changes. The UI shows leading candidates. Use `--out advice.json` for the full
+result. The advice export is separate from manual forecast files.
+
+- The midpoint splits runs by creation time into two equal windows. The
+  midpoint belongs to the second half. List-price changes use the original
+  report rate table. The model changes run count, ordinary jobs per run,
+  verified matrix legs per run, rounded minutes per job and the weighted
+  runner rate in sequence. Retry costs are calculated separately. These
+  contributions reconcile to the total and depend on substitution order.
+  Missing matrix attribution folds matrix work into job count. Incomplete
+  history, unknown rates or insufficient observations suppress the comparison.
+- Only eligible observed removal intervals contribute to combined savings.
+  Each job is rounded after merging all overlaps. Blocked and actively
+  suppressed findings are excluded. Individual estimates are non-additive.
+  List-price changes can occur even when an account incurs no charge.
+- Retry work and measured cache changes are review leads. A hypothetical
+  replay models omitting one of the three busiest observed matrix legs.
+  The median is per comparable run. Removing a leg can reduce test coverage.
+  None of these estimates are included in combined savings.
+- Add `--billing-usage` to `simulate --auto` to compare the discount shares
+  of the current and previous UTC months from locally saved repository
+  summaries. Harness uses the existing billing opt-in. Both months need
+  positive gross usage. Snapshot dates can cover partial months and are
+  independent of the history midpoint.
 
 - `analyze` saves a static scan by default. Its network mode follows the same
   rules and request limits as `sync --network`. Text output suggests the next

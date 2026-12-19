@@ -60,3 +60,29 @@ test("cost uses saved SKU prices and rounds each job only once", () => {
   assert.equal(rows[0]?.priority.modeledMicroUsd,sku.usdPerMinuteMicro);
   assert.equal(rows[1]?.priority.modeledMicroUsd,null);
 });
+
+import { combinedSavings } from "../../src/core/analysis/cost-advice.ts";
+
+test("automatic cost modelling unions overlaps, excludes blocked and suppressed actions and rounds once", () => {
+  const rate = PRICING_SNAPSHOT.rows[0]!;
+  const jobs = [{ jobId: "1", durationMillis: 121000, sku: knownString(rate.sku,"fixture"), removals: [
+    { findingId: "a", startMillis: 0, endMillis: 40000 },
+    { findingId: "b", startMillis: 20000, endMillis: 60000 },
+    { findingId: "blocked", startMillis: 60000, endMillis: 121000 },
+    { findingId: "hidden", startMillis: 60000, endMillis: 121000 },
+  ] }];
+  const report = { normalizedInputs: { jobs, sourceRefs: [] }, pricingSnapshot: PRICING_SNAPSHOT, coverage,
+    findings: [finding("a"), finding("b"), finding("blocked", { blockers: ["blocked"] }), finding("hidden")] };
+  const hidden = new Set(["hidden"]);
+  const combined = combinedSavings(report, hidden);
+  assert.deepEqual(combined.candidates.map(c => c.findingId), ["a", "b"]);
+  assert.equal(combined.sharedJobs, 1);
+  assert.equal(combined.seconds, 60);
+  assert.equal(combined.roundedMinutes, 1);
+  assert.equal(combined.listMicroUsd, rate.usdPerMinuteMicro);
+  assert.equal(combined.candidates.reduce((n, c) => n + c.standaloneMicroUsd!, 0), rate.usdPerMinuteMicro * 2);
+  const unknown = combinedSavings({ ...report, normalizedInputs: { sourceRefs: [], jobs: [
+    { ...jobs[0]!, sku: unknownString("unknown", "UNKNOWN_SKU") }] } }, hidden);
+  assert.equal(unknown.seconds, 60);
+  assert.equal(unknown.listMicroUsd, null);
+});

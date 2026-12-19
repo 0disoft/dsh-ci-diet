@@ -589,3 +589,38 @@ test("review joins a refreshed usage snapshot without rewriting history or readi
   assert.equal(saved.report.reportId, report.reportId);
   assert.equal(saved.history.monthlyUsage, undefined);
 });
+
+import { runCli } from "../helpers/cli.ts";
+
+test("automatic advice uses saved history, compares optional monthly discounts and leaves reports unchanged", async t => {
+  const { root, store, binding, engine, stateDir } = fixture(t);
+  const history = { ...store.readLatestHistory(binding.bindingId)!, repositoryOwnerType: "Organization" as const, repositoryOwnerId: "9" };
+  const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
+    generatedAt: history.requestedTo, enabledRules: [] });
+  store.saveHistorySnapshot(binding, history, report);
+  const signal = new AbortController().signal;
+  const now = new Date();
+  for (const offset of [-1, 0]) {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+    await store.billing.usage.collect(usageScope(history)!, date, signal, async () => ({
+      status: "available", month: date.toISOString().slice(0, 7), collectedAt: date.toISOString(),
+      minutes: "60", grossUsd: "4", discountUsd: offset ? "1" : "3", netUsd: offset ? "3" : "1",
+    }));
+  }
+  for (const billingUsage of [false, true]) {
+    const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false, billingUsage }));
+    const result = await service.execute({ action: "load", sessionId: "s", compact: true, costs: true }, "browser", signal);
+    assert.ok(result && typeof result === "object" && "costs" in result);
+    assert.equal(JSON.stringify(result.costs).includes("25.00% → 75.00%"), billingUsage);
+    if (!billingUsage) assert.equal("monthlyUsage" in result, false);
+    const args = ["simulate", "--auto", "--state-dir", stateDir, "--cwd", root, "--json"];
+    const cli = await runCli(billingUsage ? [...args, "--billing-usage"] : args);
+    assert.equal(cli.status, 0, cli.stderr);
+    const body = JSON.parse(cli.stdout);
+    assert.equal(body.reportId, report.reportId);
+    assert.equal(body.combined.listMicroUsd, null);
+    assert.equal(body.discountShare?.percentagePoints ?? null, billingUsage ? 50 : null);
+  }
+  assert.notEqual((await runCli(["simulate", "--auto", "--job", "test", "--state-dir", stateDir, "--cwd", root])).status, 0);
+  assert.deepEqual(store.readHistoryEvidence(binding.bindingId)?.report, report);
+});

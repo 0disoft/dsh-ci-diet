@@ -913,3 +913,23 @@ test("review separates GitHub monthly net usage from the modeled savings and rep
     }
   }
 });
+
+test("cost advice is requested on demand and shows signed local prices", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const h = reviewHarness(async payload => {
+    calls.push(payload);
+    return { root: "/repo", bindingId: "b", plans: [], changes: [], report: {
+      mode: "history", reportId: "r", findings: [], metrics: {},
+    }, ...(payload.costs ? { costs: [{ key: "total", text: "", microUsd: -1070400 }] } : {}) };
+  }, REVIEW_DICTIONARIES.ko);
+  h.render(); await h.settle();
+  assert.equal(calls[0]?.costs, undefined);
+  const button = findElement(h.render(), el => el.type === "button" && el.props.children === REVIEW_DICTIONARIES.ko["advice.title"]);
+  assert.ok(button);
+  (button.props.onClick as () => void)();
+  await h.settle();
+  assert.equal(calls.at(-1)?.costs, true);
+  const text = JSON.stringify(h.render());
+  assert.match(text, /-1\.070400 USD/);
+  assert.match(text, /KRW\s1,440/);
+});
