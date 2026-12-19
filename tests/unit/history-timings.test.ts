@@ -422,3 +422,14 @@ test("cost periods withhold unsafe microdollar totals independently for first at
   assert.equal(retry.firstMicroUsd, Number.MAX_SAFE_INTEGER);
   assert.equal(retry.retryMicroUsd, null);
 });
+
+test("cost drivers round an exact half microdollar up when scaling matrix jobs per run", () => {
+  const before = { runs: 6, jobs: 16, matrixJobs: 11, seconds: 1000, minutes: 17, retrySeconds: 0, retryMinutes: 0,
+    firstMicroUsd: 102000, retryMicroUsd: 0, unpriced: 0, unmatched: 0 };
+  const after = { ...before, runs: 1, jobs: 1, matrixJobs: 0, seconds: 60, minutes: 1, firstMicroUsd: 6000 };
+  // 102000 * (1 + 11/6) / 16 = 18062.5, between 17000 and 6375 in the substitution sequence.
+  assert.deepEqual(decompose(before, after), {
+    runCount: -85000, jobsPerRun: 1063, matrixSize: -11688, roundedDuration: -375,
+    runnerMix: 0, retries: 0, total: -96000,
+  });
+});

@@ -13,15 +13,21 @@ type Period = ReturnType<typeof period>;
 /** Sequential substitution. Rounded intermediate totals ensure that driver deltas sum to the observed change. */
 export function decompose(a: Period, b: Period) {
   if (!a.runs || !b.runs || !a.jobs || !b.jobs || !a.minutes || !b.minutes || a.unpriced || b.unpriced) return null;
-  const volume = Math.round(a.firstMicroUsd * b.runs / a.runs);
-  const verified = !a.unmatched && !b.unmatched;
-  const jobs = Math.round(a.firstMicroUsd * b.jobs / a.jobs);
-  const regular = verified
-    ? Math.round(a.firstMicroUsd * ((b.jobs - b.matrixJobs) + a.matrixJobs * b.runs / a.runs) / a.jobs) : jobs;
-  const duration = Math.round(a.firstMicroUsd * b.minutes / a.minutes);
   const before = a.firstMicroUsd + a.retryMicroUsd;
   const after = b.firstMicroUsd + b.retryMicroUsd;
-  if (![volume, jobs, regular, duration, before, after].every(Number.isSafeInteger)) return null;
+  if (![before, after, a.minutes, b.minutes].every(Number.isSafeInteger)) return null;
+  const scale = (numerator: bigint, denominator: bigint) =>
+    Number((BigInt(a.firstMicroUsd) * numerator + denominator / 2n) / denominator);
+  const volume = scale(BigInt(b.runs), BigInt(a.runs));
+  const verified = !a.unmatched && !b.unmatched;
+  const jobs = scale(BigInt(b.jobs), BigInt(a.jobs));
+  // Keep the baseline matrix jobs per run as an exact fraction until rounding.
+  const regular = verified ? scale(
+    BigInt(b.jobs - b.matrixJobs) * BigInt(a.runs) + BigInt(a.matrixJobs) * BigInt(b.runs),
+    BigInt(a.jobs) * BigInt(a.runs),
+  ) : jobs;
+  const duration = scale(BigInt(b.minutes), BigInt(a.minutes));
+  if (![volume, jobs, regular, duration].every(Number.isSafeInteger)) return null;
   return { runCount: volume - a.firstMicroUsd, jobsPerRun: regular - volume,
     matrixSize: verified ? jobs - regular : null, roundedDuration: duration - jobs,
     runnerMix: b.firstMicroUsd - duration, retries: b.retryMicroUsd - a.retryMicroUsd, total: after - before };
