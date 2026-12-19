@@ -594,6 +594,7 @@ test("review joins a refreshed usage snapshot without rewriting history or readi
 import { runCli } from "../helpers/cli.ts";
 
 test("automatic advice uses saved history, compares optional monthly discounts and leaves reports unchanged", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2027, 0, 1) });
   const { root, store, binding, engine, stateDir } = fixture(t);
   const history = { ...store.readLatestHistory(binding.bindingId)!, repositoryOwnerType: "Organization" as const, repositoryOwnerId: "9" };
   const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
@@ -622,6 +623,31 @@ test("automatic advice uses saved history, compares optional monthly discounts a
     assert.equal(body.combined.listMicroUsd, null);
     assert.equal(body.discountShare?.percentagePoints ?? null, billingUsage ? 50 : null);
   }
+  const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false, billingUsage: true }));
+  async function checkDiscount(expected: number | null) {
+    const view = await service.execute({ action: "load", sessionId: "s", compact: true, costs: true }, "browser", signal);
+    assert.ok(view && typeof view === "object" && "costs" in view && view.costs);
+    assert.equal(view.costs.some(row => row.key === "discount"), expected !== null);
+    const cli = await runCli(["simulate", "--auto", "--billing-usage", "--state-dir", stateDir, "--cwd", root, "--json"]);
+    assert.equal(cli.status, 0, cli.stderr);
+    const { discountShare } = JSON.parse(cli.stdout);
+    if (expected === null) assert.equal(discountShare, null);
+    else assert.deepEqual(discountShare, {
+      beforeAt: "2026-12-01T00:00:00.000Z", afterAt: "2027-01-01T00:00:00.001Z",
+      before: 0.25, after: 0.5, percentagePoints: expected,
+    });
+  }
+  const refresh = (date: Date, grossUsd: string, discountUsd: string) =>
+    store.billing.usage.collect(usageScope(history)!, date, signal, async () => ({
+      status: "available", month: "2027-01", collectedAt: date.toISOString(),
+      minutes: "60", grossUsd, discountUsd, netUsd: discountUsd,
+    }), true);
+  await refresh(new Date(now.getTime() + 1), "4", "2");
+  await checkDiscount(null);
+  t.mock.timers.tick(1);
+  await checkDiscount(25);
+  await refresh(new Date(), "0", "0");
+  await checkDiscount(null);
   assert.notEqual((await runCli(["simulate", "--auto", "--job", "test", "--state-dir", stateDir, "--cwd", root])).status, 0);
   assert.deepEqual(store.readHistoryEvidence(binding.bindingId)?.report, report);
 });
