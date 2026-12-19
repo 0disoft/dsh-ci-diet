@@ -395,8 +395,30 @@ export class PatchStore {
     const id = requireId(plan.planId, "planId");
     const origin = meta ? findingOrigin(meta.finding, plan.payload.bindingId) : this.readPlanFinding(id, plan.payload.bindingId);
     this.journal.publish("plans", { id, link: origin?.fingerprint, bindingId: plan.payload.bindingId, at: plan.payload.createdAt }, () => {
-      if (meta !== undefined) this.writeJsonUnlocked(this.path("plans", id + ".meta.json"), meta);
-      this.writeJsonUnlocked(this.path("plans", id + ".json"), plan);
+      const planPath = this.path("plans", id + ".json");
+      if (meta === undefined) return this.writeJsonUnlocked(planPath, plan);
+      // Pruning can retain a finding's origin after removing the plan itself.
+      const metaPath = this.path("plans", id + ".meta.json");
+      let previous: string | undefined;
+      try {
+        previous = readFileSync(metaPath, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      this.writeJsonUnlocked(metaPath, meta);
+      try {
+        this.writeJsonUnlocked(planPath, plan);
+      } catch (error) {
+        try {
+          if (previous === undefined) rmSync(metaPath, { force: true });
+          else this.writeTextUnlocked(metaPath, previous);
+        } catch (rollbackError) {
+          throw new AggregateError([error, rollbackError], "Failed to save plan and restore metadata for " + id);
+        } finally {
+          this.invalidateUsage();
+        }
+        throw error;
+      }
     }, () => this.listPlans().map(planLocation));
   }
 

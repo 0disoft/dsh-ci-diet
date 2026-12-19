@@ -1679,3 +1679,25 @@ test("impact counts applied changes through the period boundary and drops revert
   assert.equal(reverted.counts.applied, 0);
   assert.equal(reverted.rates.maintained, null);
 });
+
+test("failed plan publication rolls back metadata and permits a clean retry", t => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const meta = { coverageWriteAllowed: true, reportId: null };
+  for (const retained of [false, true]) {
+    const root = join(f.root, retained ? "retained" : "fresh");
+    const store = PatchStore.open(root, { ...DEFAULT_CONFIG.storage, storeMaxBytes: 512 });
+    const path = join(root, "plans", f.plan.planId + ".meta.json");
+    const previous = JSON.stringify({ coverageWriteAllowed: false, reportId: null });
+    if (retained) writeFileSync(path, previous);
+    const initial = store.usage();
+    assert.throws(() => store.savePlanIfAbsent(f.plan, meta), /STORAGE_QUOTA_EXCEEDED/);
+    assert.equal(store.readPlan(f.plan.planId), null);
+    if (retained) assert.equal(readFileSync(path, "utf8"), previous);
+    else assert.equal(existsSync(path), false);
+    assert.deepEqual(store.usage(), initial);
+    const retry = PatchStore.open(root);
+    retry.savePlanIfAbsent(f.plan, meta);
+    assert.deepEqual(retry.readPlan(f.plan.planId), { plan: f.plan, meta });
+  }
+});
