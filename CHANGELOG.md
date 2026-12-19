@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.44.1 - Unreleased
+## 0.44.1 - 2026-12-19
 
 - Accept authenticated Harness desktop owners in CI Diet review even when
   they have no browser presence stream. Keep the existing web login checks.
