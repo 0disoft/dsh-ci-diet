@@ -1049,3 +1049,42 @@ test("candidate quality and retry data survive goal changes and overview request
   const selected = findElement(h.render(), e => e.type === "select" && e.props["aria-label"] === REVIEW_DICTIONARIES.en["view.goal"]);
   assert.equal(selected?.props.value, "cost");
 });
+
+test("a delayed refresh cannot overwrite a newer approval", async () => {
+  let release: () => void = () => {};
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let loads = 0, approvals = 0;
+  const h = reviewHarness(async payload => {
+    if (payload.action === "approve") {
+      approvals++;
+      return { state: "approved" };
+    }
+    assert.equal(payload.action, "load");
+    const plan = approvals ? { ...REVIEW_PLAN, state: "approved", approvalExpiresAt: REVIEW_PLAN.expiresAt } : REVIEW_PLAN;
+    if (++loads === 2) await delayed;
+    return { root: "/repo", bindingId: "binding", localApplyEnabled: true, report: null, plans: [plan], changes: [] };
+  });
+  const button = (key: "page.refresh" | "plan.approve" | "plan.apply") => {
+    const found = findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en[key]);
+    assert.ok(found);
+    return found.props;
+  };
+  h.render(); await h.settle();
+  const input = findElement(h.render(), e => e.props.id === "ci-diet-confirm-p_review");
+  assert.ok(input);
+  (input.props.onChange as (event: unknown) => void)({ target: { value: "123456789abc" } });
+  assert.equal(button("plan.approve").disabled, false);
+  (button("page.refresh").onClick as () => void)();
+  await h.settle();
+  assert.equal(loads, 2);
+  assert.equal(button("plan.approve").disabled, true);
+  assert.equal(approvals, 0);
+  release();
+  await h.settle();
+  assert.equal(button("plan.approve").disabled, false);
+  (button("plan.approve").onClick as () => void)();
+  await h.settle();
+  assert.equal(loads, 3);
+  assert.equal(approvals, 1);
+  assert.equal(button("plan.apply").disabled, false);
+});

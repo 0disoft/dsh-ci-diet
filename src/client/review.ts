@@ -678,7 +678,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   async function perform(action: ReviewAction, id?: string, confirmation?: string, details?: MeasureRequest | PrepareRequest | EvaluateRequest): Promise<void> {
-    if (busy || sessionId === undefined) return;
+    if (busy || refreshing || sessionId === undefined) return;
     const generation = generationRef.current;
     setBusy(true);
     setError(null);
@@ -794,7 +794,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     };
     const active = screen ?? (review.report ? "overview" : review.plans.length ? "approvals" : review.changes.length ? "results" : "overview");
     bodyChildren.push(navigation(active, navigate, t));
-    const journal = { review, query, setQuery, t, busy, more, requestButton, perform };
+    const journal = { review, query, setQuery, t, busy: busy || refreshing, more, requestButton, perform };
     if (active === "approvals") {
       bodyChildren.push(approvalsView({ ...journal, confirmations, setConfirmations }));
     } else if (active === "results") {
@@ -905,7 +905,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
               reviewLinks(finding.lifecycle, t, openLink),
               review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
                 busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
-              finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy,
+              finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy: busy || refreshing,
                 t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
             );
         const top = candidates.visible.find(f => f.priority?.score != null);
@@ -926,7 +926,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
             React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
           ),
-          active === "candidates" ? React.createElement("select", { className: "ci-diet-input", value: goal,
+          active === "candidates" ? React.createElement("select", { className: "ci-diet-input", value: goal, disabled: busy || refreshing,
             "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
               const chosen = parseGoal(e.target.value);
               setGoal(chosen);
