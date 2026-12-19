@@ -88,8 +88,8 @@ export const PRICING_CONTENT_HASH: string = PRICING_SNAPSHOT.contentHash;
 /** Authority for composed coverage levels and write eligibility. */
 export const COVERAGE_POLICY: CoveragePolicy = loadCoveragePolicy(COVERAGE_POLICY_JSON);
 
-export function pricePerMinuteMicro(sku: string): number | null {
-  for (const row of PRICING_SNAPSHOT.rows) {
+export function pricePerMinuteMicro(sku: string, snapshot = PRICING_SNAPSHOT): number | null {
+  for (const row of snapshot.rows) {
     if (row.sku === sku) return row.usdPerMinuteMicro;
   }
   return null;

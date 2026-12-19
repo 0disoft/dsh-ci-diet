@@ -1,6 +1,6 @@
-import { isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
+import { usageLine, isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
-import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
+import { METRIC_KEYS, SUMMARY_METRICS, metricCard, candidateGroups, overview } from "./review-report.ts";
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
 import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
@@ -144,6 +144,10 @@ export interface ReviewData {
   readonly bindingId: string | null;
   readonly localApplyEnabled: boolean;
   readonly networkEnabled: boolean;
+  readonly diagnosis?: { status: string; workflows: number; skipped: number; findings: number };
+  readonly repository: string;
+  readonly priceVersion: string;
+  readonly billingUsage: boolean;
   readonly monthlyUsage?: MonthlyUsage;
   readonly displayCurrency: CurrencyChoice;
   readonly report: ReviewReport | null;
@@ -346,6 +350,11 @@ function normalizeReview(value: unknown): ReviewData | null {
     bindingId: typeof value.bindingId === "string" ? value.bindingId : null,
     localApplyEnabled: value.localApplyEnabled === true,
     networkEnabled: value.networkEnabled === true,
+    diagnosis: isRecord(value.diagnosis) ? {
+      status: textOf(value.diagnosis.status), workflows: Number(value.diagnosis.workflows),
+      skipped: Number(value.diagnosis.skipped), findings: Number(value.diagnosis.findings),
+    } : undefined,
+    repository: textOf(value.repository), priceVersion: textOf(value.priceVersion), billingUsage: value.billingUsage === true,
     monthlyUsage: isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
     displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
     report: normalizeReport(value.report),
@@ -564,12 +573,13 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
-    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability", costs = false): Promise<void> {
+    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability", costs = false, diagnose = false): Promise<void> {
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
-      const response = await ctx.connection.rpc.call("/api", "ci-diet-review", {
-        action: "load", compact: true,
+      const response = await ctx.connection.rpc.call("/api", "ci-diet-review", diagnose
+        ? { action: "diagnose", sessionId: currentSession }
+        : { action: "load", compact: true,
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
         ...(costs ? { costs } : {}),
@@ -589,6 +599,11 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         setPhase("error");
         setError(t("page.malformed"));
         return;
+      }
+      if (diagnose) {
+        setShowStatic(next.diagnosis !== undefined && !["synced", "partial", "newer"].includes(next.diagnosis.status)
+          && next.staticReport !== null);
+        setShowQuality(false);
       }
       setData(next);
       setLoadedSessionId(currentSession);
@@ -788,7 +803,26 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
       ));
 
-      if (active === "overview" && review.bindingId && review.report?.mode === "history") {
+      if (active === "overview") {
+        const d = review.diagnosis;
+        const locale = t("currency.locale");
+        const currency = displayCurrency(locale, review.displayCurrency);
+        bodyChildren.push(React.createElement("section", { key: "diagnose", className: "ci-diet-group" },
+          React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || refreshing,
+            onClick: () => void load(sessionId, generationRef.current, false, false, undefined, false, false, false, true) },
+            t(review.networkEnabled ? "start.sync" : "start.scan")),
+          d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
+            t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
+          React.createElement("div", { className: "ci-diet-meta" },
+            review.repository ? metaRow(t("start.repo"), review.repository, "repository") : null,
+            metaRow(t("start.usage"), t(review.billingUsage ? "page.on" : "page.off"), "usage"),
+            review.priceVersion ? metaRow(t("start.pricing"), review.priceVersion, "price") : null),
+          !showStatic && review.report?.mode === "history" ? React.createElement("div", { className: "ci-diet-review-metrics" },
+            SUMMARY_METRICS.map(key => metricCard(key, review.report?.metrics[key], t, currency))) : null,
+          review.monthlyUsage && !showStatic ? React.createElement("p", { className: "ci-diet-notice" },
+            usageLine(review.monthlyUsage, locale, currency)) : null));
+      }
+      if (active === "overview" && !showStatic && review.bindingId && review.report?.mode === "history") {
         const locale = t("currency.locale");
         const currency = displayCurrency(locale, review.displayCurrency);
         bodyChildren.push(React.createElement("section", { key: "costs", className: "ci-diet-group" },
@@ -835,7 +869,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       const report = active === "candidates" && showQuality && review.qualityReport !== null ? review.qualityReport
         : showStatic && review.staticReport !== null ? review.staticReport : review.report;
       if (report === null) {
-        bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
+        if (!review.diagnosis || active !== "overview") bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
       } else {
         if (active === "candidates" && currency !== "USD" && report.findings.some(f => f.priority?.modeledMicroUsd != null)) {
           bodyChildren.push(React.createElement("p", { key: "currency", className: "ci-diet-group-desc" },

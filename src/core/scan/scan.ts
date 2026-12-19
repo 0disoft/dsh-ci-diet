@@ -3,6 +3,7 @@ import { reportIdFor } from "../analysis/report-id.ts";
 import { assertValidDocument } from "../contracts/validate.ts";
 import type { AnalysisReport, Coverage, RepositoryBinding } from "../contracts/schema.ts";
 import { DEFAULT_CONFIG } from "../data/default-config.ts";
+import { pricingAt } from "../data/pricing-catalog.ts";
 import { PRICING_SNAPSHOT } from "../data/index.ts";
 import type { RuleId } from "../model/domain.ts";
 import { evaluateRules } from "../rules/index.ts";
@@ -18,6 +19,7 @@ import type { FileSystem } from "../support/filesystem.ts";
 import type { DiscoveredWorkflow, DiscoveryResult, SkippedWorkflow } from "./discover.ts";
 
 export interface StaticScanOptions {
+  readonly stateDir?: string;
   readonly workspaceRoot: string;
   readonly generatedAt?: string;
   readonly enabledRules?: readonly RuleId[];
@@ -98,12 +100,12 @@ export function runStaticScan(options: StaticScanOptions): StaticScanResult {
     ...(options.commandRunner === undefined ? {} : { commandRunner: options.commandRunner }),
   });
 
-  return scanDiscoveredWorkflows(discovery, bindingResult, { generatedAt, enabledRules: options.enabledRules });
+  return scanDiscoveredWorkflows(discovery, bindingResult, { stateDir: options.stateDir, generatedAt, enabledRules: options.enabledRules });
 }
 
 /** Analyze preloaded sources through the same static rules as the worktree scan. */
 export function scanDiscoveredWorkflows(discovery: DiscoveryResult, bindingResult: ReturnType<typeof createLocalBinding>,
-  options: { generatedAt: string; enabledRules?: readonly RuleId[];
+  options: { stateDir?: string; generatedAt: string; enabledRules?: readonly RuleId[];
     prepareCacheSource?: (workflows: readonly WorkflowDefinition[]) => NonNullable<RuleContext["cacheSource"]> }): StaticScanResult {
   const { generatedAt } = options;
   const workflows: WorkflowDefinition[] = [];
@@ -166,7 +168,7 @@ export function scanDiscoveredWorkflows(discovery: DiscoveryResult, bindingResul
     normalizedInputs: { jobs: [], sourceRefs },
     metrics,
     parentReportId: null,
-    pricingSnapshot: PRICING_SNAPSHOT,
+    pricingSnapshot: options.stateDir ? pricingAt(options.stateDir, generatedAt) : PRICING_SNAPSHOT,
   };
   const report: AnalysisReport = { ...content, reportId: reportIdFor(content) };
 

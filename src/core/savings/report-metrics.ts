@@ -22,6 +22,7 @@ export interface BillingEstimate {
 }
 
 export interface MetricsOptions {
+  readonly pricingSnapshot?: AnalysisReport["pricingSnapshot"];
   readonly category?: RunnerCost;
   /** Reason reported for every field that needs history this run did not collect. */
   readonly unavailableReason: string;
@@ -73,7 +74,7 @@ export function computeReportMetrics(jobs: readonly JobInput[], options: Metrics
     scenarioMinutes += scenario.scenarioMinutes;
     const savedMinutes = scenario.baselineMinutes - scenario.scenarioMinutes;
     if (job.sku.status === "known" && typeof job.sku.value === "string") {
-      const rate = pricePerMinuteMicro(job.sku.value);
+      const rate = pricePerMinuteMicro(job.sku.value, options.pricingSnapshot);
       if (rate === null) {
         unknownSku = true;
       } else {

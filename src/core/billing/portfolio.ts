@@ -1,3 +1,4 @@
+import { allocateCredit } from "./allocation.ts";
 import type { PatchStore } from "../patch/store.ts";
 import type { PortfolioCollection, PortfolioRow } from "../portfolio/store.ts";
 import { sameHistoryWindow } from "../history/window.ts";
@@ -10,7 +11,7 @@ const DAY = 86_400_000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 type Reader = Pick<PatchStore, "readRetainedHistoryEvidence" | "changesForBinding" | "readMeasurement">;
 
-function period(reader: Reader, usage: GithubUsage, account: BillingAccount, collection: PortfolioCollection) {
+function period(reader: Reader, usage: GithubUsage, account: BillingAccount, collection: PortfolioCollection, included?: bigint) {
   const start = Math.ceil(Date.parse(collection.window.from) / DAY) * DAY;
   const end = Math.floor((Date.parse(collection.window.to) + 1000) / DAY) * DAY;
   if (start >= end) throw new Error("BILLING_FULL_UTC_DAY_REQUIRED");
@@ -76,7 +77,11 @@ function period(reader: Reader, usage: GithubUsage, account: BillingAccount, col
       billed: source.inScope, matched: source.matched, unmatched: source.unmatched, amountMismatchLines: source.amountMismatchLines,
       excluded: source.excluded, model, buckets, measurements };
   });
-  return { collectionId: collection.id, from: scope.from, to: scope.to, days: (end - start) / DAY, unidentified,
+  const allocation = !sourceRows || unidentified || repositories.some(r => !r.billed.rows || r.amountMismatchLines.length)
+    ? null : allocateCredit(repositories.map(r => ({ repository: r.repository, grossUsd: r.billed.grossUsd, netUsd: r.billed.netUsd })),
+      gross, included ?? discount);
+  return { allocation: allocation && { ...allocation, basis: included === undefined ? "reported-discounts" : "scenario-included-usd" },
+    collectionId: collection.id, from: scope.from, to: scope.to, days: (end - start) / DAY, unidentified,
     billed: { rows: sourceRows, grossUsd: usageDecimal(gross), discountUsd: usageDecimal(discount), netUsd: usageDecimal(net),
       matchedNetUsd: usageDecimal(matched), unmatchedNetUsd: usageDecimal(net - matched) },
     comparedModel: { pricedBuckets: priced, baselineListUsd: priced ? usageDecimal(modeled) : null,
@@ -86,8 +91,8 @@ function period(reader: Reader, usage: GithubUsage, account: BillingAccount, col
 }
 
 export function reconcilePortfolio(reader: Reader, usage: GithubUsage, account: BillingAccount,
-  current: PortfolioCollection, previous?: PortfolioCollection) {
-  const after = period(reader, usage, account, current);
+  current: PortfolioCollection, previous?: PortfolioCollection, included?: bigint) {
+  const after = period(reader, usage, account, current, included);
   const before = previous ? period(reader, usage, account, previous) : null;
   const blockers = new Set<string>();
   if (before) {

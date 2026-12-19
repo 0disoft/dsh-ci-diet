@@ -16,6 +16,7 @@ import type { WorkflowDefinition } from "../workflow/index.ts";
 import { analyseHistoryTimings } from "./history-timings.ts";
 
 export interface HistoryReportInput {
+  readonly pricingSnapshot?: AnalysisReport["pricingSnapshot"];
   readonly binding: RepositoryBinding;
   readonly workflows: readonly WorkflowDefinition[];
   readonly history: HistoryBundle;
@@ -112,7 +113,7 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
   const ruleResults: RuleResult[] = evaluations.flatMap((evaluation) => evaluation.results);
   const removals = evaluations.flatMap((evaluation) => evaluation.removals);
   const { jobs, category } = jobsFrom(input.history, removals);
-  const { metrics } = computeReportMetrics(jobs, { category, unavailableReason: "HISTORY_EMPTY", billing: input.config.billing ?? null });
+  const { metrics } = computeReportMetrics(jobs, { pricingSnapshot: input.pricingSnapshot, category, unavailableReason: "HISTORY_EMPTY", billing: input.config.billing ?? null });
   const { source, runHash } = historyIdentity(input.history);
   const inputHashes = input.workflows
     .map((workflow) => workflow.sha256)
@@ -135,7 +136,7 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
     normalizedInputs: { jobs, sourceRefs },
     metrics: { ...metrics, ...timings.metrics },
     parentReportId: null,
-    pricingSnapshot: PRICING_SNAPSHOT,
+    pricingSnapshot: input.pricingSnapshot ?? PRICING_SNAPSHOT,
   };
   const report: AnalysisReport = { ...content, reportId: reportIdFor(content) };
   assertValidDocument("AnalysisReport", report);

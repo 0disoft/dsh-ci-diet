@@ -4,7 +4,9 @@ import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../r
 import { gitWorktreeRoot } from "../../adapters/git/local.ts";
 import { PortfolioRequestBudget, RequestBudget } from "../../adapters/github/budget.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
-import { usageScope, type UsageScope } from "../billing/usage-cache.ts";
+import { allocateCredit } from "../billing/allocation.ts";
+import { parseUsageTotal } from "../billing/decimal.ts";
+import { USAGE_TTL_MS, usageScope, type UsageScope } from "../billing/usage-cache.ts";
 import { readScopedUsage } from "../billing/monthly-usage.ts";
 import type { MonthlyUsage } from "../../shared/monthly-usage.ts";
 import { GhTransport, type GhRunner } from "../../adapters/github/transport.ts";
@@ -34,7 +36,7 @@ interface CollectionOptions {
 }
 
 export type PortfolioCollectionReport = PortfolioReport & {
-  readonly accountUsage?: readonly { account: string; usage: MonthlyUsage }[];
+  readonly accountUsage?: readonly { account: string; usage: MonthlyUsage; allocation: ReturnType<typeof allocateCredit> }[];
   readonly quality?: ReturnType<typeof portfolioQuality>;
   readonly collection: {
     readonly id: string;
@@ -254,7 +256,7 @@ export async function runPortfolioCollection(options: CollectionOptions & (
         try {
           const discovery = discoverWorkflows(root, { maxBytes: config.storage.workflowMaxBytes });
           const result = await collectWorkspaceHistory(root, discovery.workflows.map((file) => parseWorkflow(file.path, file.text)), {
-            owner: remote.owner, repo: remote.repository, now: options.now, config,
+            stateDir: options.stateDir, owner: remote.owner, repo: remote.repository, now: options.now, config,
             checkpoint: writer.syncCheckpoint(root, remote.fullName, config.storage.cacheDays), discoveryCheckpointScope: id,
             budget, window, enabledRules: profile.rules, reviewQuality: profile.quality, signal: options.signal, runner: options.runner,
           }, collection.startedAt);
@@ -308,20 +310,35 @@ export async function runPortfolioCollection(options: CollectionOptions & (
 async function collectAccountUsage(store: PortfolioWriter, collection: PortfolioCollection, options: CollectionOptions,
   shared: PortfolioRequestBudget): Promise<NonNullable<PortfolioCollectionReport["accountUsage"]>> {
   const signal = options.signal ?? new AbortController().signal;
-  const scopes = new Map<string, UsageScope>();
+  const scopes = new Map<string, { account: UsageScope; repos: Map<string, UsageScope> }>();
   for (const row of collection.rows) {
     signal.throwIfAborted();
     const history = retained(store, row, collection.window)?.history;
     const scope = history && usageScope(history, true);
-    if (scope) scopes.set(scope.ownerType + ":" + scope.ownerId, scope);
+    const repo = history && usageScope(history);
+    if (scope && repo?.repository) {
+      const key = scope.ownerType + ":" + scope.ownerId;
+      const group = scopes.get(key) ?? { account: scope, repos: new Map<string, UsageScope>() };
+      group.repos.set(repo.repository.id, repo);
+      scopes.set(key, group);
+    }
   }
   const history = collection.profile.config.history;
   const transport = new GhTransport({ budget: new RequestBudget({ ...history.quotas, policyAndFiles: scopes.size }, scopes.size, shared),
     http: !options.runner && process.env.CI_DIET_GITHUB_TRANSPORT === "https", runner: options.runner,
     signal, retries: 0, timeoutMs: Math.min(5000, history.requestTimeoutMs) });
-  return mapWithConcurrency([...scopes.values()], 2, async scope => {
+  return mapWithConcurrency([...scopes.values()], 2, async ({ account: scope, repos }) => {
     const usage = await store.billing.usage.collect(scope, options.now, signal,
       () => readScopedUsage(scope, options.now, transport, signal));
-    return { account: scope.ownerType + ":" + scope.owner, usage };
+    const direct = [...repos.values()].flatMap(repo => {
+      const snapshot = store.billing.usage.read(repo, usage.month);
+      if (!repo.repository || snapshot?.status !== "available") return [];
+      const age = options.now.getTime() - Date.parse(snapshot.collectedAt);
+      return age < 0 || age >= USAGE_TTL_MS ? [] : [{ repository: repo.repository.name,
+        grossUsd: snapshot.grossUsd, netUsd: snapshot.netUsd }];
+    });
+    const allocation = usage.status === "available" && direct.length
+      ? allocateCredit(direct, parseUsageTotal(usage.grossUsd), parseUsageTotal(usage.discountUsd)) : null;
+    return { account: scope.ownerType + ":" + scope.owner, usage, allocation };
   }, { signal });
 }

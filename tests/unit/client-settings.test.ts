@@ -933,3 +933,28 @@ test("cost advice is requested on demand and shows signed local prices", async (
   assert.match(text, /-1\.070400 USD/);
   assert.match(text, /KRW\s1,440/);
 });
+
+test("first visit offers one workspace diagnosis and renders saved metrics without another tool call", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const h = reviewHarness(async payload => {
+    calls.push(payload);
+    const started = payload.action === "diagnose";
+    return { root: "/repo", bindingId: started ? "b" : null, plans: [], changes: [], networkEnabled: true,
+      diagnosis: { status: started ? "synced" : "ready", workflows: 2, skipped: 0, findings: 1 },
+      priceVersion: started ? "fixture-price" : null,
+      report: started ? { mode: "history", reportId: "r", findings: [], metrics: {
+        observedRunnerSeconds: { status: "known", value: 777, basis: "observed", reason: null },
+      } } : null };
+  }, REVIEW_DICTIONARIES.ko);
+  h.render(); await h.settle();
+  const button = findElement(h.render(), el => el.type === "button" && el.props.children === REVIEW_DICTIONARIES.ko["start.sync"]);
+  assert.ok(button);
+  (button.props.onClick as () => void)();
+  await h.settle();
+  assert.deepEqual(calls.map(c => c.action), ["load", "diagnose"]);
+  assert.deepEqual(Object.keys(calls[1]!).sort(), ["action", "sessionId"]);
+  const text = JSON.stringify(h.render());
+  assert.ok(text.includes("fixture-price"));
+  assert.ok(text.includes("777"));
+  assert.ok(text.includes(REVIEW_DICTIONARIES.ko["start.synced"]));
+});

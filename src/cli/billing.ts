@@ -1,3 +1,4 @@
+import { parseUsageDecimal } from "../core/billing/decimal.ts";
 import { reconcilePortfolio } from "../core/billing/portfolio.ts";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,7 +15,7 @@ const HELP = [
   "Usage: ci-diet billing reconcile --usage <csv> --account <organization|user|enterprise>:<slug>",
   "       --from <YYYY-MM-DD> --to <YYYY-MM-DD> [--repository <owner/repo>] [--report <id>]",
   "       [--cwd <path>] [--state-dir <path>] [--out <json>]",
-  "       ci-diet billing portfolio --collection <id> [--previous <id>] --usage <csv> --account <kind:slug>",
+  "       ci-diet billing portfolio --collection <id> [--previous <id>] [--included-usd <period-credit>] --usage <csv> --account <kind:slug>",
   "       [--cwd <path>] [--state-dir <path>] [--out <json>]",
   "       ci-diet billing report --id <reconciliation-id> [--cwd <path>] [--state-dir <path>] [--out <json>]",
   "",
@@ -74,7 +75,7 @@ export function billingCommand(argv: readonly string[], context: CliContext): nu
     const action = argv[0];
     if (action !== "reconcile" && action !== "report" && action !== "portfolio") throw new Error("BILLING_ACTION_REQUIRED");
     const allowed = action === "reconcile" ? RECONCILE : action === "portfolio"
-      ? [...COMMON, "--usage", "--account", "--collection", "--previous"] : [...COMMON, "--id"];
+      ? [...COMMON, "--usage", "--account", "--collection", "--previous", "--included-usd"] : [...COMMON, "--id"];
     const options = actionOptions(argv, allowed, "billing");
     const { root, stateDir } = workspacePaths(context, options);
     const reader = new PatchStore(stateDir, DEFAULT_CONFIG.storage);
@@ -94,7 +95,10 @@ export function billingCommand(argv: readonly string[], context: CliContext): nu
         return collection;
       };
       const usage = readGithubUsage(readCsv(resolve(root, file)));
-      const reconciled = reconcilePortfolio(reader, usage, account, load(id), previous ? load(previous) : undefined);
+      const credit = options.get("--included-usd");
+      const included = credit === undefined ? undefined : parseUsageDecimal(credit);
+      if (included === null || (included !== undefined && included < 0n)) throw new Error("BILLING_INVALID_INCLUDED_USD");
+      const reconciled = reconcilePortfolio(reader, usage, account, load(id), previous ? load(previous) : undefined, included);
       result = PatchStore.open(stateDir, DEFAULT_CONFIG.storage).billing.save(reconciled);
     } else {
       const file = options.get("--usage"), from = options.get("--from"), to = options.get("--to");

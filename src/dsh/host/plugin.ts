@@ -282,7 +282,7 @@ export function apply(ctx: Context, config: Config) {
       const settings = engineSettingsOf(readPluginSettings(config));
       const root = toolRoot(ctx, exec, args.cwd);
       const rules = (args.rules as readonly RuleId[] | undefined) ?? settings.enabledRules;
-      const scan = runStaticScan({ workspaceRoot: root, enabledRules: rules, maxWorkflowBytes: settings.config.storage.workflowMaxBytes });
+      const scan = runStaticScan({ stateDir: stateDirOf(config), workspaceRoot: root, enabledRules: rules, maxWorkflowBytes: settings.config.storage.workflowMaxBytes });
       if (!existsSync(root)) throw new Error("workspace does not exist: " + root);
       const store = PatchStore.open(stateDirOf(config), settings.config.storage);
       store.saveBinding(scan.binding);
@@ -364,7 +364,7 @@ export function apply(ctx: Context, config: Config) {
       const reader = new PatchStore(stateDir, syncConfig.storage);
       const checkpoint = reader.syncCheckpoint(discovery.root, owner + "/" + repo, syncConfig.storage.cacheDays);
       const { synced, binding, history, report } = await collectWorkspaceHistory(root, workflows, {
-        usageCache: reader.billing.usage, owner, repo, billingUsage: config.billingUsage.get(), enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
+        stateDir, usageCache: reader.billing.usage, owner, repo, billingUsage: config.billingUsage.get(), enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
       });
       exec.signal.throwIfAborted();
       const store = PatchStore.open(stateDir, settings.config.storage);

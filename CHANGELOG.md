@@ -3,6 +3,15 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.50.0 - Unreleased
+
+- Preview workflows locally on first visit. Run analysis, permitted Actions
+  sync and cost recommendations from one review action.
+- Show direct repository costs separately from proportional, account-wide
+  discount estimates. Model a single period credit with `--included-usd`.
+- Load versioned local price schedules for new reports and retain the full
+  selected price snapshot for offline replay.
+
 ## 0.49.0 - Unreleased
 
 - Generate offline cost recommendations from saved Actions history in Harness

@@ -157,9 +157,16 @@ try {
   assert.equal(readFileSync(workflow, "utf8"), source);
   assert.equal((await review("load")).changes.find(({ changeId }) => changeId === id)?.state, "REVERTED");
 
+  const diagnosis = await review("diagnose");
+  assert.equal(diagnosis.diagnosis.status, "local");
+  assert.equal(diagnosis.diagnosis.workflows, 1);
+  assert.equal(diagnosis.report.mode, "static");
+  assert.ok(diagnosis.priceVersion);
+  assert.equal(readFileSync(workflow, "utf8"), source);
+
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
-    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "browser owner finding evaluation and preview",
+    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "workspace diagnosis without GitHub", "browser owner finding evaluation and preview",
       "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {

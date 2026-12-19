@@ -448,6 +448,14 @@ test("billing portfolio compares exact net USD across pinned collections without
   const result = await compare();
   assert.deepEqual(result.comparison, { blockers: [], netChangeUsd: "-0.011", discountChangeUsd: "0.011" });
   assert.equal(result.after.billed.matchedNetUsd, "0.029");
+  assert.equal(result.after.allocation.basis, "reported-discounts");
+  assert.equal(result.after.allocation.estimatedNetUsd, "0.029");
+  assert.equal(result.after.allocation.repositories.length, 2);
+  const scenario = await cli("portfolio", "--usage", usage, "--account", "organization:owner",
+    "--collection", after.collection.id, "--included-usd", "0.02");
+  assert.equal(scenario.after.billed.netUsd, "0.029");
+  assert.equal(scenario.after.allocation.estimatedNetUsd, "0.02");
+  assert.deepEqual(scenario.after.allocation.repositories.map((r: { allocatedCreditUsd: string }) => r.allocatedCreditUsd), ["0.005", "0.015"]);
   assert.equal(result.after.billed.rows, 2);
   assert.equal(result.after.repositories[0].measurements[0].observedMedianReductionSeconds, "2.5");
   assert.equal(result.after.repositories[0].measurements[0].attributableNetUsd, null);

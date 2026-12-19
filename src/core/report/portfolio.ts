@@ -68,6 +68,9 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
   const accounts = report.accountUsage?.map(({ account, usage }) => [account, usage.month, usage.collectedAt,
     usage.status === "available" ? usage.minutes : usage.status,
     usage.status === "available" ? usage.netUsd : "—"]);
+  const shares = report.accountUsage?.flatMap(({ allocation }) => allocation?.repositories.map(r =>
+    [r.repository, r.directNetUsd, r.allocatedCreditUsd, r.estimatedNetUsd]) ?? []) ?? [];
+  const shareHeader = ["Repository", "Direct net USD", "Allocated discount USD", "Estimated net USD"];
   const accountTitle = "Account-wide Actions runner usage (includes repositories outside this portfolio)";
   const accountHeader = ["Account", "UTC month", "Collected", "Minutes", "Net USD"];
   const window = report.window === null ? "No history window available" : report.window.from + " → " + report.window.to;
@@ -95,7 +98,8 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     String(metric.change ?? "—"), metric.reason ?? metric.repositories.join(", "),
   ]);
   if (format === "text") return [title, window,
-    ...(accounts ? [accountTitle, accountHeader.join("\t"), ...accounts.map(row => row.join("\t"))] : []), selectionSummary(report), ...(progress === null ? [] : [progress]), "", SUMMARY_HEADER.join("\t"),
+    ...(accounts ? [accountTitle, accountHeader.join("\t"), ...accounts.map(row => row.join("\t"))] : []),
+    ...(shares.length ? [shareHeader.join("\t"), ...shares.map(row => row.join("\t"))] : []), selectionSummary(report), ...(progress === null ? [] : [progress]), "", SUMMARY_HEADER.join("\t"),
     ...summaryRows(report).map((row) => row.join("\t")),
     ...(period === null ? [] : ["", "Previous period", period, periodHeader.join("\t"), ...periodRows.map((row) => row.join("\t"))]),
     ...(quality ? ["", "Rule quality", qualityHeader.join("\t"), ...qualityRows.map(row => row.join("\t"))] : []),
@@ -111,6 +115,7 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     '<p class="muted">' + escapeHtml(selectionSummary(report)) + "</p>",
     ...(progress === null ? [] : ["<p>" + escapeHtml(progress) + "</p>"]),
     ...(accounts ? ["<h2>" + escapeHtml(accountTitle) + "</h2>", table(accountHeader, accounts)] : []),
+    ...(shares.length ? [table(shareHeader, shares)] : []),
     "<h2>Comparable observations</h2>", table(SUMMARY_HEADER, summaryRows(report)),
     ...(period === null ? [] : ["<h2>Previous period</h2>", "<p>" + escapeHtml(period) + "</p>", table(periodHeader, periodRows)]),
     ...(quality ? ["<h2>Rule quality</h2>", table(qualityHeader, qualityRows)] : []),

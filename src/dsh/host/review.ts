@@ -1,3 +1,4 @@
+import { diagnoseWorkspace } from "./diagnose.ts";
 import { retries } from "../../core/rules/cd010.ts";
 import { adviceRows, costAdvice } from "../../core/analysis/cost-advice.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
@@ -33,7 +34,7 @@ import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../co
 export { REVIEW_CHANNEL, REVIEW_ENDPOINT } from "./browser.ts";
 interface ReviewSettings { readonly billingUsage?: boolean; readonly displayCurrency?: import("../../shared/currency.ts").CurrencyChoice; readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
 interface ReviewRequest {
-  action: "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
+  action: "diagnose" | "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
   sessionId: string;
   id?: string;
   reportId?: string;
@@ -101,6 +102,10 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
+  if (record.action === "diagnose" && typeof record.sessionId === "string" && record.sessionId.length > 0
+    && record.sessionId.length <= 256 && Object.keys(record).every(key => key === "action" || key === "sessionId")) {
+    return { action: "diagnose", sessionId: record.sessionId, compact: true, costs: true };
+  }
   if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
@@ -201,8 +206,11 @@ export class ReviewService {
     // One reader retains disposable directory-stamped catalogs across refreshes.
     if (this.reader?.root !== stateDir) this.reader = new PatchStore(stateDir);
     const reader = this.reader;
+    const diagnosis = request.action === "diagnose"
+      ? await diagnoseWorkspace(root, stateDir, settings.engine, settings.billingUsage === true, signal, false) : null;
+    signal.throwIfAborted();
     const hasBindings = existsSync(join(stateDir, "bindings"));
-    if (request.action === "load") {
+    if (request.action === "load" || request.action === "diagnose") {
       const binding = hasBindings ? reader.reports.findReportBindingByRoot(root) : null;
       const { compact, section, after } = request;
       const reports = binding === null || section !== undefined ? [] : currentFindingReports(reader, binding.bindingId);
@@ -241,6 +249,8 @@ export class ReviewService {
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
+      const preview = !binding && !section && compact && !diagnosis
+        ? await diagnoseWorkspace(root, stateDir, settings.engine, false, signal, true) : null;
       const evidence = (settings.billingUsage || request.costs) && binding && primary && reportMode(primary) === "history"
         ? reader.readHistoryEvidence(binding.bindingId) : null;
       const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
@@ -253,8 +263,12 @@ export class ReviewService {
       const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
+        ...(diagnosis || preview ? { diagnosis: diagnosis ?? preview } : {}),
+        repository: binding?.repositoryFullName ?? null,
+        priceVersion: primary?.pricingSnapshot.pricingSnapshotId ?? null,
+        billingUsage: settings.billingUsage === true,
         ...(monthlyUsage ? { monthlyUsage } : {}),
-        ...(request.costs ? { costs: history && evidence ? adviceRows(costAdvice(reader, evidence, now,
+        ...(request.costs && (!diagnosis || diagnosis.status === "synced" || diagnosis.status === "partial") ? { costs: history && evidence ? adviceRows(costAdvice(reader, evidence, now,
           settings.engine.config.storage.workflowMaxBytes, settings.billingUsage === true)) : [{ key: "sync", text: "" }] } : {}),
         displayCurrency: settings.displayCurrency ?? "auto",
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({

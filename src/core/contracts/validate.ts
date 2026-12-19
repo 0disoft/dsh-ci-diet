@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { CI_DIET_SCHEMA_JSON } from "./schema-json.generated.ts";
 
 export type DocumentKind =
+  | "PricingSnapshot"
   | "AnalysisReport"
   | "Config"
   | "PatchPlan"

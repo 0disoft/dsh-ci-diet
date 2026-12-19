@@ -2,6 +2,20 @@
 
 CI Diet ships as one npm package with a command-line tool and a DeepSeek Harness (DSH) plugin. They share contracts and the default local state directory, but their first-use flows differ: CLI `scan` and `sync` both save reports. The plugin's `ci_diet_scan` and `ci_diet_sync` both save reports.
 
+## Start from the review screen
+
+Open a workspace session and choose **Settings → CI Diet review → Overview**.
+On the first visit a local preview counts workflows and findings. It makes
+no network requests and saves nothing. Choose **Analyze workspace and sync
+Actions** to save the local report and collect history for the GitHub origin.
+With network access disabled the action becomes **Analyze locally**.
+Missing credentials or an unavailable remote leave the local results
+available. No diagnosis changes workflows or approves patches.
+
+The overview shows runner time, modeled savings, price version, optional
+monthly usage and recommendations. The **CI Diet** settings page controls
+policies and display preferences. No account numbers are required.
+
 The plugin checks supported DSH deployment commands automatically for savings candidates. Its scan, sync, report, prune, and plan tools remain available on request; it has no approval, apply, or revert tools. Workflow changes require review and human approval through the CLI or the CI Diet Review page. Its default-on preflight checks supported deploy commands from a stateless DSH bash tool before running them; ordinary CLI runs have no hook. The Settings page changes tool configuration; it does not optimize a workflow.
 
 Preflight checks literal `git push`, `npm|pnpm|bun publish`, `wrangler deploy`,
@@ -61,7 +75,7 @@ times still count as observations and its definition is marked unresolved.
 For a new concurrency or timeout plan from older history, sync again to
 collect the required definition evidence. [GitHub Actions event refs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
-With DSH, call `ci_diet_scan` with an absolute `cwd` for static analysis. It saves a report, so `ci_diet_report` can follow immediately without network. Network access is on by default, so after `gh` is installed and authenticated you can call `ci_diet_sync` for the same `cwd`, followed by `ci_diet_report`. The switch only permits that tool to call `gh`; installation, startup, and saving settings do not collect history. To block plugin network use, turn off **Allow network access** in **Settings → CI Diet** and choose **Save changes**. The plugin setting does not enable the CLI's `--network` flag.
+With DSH, call `ci_diet_scan` with an absolute `cwd` for static analysis. It saves a report, so `ci_diet_report` can follow immediately without network. Network access is on by default, so after `gh` is installed and authenticated you can call `ci_diet_sync` for the same `cwd`, followed by `ci_diet_report`. The switch also permits a user-initiated review diagnosis to collect history. Installation, startup and saving settings do not collect history. To block plugin network use, turn off **Allow network access** in **Settings → CI Diet** and choose **Save changes**. The plugin setting does not enable the CLI's `--network` flag.
 
 A useful chat request names the calls and stops before any mutation:
 
@@ -124,7 +138,7 @@ The old `billingEnabled` switch is hidden and no longer controls calculation.
 Enable **Cost estimate → Read monthly GitHub usage** once for the profile,
 save, run `ci_diet_sync` and refresh **CI Diet review → Overview**.
 In the CLI use `ci-diet sync --network --billing-usage` for a text summary.
-No billing requests run on startup, while opening settings or during review.
+Billing reads run only on an enabled sync or an explicitly started diagnosis. Opening the page does not query billing.
 The optional GET uses the existing GitHub connection and the remaining
 sync request budget. It requests only the synced repository and current UTC
 month. [GitHub usage summaries](https://docs.github.com/en/rest/billing/usage)
@@ -164,6 +178,41 @@ not available with the frozen output contract.
 No result, an incomplete response or unavailable access leaves estimates
 usable. The monthly total cannot establish a plan allowance, a final invoice
 or the savings from an individual change. Report JSON remains unchanged.
+
+### Account allocation and period credits
+
+When `portfolio --network --account-usage` finds fresh, locally cached
+repository usage for the same account and month, it shows the direct net USD
+and a proportional discount scenario side by side. Repositories outside the
+selection retain their share of the discount. Inconsistent totals suppress
+the allocation. This does not trigger more repository billing requests.
+
+For `billing portfolio`, the default allocation redistributes reported
+discounts across the selected repositories in each period by gross usage.
+Pass `--included-usd 20` to model a single USD 20 credit available to the
+current selection for the current period. It replaces the pooled discount in
+the scenario only. The amount is capped at gross usage. Supply the available
+credit for that scope after accounting for other repositories. The CSV net
+amounts and period comparison remain unchanged.
+
+### Optional local price catalog
+
+Place a trusted `pricing-catalog.json` in the CI Diet state directory to
+update list prices independently of the installed package. It is a JSON
+array of entries with `from`, `to` and `snapshot`. Use UTC ISO timestamps
+with seconds and a trailing Z, sorted by ascending start, without overlaps.
+The start is inclusive and the end exclusive. Each snapshot has the shape
+of [the packaged table](../../contracts/pricing-2026-10-20.json) with a new
+ID, documented GitHub source, evidence references and one row per SKU.
+The content hash is the CDJ1 digest of the snapshot ID, observation time and
+rows, using the same keys as the bundled table. Validation checks consistency
+and source URL, but cannot authenticate the publisher.
+
+New static reports select by generation time. History reports select one
+rate table at the window end for the entire comparison. Gaps and an absent
+catalog use packaged rates. Invalid schedules fail validation. Saved reports
+retain the selected snapshot for offline calculations. No price file is
+downloaded automatically.
 
 New profiles use advisory preflight. CI Diet checks supported deployment
 commands and attaches any findings to the tool result. Turn on **Pause deployment

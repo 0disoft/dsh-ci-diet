@@ -1,4 +1,4 @@
-import { usageLine, type MonthlyUsage } from "../shared/monthly-usage.ts";
+import type { MonthlyUsage } from "../shared/monthly-usage.ts";
 import { convertedUsd, rateNote, type Currency } from "../shared/currency.ts";
 import { RUNNER_COST } from "../shared/runner-cost.ts";
 import { nextAction } from "../shared/next-action.ts";
@@ -6,6 +6,7 @@ import * as React from "react";
 import type { ReviewFinding, ReviewMetric, ReviewReport } from "./review.ts";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
+export const SUMMARY_METRICS: readonly string[] = ["observedRunnerSeconds", "candidateRemovableSeconds", "listPriceUsd", "estimatedMarginalUsd"];
 export const METRIC_KEYS = [
   "observedRunnerSeconds",
   "candidateRemovableSeconds",
@@ -53,7 +54,7 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
   return "status.unavailable";
 }
 
-function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
+export function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
   const statusKey = metricStatusKey(metric);
   const local = metricKey.endsWith("Usd") && metric?.status === "known"
     ? convertedUsd(String(metric.value), currency, t("currency.locale")) : "";
@@ -109,13 +110,12 @@ export function overview(report: ReviewReport, count: number, top: string | unde
     coverage,
     React.createElement("code", null, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
     React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
-    usage ? React.createElement("p", { className: "ci-diet-notice" }, usageLine(usage, t("currency.locale"), currency)) : null,
     currency !== "USD" && (usage?.status === "available" || METRIC_KEYS.some(key => key.endsWith("Usd") && report.metrics[key]?.status === "known"))
       ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, t("currency.locale"))) : null,
     React.createElement(
       "div",
       { className: "ci-diet-review-metrics" },
-      METRIC_KEYS.map((key) => metricCard(key, report.metrics[key], t, currency)),
+      METRIC_KEYS.filter(key => report.mode !== "history" || !SUMMARY_METRICS.includes(key)).map((key) => metricCard(key, report.metrics[key], t, currency)),
     ),
   );
 }

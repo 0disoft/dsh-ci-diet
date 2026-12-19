@@ -25,6 +25,7 @@ import { type CliRuntime, isIncomplete } from "./context.ts";
 export function scan(io: CliRuntime, options: Options, locale: Locale): number {
   const t = createTranslator(locale);
   const result = runStaticScan({
+    stateDir: io.stateDirOf(options),
     workspaceRoot: options.cwd,
     enabledRules: options.rules ?? undefined,
     maxWorkflowBytes: options.config.storage.workflowMaxBytes,
@@ -151,7 +152,7 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
   let progressPrinted = false;
   const { synced: syncResult, binding, history, report } = await collectWorkspaceHistory(discovery.root, workflows, {
     enabledRules: options.rules ?? undefined,
-    usageCache: reader.billing.usage, billingUsage: options.billingUsage,
+    stateDir, usageCache: reader.billing.usage, billingUsage: options.billingUsage,
     reviewQuality: options.reviewQuality,
     owner,
     repo: repository,
