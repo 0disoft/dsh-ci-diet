@@ -387,3 +387,20 @@ test("automatic comparison uses equal windows, isolates retry costs and replays 
   assert.equal(decompose(a, { ...b, unpriced: 1 }), null);
   assert.equal(decompose(a, { ...b, unmatched: 1 })?.matrixSize, null);
 });
+
+test("cost comparison includes the first second of a rolling sync but rejects earlier runs", () => {
+  const second = { ...baseline, runId: "101", createdAt: stamp(90),
+    jobs: matrixJobs.map(job => ({ ...job, runId: "101", jobId: "9" + job.jobId })) };
+  const history = { ...evidence([baseline, second]), requestedFrom: stamp(0).replace(".000Z", ".500Z"),
+    requestedTo: stamp(120).replace(".000Z", ".500Z") };
+  const result = costDrivers(history, PRICING_SNAPSHOT);
+  assert.equal(result.before.runs, 1);
+  assert.equal(result.after.runs, 1);
+  assert.equal(result.partial, false);
+  assert.equal(result.deltaMicroUsd?.total, 0);
+
+  const outside = costDrivers({ ...history, runs: [{ ...baseline, createdAt: stamp(-1) }, second] }, PRICING_SNAPSHOT);
+  assert.equal(outside.before.runs, 0);
+  assert.equal(outside.partial, true);
+  assert.equal(outside.deltaMicroUsd, null);
+});

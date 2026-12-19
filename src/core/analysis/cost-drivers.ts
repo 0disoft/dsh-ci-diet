@@ -30,6 +30,7 @@ export function decompose(a: Period, b: Period) {
 export function costDrivers(history: HistoryBundle, pricing: AnalysisReport["pricingSnapshot"]) {
   const rates = new Map<string, number>(pricing.rows.map(row => [row.sku, row.usdPerMinuteMicro]));
   const from = Date.parse(history.requestedFrom), to = Date.parse(history.requestedTo);
+  const queryStart = Math.floor(from / 1000) * 1000; // GitHub includes the entire first second.
   const split = from + Math.floor((to - from) / 2);
   const before = period(), after = period();
   const legs = new Map<string, { workflow: string; job: string; leg: string; seconds: number }>();
@@ -37,7 +38,7 @@ export function costDrivers(history: HistoryBundle, pricing: AnalysisReport["pri
   let partial = history.coverage.history.status !== "complete" || !(from < to);
   for (const run of history.runs) {
     const at = Date.parse(run.createdAt);
-    if (!(at >= from && at <= to) || runs.has(run.runId)) { partial = true; continue; }
+    if (!(at >= queryStart && at <= to) || runs.has(run.runId)) { partial = true; continue; }
     runs.add(run.runId);
     const p = at < split ? before : after;
     p.runs++;
