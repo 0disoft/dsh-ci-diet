@@ -2,7 +2,7 @@ import type { HistoryBundle } from "../history/model.ts";
 import type { AnalysisReport } from "../contracts/schema.ts";
 import { attributeWorkflowJobs } from "../workflow/attribution.ts";
 import { minutesFromMillis } from "../savings/intervals.ts";
-import { simulateJobs } from "./simulate.ts";
+import { simulateBatch } from "./simulate.ts";
 
 function period() {
   return { runs: 0, jobs: 0, matrixJobs: 0, seconds: 0, minutes: 0, retrySeconds: 0, retryMinutes: 0,
@@ -86,8 +86,12 @@ export function costDrivers(history: HistoryBundle, pricing: AnalysisReport["pri
     }
   }
   // Bound expensive graph replay. The full-leg scenario is a hypothetical ceiling only.
-  const matrix = [...legs.values()].sort((a,b) => b.seconds - a.seconds).slice(0, 3).flatMap(leg => {
-    const { scenarios } = simulateJobs(history, leg.workflow, [{ job: leg.job, leg: leg.leg, reducePercent: 100 }]);
+  const top = [...legs.values()].sort((a,b) => b.seconds - a.seconds).slice(0, 3);
+  const simulations = simulateBatch(history, top.map(leg => ({
+    workflow: leg.workflow, input: [{ job: leg.job, leg: leg.leg, reducePercent: 100 }],
+  })));
+  const matrix = top.flatMap((leg, index) => {
+    const { scenarios } = simulations[index]!;
     return scenarios.filter(s => s.runnerReductionSeconds > 0).map(s => ({ ...leg, samples: s.samples, scope: s.scope,
       medianRunnerSeconds: s.runnerReductionSeconds, medianCompletionSeconds: s.completionReductionSeconds }));
   });

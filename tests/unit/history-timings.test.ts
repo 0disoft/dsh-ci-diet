@@ -433,3 +433,24 @@ test("cost drivers round an exact half microdollar up when scaling matrix jobs p
     runnerMix: 0, retries: 0, total: -96000,
   });
 });
+
+test("automatic matrix simulations verify each job once and keep the three projections independent", () => {
+  let labelReads = 0;
+  const jobs = matrixJobs.map(row => ({
+    ...row,
+    get labels() { labelReads++; return row.labels; },
+  }));
+  const history = evidence([{ ...baseline, jobs }]);
+  const { matrix } = costDrivers(history, PRICING_SNAPSHOT);
+  assert.equal(labelReads, jobs.length);
+  assert.deepEqual(matrix.map(row => row.leg), ["build 24", "build 23", "build 22"]);
+  for (const row of matrix) {
+    const single = simulateJobs(history, path, [{ job: "build", leg: row.leg, reducePercent: 100 }]);
+    assert.equal(single.scenarios.length, 1);
+    const scenario = single.scenarios[0]!;
+    assert.equal(row.scope, scenario.scope);
+    assert.equal(row.samples, scenario.samples);
+    assert.equal(row.medianRunnerSeconds, scenario.runnerReductionSeconds);
+    assert.equal(row.medianCompletionSeconds, scenario.completionReductionSeconds);
+  }
+});
