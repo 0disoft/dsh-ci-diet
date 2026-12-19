@@ -12,7 +12,7 @@ const outDir = fileURLToPath(new URL("../client", import.meta.url));
 rmSync(buildDir, { recursive: true, force: true });
 execFileSync(process.execPath, [tsc, "-p", fileURLToPath(new URL("../tsconfig.client.json", import.meta.url))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
 
-const moduleNames = ["shared/monthly-usage", "shared/currency", "shared/runner-cost", "shared/goals", "shared/next-action", "fields", "i18n", "styles", "review-i18n", "measurement", "review-navigation", "review-report", "review", "review-journal", "settings-connection", "index"];
+const moduleNames = ["shared/measurement", "shared/monthly-usage", "shared/currency", "shared/runner-cost", "shared/goals", "shared/next-action", "fields", "i18n", "styles", "review-i18n", "measurement", "review-navigation", "review-report", "review", "review-journal", "settings-connection", "index"];
 const modules = moduleNames.map((name) => {
   const code = readFileSync(fileURLToPath(new URL("../.client-build/" + (name.startsWith("shared/") ? name : "client/" + name) + ".js", import.meta.url)), "utf8");
   return ["  __define(" + JSON.stringify(name) + ", function (module, exports, require) {", code, "  });", ""].join("\n");

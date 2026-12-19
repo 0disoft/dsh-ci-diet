@@ -1,3 +1,4 @@
+import { MAX_PHASE_SAMPLES } from "../../shared/measurement.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import type { AppliedChange } from "../contracts/schema.ts";
 import type { HistoryBundle, HistoryRun } from "../history/model.ts";
@@ -47,7 +48,7 @@ interface Cohort {
   readonly after: SuggestedRun[];
 }
 
-export const MAX_PHASE_SAMPLES = 20;
+export { MAX_PHASE_SAMPLES };
 const MAX_EXCLUSIONS = 30;
 
 export function isVerifiedTimingSample(run: { readonly conclusion: string; readonly attempt: number }): boolean {

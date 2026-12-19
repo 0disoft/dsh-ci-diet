@@ -1,3 +1,4 @@
+import { parsePhaseRunIds } from "../shared/measurement.ts";
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -20,8 +21,9 @@ const HELP = [
   "       Add --contract v1 or --contract summary-v1 to any mode.",
 ].join("\n") + "\n";
 function runIds(value: string): number[] {
-  if (!/^[1-9]\d*(,[1-9]\d*){0,19}$/.test(value)) throw new Error("INVALID_RUN_SELECTION");
-  return value.split(",").map(Number);
+  const ids = parsePhaseRunIds(value, "strict");
+  if (ids === null) throw new Error("INVALID_RUN_SELECTION");
+  return ids;
 }
 
 export async function measureCommand(argv: readonly string[], context: CliContext, runner?: GhRunner): Promise<number> {

@@ -1,3 +1,4 @@
+import { MAX_PHASE_SAMPLES, parsePhaseRunIds } from "../shared/measurement.ts";
 import * as React from "react";
 interface SuggestedRun { id: number; attempt: number; conclusion: string }
 interface TransitionDisplay {
@@ -97,7 +98,7 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
       if (interval === null && typeof confidence.reason !== "string") return false;
       for (const row of [confidence.before, confidence.after]) {
         if (row !== null && (!finite(row.q1Seconds) || !finite(row.q3Seconds) || !Array.isArray(row.outlierRunIds)
-          || row.outlierRunIds.length > 20 || !row.outlierRunIds.every(Number.isSafeInteger))) return false;
+          || row.outlierRunIds.length > MAX_PHASE_SAMPLES || !row.outlierRunIds.every(Number.isSafeInteger))) return false;
       }
     }
     const scenario = e.criticalPathScenario;
@@ -111,7 +112,7 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
       && (scenario === undefined || (scenario.status === "unavailable" && typeof scenario.reason === "string")
         || (scenario.status === "known" && [scenario.baselineSeconds, scenario.scenarioSeconds, scenario.reductionSeconds].every(finite)
           && typeof scenario.pathChanged === "boolean" && [scenario.beforeSamples, scenario.afterSamples]
-            .every((n) => Number.isSafeInteger(n) && n > 0 && n <= 20)
+            .every((n) => Number.isSafeInteger(n) && n > 0 && n <= MAX_PHASE_SAMPLES)
           && (scenario.nodes === undefined || (Array.isArray(scenario.nodes) && scenario.nodes.length <= 24 &&
             scenario.nodes.every(n => typeof n?.key === "string" && Array.isArray(n.needs) && n.needs.every((k:unknown)=>typeof k === "string"))))
           && graphNames(scenario.baselineJobs, scenario.baselineJobCount) && graphNames(scenario.scenarioJobs, scenario.scenarioJobCount)))
@@ -122,13 +123,13 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
           && row.states.every((state, i) => state.state === ["warm", "cold", "unknown"][i] && stateSummary(state.before)
             && stateSummary(state.after) && (state.reductionSeconds === null || (state.state !== "unknown" && finite(state.reductionSeconds)))))))
       && [e.blockers, e.warnings].every((xs) => Array.isArray(xs) && xs.every((x) => typeof x === "string"))
-      && [e.before, e.after].every((s) => Number.isSafeInteger(s.selectedRuns) && s.selectedRuns >= 1 && s.selectedRuns <= 20
+      && [e.before, e.after].every((s) => Number.isSafeInteger(s.selectedRuns) && s.selectedRuns >= 1 && s.selectedRuns <= MAX_PHASE_SAMPLES
         && Number.isSafeInteger(s.successes) && s.successes >= 0 && s.successes <= s.selectedRuns
         && s.reliabilitySamples === s.selectedRuns && Number.isSafeInteger(s.timingSamples)
         && s.timingSamples >= 0 && s.timingSamples <= s.successes
         && [s.meanSuccessfulRunnerSeconds, s.medianSuccessfulRunnerSeconds, s.successRate, s.rerunRate].every((n) => n === null || finite(n))
         && (s.observedExecutionSpan === undefined || component(s.observedExecutionSpan.samples, s.observedExecutionSpan.medianSeconds, s.successes))
-        && Array.isArray(s.runs) && s.runs.length <= 20 && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
+        && Array.isArray(s.runs) && s.runs.length <= MAX_PHASE_SAMPLES && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
           && (r.observation === null || (Array.isArray(r.observation.jobs) && r.observation.jobs.length <= 1000
             && r.observation.jobs.every((j) => finite(j.seconds) && j.seconds >= 0)))));
   } catch { return false; }
@@ -141,7 +142,7 @@ export function isSampleSuggestion(value: unknown): value is SampleSuggestion {
   try {
     const group = value as SampleSuggestion;
     return ["ready", "history-required", "no-comparable-samples"].includes(group.state)
-      && [group.before, group.after].every((runs) => Array.isArray(runs) && runs.length <= 20 && runs.every((r) =>
+      && [group.before, group.after].every((runs) => Array.isArray(runs) && runs.length <= MAX_PHASE_SAMPLES && runs.every((r) =>
         Number.isSafeInteger(r.id) && r.id > 0 && Number.isSafeInteger(r.attempt) && r.attempt > 0 && typeof r.conclusion === "string"))
       && (group.state === "ready" ? group.before.length > 0 && group.after.length > 0 && group.scope !== null
         && group.verified !== null && /^sha256:[0-9a-f]{64}$/.test(group.verified.proposalId)
@@ -156,8 +157,8 @@ export function isSampleSuggestion(value: unknown): value is SampleSuggestion {
 }
 
 export function selectedRunIds(text: string): number[] | null {
-  if (!/^\s*[1-9]\d*(?:\s*,\s*[1-9]\d*){0,19}\s*$/.test(text)) return null;
-  const ids = text.split(",").map(Number);
+  const ids = parsePhaseRunIds(text, "trim");
+  if (ids === null) return null;
   return ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length ? ids : null;
 }
 
