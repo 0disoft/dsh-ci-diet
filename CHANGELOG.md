@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.50.0 - Unreleased
+## 0.50.0 - 2026-12-19
 
 - Preview workflows locally on first visit. Run analysis, permitted Actions
   sync and cost recommendations from one review action.
@@ -11,8 +11,14 @@ Keep a Changelog, and the project uses semantic versioning.
   discount estimates. Model a single period credit with `--included-usd`.
 - Load versioned local price schedules for new reports and retain the full
   selected price snapshot for offline replay.
+- Preserve exact costs at rounding boundaries and include runs from the
+  first second of a rolling history query.
+- Keep review selections and approvals in sync during refreshes. Reuse
+  verified history and matrix calculations within each request.
+- Report failed Git lookups and interrupted GitHub transfers. Restore plan
+  metadata if saving a preview fails.
 
-## 0.49.0 - Unreleased
+### Included from 0.49.0
 
 - Generate offline cost recommendations from saved Actions history in Harness
   review or via `ci-diet simulate --auto`. Compare equal halves of the window,
@@ -20,7 +26,7 @@ Keep a Changelog, and the project uses semantic versioning.
 - Combine eligible removal intervals before rounding each job. Keep retry,
   cache and hypothetical matrix observations outside the savings total.
 
-## 0.48.0 - Unreleased
+### Included from 0.48.0
 
 - Reuse scoped GitHub Actions usage for up to six hours within a UTC month.
   Coalesce concurrent reads and keep monthly snapshots separate from analysis.
@@ -28,7 +34,7 @@ Keep a Changelog, and the project uses semantic versioning.
   history. Opt into account-wide totals with `portfolio --network --account-usage`.
   Repository reads never request account-wide usage.
 
-## 0.47.0 - Unreleased
+### Included from 0.47.0
 
 - Optionally fetch the current UTC month's GitHub Actions runner usage for
   one repository during history sync. Show gross charges, discounts and
@@ -36,14 +42,14 @@ Keep a Changelog, and the project uses semantic versioning.
 - Keep sync usable without billing access. The new read is off by default
   and shares the existing GitHub request budget.
 
-## 0.46.0 - Unreleased
+### Included from 0.46.0
 
 - Show approximate local currency alongside USD in Harness review, text
   reports and HTML. Include the ECB reference date and rate offline.
 - Choose the display currency per Harness profile or follow the interface
   language. Preserve USD values in saved reports, JSON and reconciliation.
 
-## 0.45.0 - Unreleased
+### Included from 0.45.0
 
 - Use repository visibility and runner evidence from Actions sync to identify
   free standard public runs. Distinguish list-price savings from avoided charges.
