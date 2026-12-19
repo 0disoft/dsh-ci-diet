@@ -1,4 +1,4 @@
-import { convertedUsd, type Currency } from "./currency.ts";
+import { convertedUsageUsd, type Currency } from "./currency.ts";
 
 export type MonthlyUsage = { readonly month: string; readonly collectedAt: string } & (
   | { readonly status: "available"; readonly minutes: string; readonly grossUsd: string; readonly discountUsd: string; readonly netUsd: string }
@@ -23,7 +23,7 @@ export function usageLine(usage: MonthlyUsage, locale: string, currency: Currenc
   if (usage.status !== "available") return [...prefix, t[usage.status]].join(" · ");
   return [...prefix, usage.minutes + " min", t.gross + " " + usage.grossUsd + " USD",
     t.discount + " " + usage.discountUsd + " USD", t.net + " " + usage.netUsd + " USD",
-    convertedUsd(usage.netUsd, currency, locale)].filter(Boolean).join(" · ");
+    convertedUsageUsd(usage.netUsd, currency, locale)].filter(Boolean).join(" · ");
 }
 
 const labels = {

@@ -69,3 +69,17 @@ test("CLI only enables billing reads for explicitly networked sync", () => {
   assert.throws(() => args(["sync", "--billing-usage"]));
   assert.throws(() => args(["scan", "--network", "--billing-usage"]));
 });
+
+test("monthly usage converts sub-microdollar precision without rounding USD first", async () => {
+  const usage = await readMonthlyUsage({ ...repository, owner: { type: "User" } }, now, {
+    get: async () => ({ status: 200, headers: {}, etag: null, notified304: false,
+      body: { user: "team", timePeriod: period, usageItems: [
+        { ...row, grossAmount: 0.1234567, discountAmount: 0, netAmount: 0.1234567 },
+      ] } }),
+  }, new AbortController().signal);
+  assert.ok(usage.status === "available");
+  assert.match(usageLine(usage, "ko", "KRW"), /0\.1234567 USD · ≈ KRW\s166/);
+  const tiny = { ...usage, netUsd: "0.005351999999999999" };
+  assert.match(usageLine(tiny, "en", "EUR"), /< EUR\s0\.01/);
+  assert.doesNotMatch(usageLine(tiny, "en", "USD"), /≈|</);
+});

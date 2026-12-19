@@ -21,13 +21,19 @@ export function displayCurrency(locale: string, choice: unknown = "auto"): Curre
 /** Display only. Keep all six USD decimals until rounding the target minor units. */
 export function convertedUsd(usd: string, currency: Currency, locale: string): string {
   if (currency === "USD" || !/^\d{1,18}(?:\.\d{1,6})?$/.test(usd)) return "";
+  return convertedUsageUsd(usd, currency, locale);
+}
+
+/** Monthly usage can retain up to 18 decimals. Round only after conversion. */
+export function convertedUsageUsd(usd: string, currency: Currency, locale: string): string {
+  if (currency === "USD" || !/^\d{1,18}(?:\.\d{1,18})?$/.test(usd)) return "";
   const [whole, fraction = ""] = usd.split(".");
-  const micros = BigInt(whole + fraction.padEnd(6, "0"));
+  const amountUnits = BigInt(whole + fraction);
   const digits = currency === "KRW" || currency === "JPY" ? 0 : 2;
-  const divisor = 1_000_000n * BigInt(rates.USD);
-  const units = (micros * BigInt(rates[currency]) * 10n ** BigInt(digits) + divisor / 2n) / divisor;
+  const divisor = 10n ** BigInt(fraction.length) * BigInt(rates.USD);
+  const units = (amountUnits * BigInt(rates[currency]) * 10n ** BigInt(digits) + divisor / 2n) / divisor;
   const format = new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay: "code" });
-  const tiny = units === 0n && micros > 0n;
+  const tiny = units === 0n && amountUnits > 0n;
   const scale = 10n ** BigInt(digits);
   const displayed = tiny ? 1n : units;
   const amount = format.formatToParts(displayed / scale)
