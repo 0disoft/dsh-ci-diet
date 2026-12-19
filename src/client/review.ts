@@ -134,6 +134,16 @@ interface ReviewChange {
 type Section = "plans" | "changes" | "history" | "plan" | "change";
 type Pages = { plans: string; changes: string; history: string; historyCount: number; planCount: number; changeCount: number };
 
+interface LoadOptions {
+  preserveError?: boolean;
+  focus?: { section: "plan" | "change"; id: string };
+  quality?: boolean;
+  dashboard?: boolean;
+  reliability?: boolean;
+  costs?: boolean;
+  diagnose?: boolean;
+}
+
 export interface ReviewData {
   readonly retries?: readonly string[];
   readonly tasks?: readonly string[];
@@ -574,8 +584,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     return mergePage(current, next, section, id);
   }
 
-  async function load(currentSession: string, generation: number, preserveError = false, quality = showQuality,
-    focus?: { section: "plan" | "change"; id: string }, dashboard = false, reliability = goal === "reliability", costs = false, diagnose = false): Promise<void> {
+  async function load(currentSession: string, generation: number, options: LoadOptions = {}): Promise<void> {
+    const { preserveError, focus, quality = showQuality, dashboard, reliability = goal === "reliability", costs, diagnose } = options;
     if (generationRef.current !== generation) return;
     setRefreshing(true);
     try {
@@ -656,7 +666,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       };
     }
     setPhase("loading");
-    void load(sessionId, generation, false, false);
+    void load(sessionId, generation, { quality: false });
     return () => {
       if (generationRef.current === generation) generationRef.current += 1;
     };
@@ -684,7 +694,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setError(null);
     setFeedback({ state: "running", reasons: [] });
     let preserveError = false;
-    let focus: { section: "plan" | "change"; id: string } | undefined;
+    let focus: LoadOptions["focus"];
     try {
       const payload: Record<string, unknown> = { action, sessionId };
       if (id !== undefined) payload.id = id;
@@ -721,7 +731,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       setError(message);
       setFeedback({ state: "error", reasons: [message] });
     }
-    if (action !== "suggest" && generationRef.current === generation) await load(sessionId, generation, preserveError, showQuality, focus);
+    if (action !== "suggest" && generationRef.current === generation) await load(sessionId, generation, { preserveError, focus });
     if (generationRef.current === generation) setBusy(false);
   }
 
@@ -815,7 +825,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const currency = displayCurrency(locale, review.displayCurrency);
         bodyChildren.push(React.createElement("section", { key: "diagnose", className: "ci-diet-group" },
           React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || refreshing,
-            onClick: () => void load(sessionId, generationRef.current, false, false, undefined, false, false, false, true) },
+            onClick: () => void load(sessionId, generationRef.current, { diagnose: true }) },
             t(review.networkEnabled ? "start.sync" : "start.scan")),
           d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
             t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
@@ -833,7 +843,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const currency = displayCurrency(locale, review.displayCurrency);
         bodyChildren.push(React.createElement("section", { key: "costs", className: "ci-diet-group" },
           React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-            onClick: () => void load(sessionId, generationRef.current, false, showQuality, undefined, false, undefined, true) }, t("advice.title")),
+            onClick: () => void load(sessionId, generationRef.current, { costs: true }) }, t("advice.title")),
           review.costs ? React.createElement("p", { className: "ci-diet-group-desc" }, t("advice.note")) : null,
           review.costs ? React.createElement("div", { className: "ci-diet-meta" }, ...review.costs.map((row, i) => {
             const usd = row.microUsd === null ? null : (row.microUsd / 1e6).toFixed(6);
@@ -845,7 +855,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       }
       if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
         React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-          onClick: () => void load(sessionId, generationRef.current, false, showQuality, undefined, true) }, t("dashboard.title")),
+          onClick: () => void load(sessionId, generationRef.current, { dashboard: true }) }, t("dashboard.title")),
         ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key)),
         ...(review.tasks ?? []).map((item,i) => React.createElement("p", {key:i,className:"ci-diet-review-wrap"}, item))));
       if (!review.localApplyEnabled) {
@@ -862,7 +872,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           onClick: () => {
             setQuery(emptyQuery);
             setShowQuality(!showQuality);
-            if (!showQuality) void load(sessionId, generationRef.current, false, true);
+            if (!showQuality) void load(sessionId, generationRef.current, { quality: true });
           } }, t("review.quality")),
         showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
       if (active === "candidates" && showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
@@ -930,7 +940,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
               const chosen = parseGoal(e.target.value);
               setGoal(chosen);
-              if (chosen === "reliability") void load(sessionId, generationRef.current, false, showQuality, undefined, false, true);
+              if (chosen === "reliability") void load(sessionId, generationRef.current, { reliability: true });
             } },
             GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g)))) : null,
           active === "candidates" && goal === "reliability" ? React.createElement("section",{className:"ci-diet-group"},
