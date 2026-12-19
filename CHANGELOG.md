@@ -3,6 +3,11 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.50.1 - 2026-12-20
+
+- Keep the goal selector in the review candidates tab at the same height as
+  the other inputs, including when the browser is zoomed in.
+
 ## 0.50.0 - 2026-12-19
 
 - Preview workflows locally on first visit. Run analysis, permitted Actions
