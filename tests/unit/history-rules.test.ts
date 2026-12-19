@@ -1,3 +1,4 @@
+import { executeCli } from "../../src/cli/index.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -816,4 +817,49 @@ test("portfolio gates count distinct decisions within a single rule version", ()
   assert.equal(portfolioQuality(rows.slice(1), 0, 0).rules[0]?.recommendation, "hold");
   assert.equal(portfolioQuality(rows.map(row => ({ ...row, repositoryId: "1" })), 0, 0).rules[0]?.recommendation, "hold");
   assert.equal(portfolioQuality([...rows, { ...first, fingerprint: "extra" }], 0, 0).rules[0]?.recommendation, "hold");
+});
+
+test("automatic savings exclude a deferred CD001 finding until its exact expiry", async t => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-cost-review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workflow = definition(PR_ONLY);
+  mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+  writeFileSync(join(root, workflow.path), PR_ONLY);
+  const stateDir = join(root, "state");
+  const binding = createLocalBinding(root, NOW, { repositoryFullName: "owner/repo" }).binding;
+  const history = { ...bundle([
+    run("100", { jobs: [job("1", "100", "2026-10-19T00:00:00.000Z", 600000)] }),
+    run("101", { sha: "2".repeat(40), createdAt: "2026-10-19T00:02:00.000Z",
+      jobs: [job("2", "101", "2026-10-19T00:02:10.000Z", 300000)] }),
+  ], pull("main"), { classicProtection: false }), repositoryId: binding.repositoryId };
+  const { report } = buildHistoryReport({ binding, workflows: [workflow], history, config: DEFAULT_CONFIG,
+    generatedAt: NOW, enabledRules: ["CD001"] });
+  assert.equal(report.findings.length, 1);
+  const id = report.findings[0]!.findingId;
+  const rate = report.pricingSnapshot.rows.find(row => row.sku === "actions_linux")!.usdPerMinuteMicro;
+  assert.ok(PatchStore.open(stateDir).saveHistorySnapshot(binding, history, report));
+  async function cli(args: string[], at: string) {
+    let stdout = "", stderr = "";
+    const status = await executeCli([...args, "--state-dir", stateDir, "--json"], {
+      cwd: root, clock: { now: () => new Date(at) },
+      stdout: { write: text => { stdout += text; } }, stderr: { write: text => { stderr += text; } },
+    });
+    assert.equal(status, 0, stderr);
+    return JSON.parse(stdout);
+  }
+  const simulate = async (at: string) => (await cli(["simulate", "--auto"], at)).combined;
+  const initial = await simulate(NOW);
+  assert.equal(initial.candidates.length, 1);
+  assert.equal(initial.candidates[0].findingId, id);
+  assert.equal(initial.seconds, 480);
+  assert.equal(initial.roundedMinutes, 8);
+  assert.equal(initial.listMicroUsd, 8 * rate);
+  await cli(["review", "record", "--report", report.reportId, "--finding", id, "--verdict", "deferred",
+    "--reason", "Wait for the next deployment", "--suppress-days", "1"], NOW);
+  const hidden = await simulate("2026-10-20T23:59:59.999Z");
+  assert.deepEqual(hidden.candidates, []);
+  assert.equal(hidden.seconds, 0);
+  assert.equal(hidden.roundedMinutes, 0);
+  assert.equal(hidden.listMicroUsd, null);
+  assert.deepEqual(await simulate("2026-10-21T00:00:00.000Z"), initial);
 });
