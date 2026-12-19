@@ -606,6 +606,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         setShowStatic(next.diagnosis !== undefined && !["synced", "partial", "newer"].includes(next.diagnosis.status)
           && next.staticReport !== null);
         setShowQuality(false);
+        if (goal === "reliability") setGoal("cost");
       } else if (next.staticReport === null) {
         setShowStatic(false);
       }
@@ -832,7 +833,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const currency = displayCurrency(locale, review.displayCurrency);
         bodyChildren.push(React.createElement("section", { key: "costs", className: "ci-diet-group" },
           React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-            onClick: () => void load(sessionId, generationRef.current, false, false, undefined, false, false, true) }, t("advice.title")),
+            onClick: () => void load(sessionId, generationRef.current, false, showQuality, undefined, false, undefined, true) }, t("advice.title")),
           review.costs ? React.createElement("p", { className: "ci-diet-group-desc" }, t("advice.note")) : null,
           review.costs ? React.createElement("div", { className: "ci-diet-meta" }, ...review.costs.map((row, i) => {
             const usd = row.microUsd === null ? null : (row.microUsd / 1e6).toFixed(6);
@@ -844,7 +845,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       }
       if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
         React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-          onClick: () => void load(sessionId, generationRef.current, false, false, undefined, true) }, t("dashboard.title")),
+          onClick: () => void load(sessionId, generationRef.current, false, showQuality, undefined, true) }, t("dashboard.title")),
         ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key)),
         ...(review.tasks ?? []).map((item,i) => React.createElement("p", {key:i,className:"ci-diet-review-wrap"}, item))));
       if (!review.localApplyEnabled) {
@@ -929,7 +930,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
               const chosen = parseGoal(e.target.value);
               setGoal(chosen);
-              if (chosen === "reliability") void load(sessionId,generationRef.current,false,false,undefined,false,true);
+              if (chosen === "reliability") void load(sessionId, generationRef.current, false, showQuality, undefined, false, true);
             } },
             GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g)))) : null,
           active === "candidates" && goal === "reliability" ? React.createElement("section",{className:"ci-diet-group"},

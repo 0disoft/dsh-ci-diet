@@ -1008,3 +1008,44 @@ test("refresh restores history metrics and cost advice when the selected static 
   assert.ok(JSON.stringify(tree).includes("777"));
   assert.ok(findElement(tree, e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["advice.title"]));
 });
+
+test("candidate quality and retry data survive goal changes and overview requests", async () => {
+  const h = reviewHarness(async payload => ({
+    root: "/repo", bindingId: "binding", plans: [], changes: [],
+    report: { mode: "history", reportId: "history-id", findings: [] },
+    qualityReport: payload.quality ? { mode: "quality", reportId: "quality-id", findings: [] } : null,
+    retries: payload.reliability ? [{ path: "ci.yml", job: "retry-job", seconds: 120, recoveries: 1, verdict: "unreviewed" }] : undefined,
+  }));
+  h.render(); await h.settle();
+  const click = async (key: "view.candidates" | "view.overview" | "review.quality" | "advice.title" | "dashboard.title" | "start.scan") => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en[key]);
+    assert.ok(button, key);
+    (button.props.onClick as () => void)();
+    await h.settle();
+  };
+  await click("view.candidates");
+  await click("review.quality");
+  assert.ok(JSON.stringify(h.render()).includes("quality-id"));
+  const goal = findElement(h.render(), e => e.type === "select" && e.props["aria-label"] === REVIEW_DICTIONARIES.en["view.goal"]);
+  assert.ok(goal);
+  (goal.props.onChange as (event: unknown) => void)({ target: { value: "reliability" } });
+  await h.settle();
+  const checkCandidates = () => {
+    const text = JSON.stringify(h.render());
+    assert.ok(text.includes("retry-job"));
+    assert.ok(text.includes("quality-id"));
+    assert.ok(!text.includes(REVIEW_DICTIONARIES.en["review.qualityMissing"]));
+  };
+  checkCandidates();
+  for (const action of ["advice.title", "dashboard.title"] as const) {
+    await click("view.overview");
+    await click(action);
+    await click("view.candidates");
+    checkCandidates();
+  }
+  await click("view.overview");
+  await click("start.scan");
+  await click("view.candidates");
+  const selected = findElement(h.render(), e => e.type === "select" && e.props["aria-label"] === REVIEW_DICTIONARIES.en["view.goal"]);
+  assert.equal(selected?.props.value, "cost");
+});
