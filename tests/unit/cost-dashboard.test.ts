@@ -103,3 +103,13 @@ test("failed GitHub sync retains the local report, respects billing opt-in and p
   controller.abort();
   await assert.rejects(diagnoseWorkspace(root, stateDir, engine, false, controller.signal, false), { name: "AbortError" });
 });
+
+test("a valid price can exceed safe integer microdollars when multiplied by saved minutes", () => {
+  const max = { ...model, rows: rows.map(row => ({ ...row, usdPerMinuteMicro: Number.MAX_SAFE_INTEGER })) };
+  const pricingSnapshot = selectPricing(JSON.stringify([{ from, to, snapshot: { ...snapshot, ...max, contentHash: digestOf(max) } }]), from);
+  const { metrics } = computeReportMetrics([{ jobId: "1", durationMillis: 120000,
+    sku: knownString("actions_linux", "fixture"), removals: [{ findingId: "f", startMillis: 0, endMillis: 120000 }] }],
+    { pricingSnapshot, unavailableReason: "none", billing: { includedMinutes: 1, accountMinutesUsed: 2 } });
+  assert.equal(metrics.listPriceUsd.value, "18014398509.481982");
+  assert.equal(metrics.estimatedMarginalUsd.value, "9007199254.740991");
+});

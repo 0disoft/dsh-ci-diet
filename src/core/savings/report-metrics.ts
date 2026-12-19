@@ -64,7 +64,7 @@ export function computeReportMetrics(jobs: readonly JobInput[], options: Metrics
   let knownSkuJobs = 0;
   let unknownSku = false;
   let knownRateMinutes = 0;
-  let knownRateMicroUsd = 0;
+  let knownRateMicroUsd = 0n;
 
   for (const job of jobs) {
     const scenario = jobScenario(job.durationMillis, job.removals);
@@ -80,7 +80,7 @@ export function computeReportMetrics(jobs: readonly JobInput[], options: Metrics
       } else {
         knownSkuJobs += 1;
         knownRateMinutes += savedMinutes;
-        knownRateMicroUsd += savedMinutes * rate;
+        knownRateMicroUsd += BigInt(savedMinutes) * BigInt(rate);
       }
     } else {
       unknownSku = true;
@@ -123,7 +123,8 @@ export function computeReportMetrics(jobs: readonly JobInput[], options: Metrics
     // allowance saves no billed minutes today even though the list price drops.
     const overageMinutes = Math.max(0, billing.accountMinutesUsed - billing.includedMinutes);
     const billableMinutes = Math.min(knownRateMinutes, overageMinutes);
-    const billableMicro = Math.round((knownRateMicroUsd * billableMinutes) / knownRateMinutes);
+    const minutes = BigInt(knownRateMinutes);
+    const billableMicro = (knownRateMicroUsd * BigInt(billableMinutes) + minutes / 2n) / minutes;
     estimatedMarginalUsd = knownUsd(
       formatUsd(billableMicro),
       "saved " + knownRateMinutes + " min at confirmed SKUs; " + overageMinutes

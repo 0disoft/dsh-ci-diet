@@ -59,12 +59,13 @@ export function notApplicableUsd(basis: string): UsdMetric {
 }
 
 /** USD from integer microUSD, always six decimals. */
-export function formatUsd(microUsd: number): string {
-  if (!Number.isSafeInteger(microUsd)) throw new Error("usd amount must be an integer microUSD value");
-  const sign = microUsd < 0 ? "-" : "";
-  const abs = Math.abs(microUsd);
-  const whole = Math.floor(abs / 1_000_000);
-  const fraction = String(abs % 1_000_000).padStart(6, "0");
+export function formatUsd(microUsd: number | bigint): string {
+  if (typeof microUsd === "number" && !Number.isSafeInteger(microUsd)) throw new Error("usd amount must be an integer microUSD value");
+  const amount = BigInt(microUsd);
+  const sign = amount < 0n ? "-" : "";
+  const abs = amount < 0n ? -amount : amount;
+  const whole = abs / 1_000_000n;
+  const fraction = String(abs % 1_000_000n).padStart(6, "0");
   return sign + whole + "." + fraction;
 }
 
