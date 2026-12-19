@@ -404,3 +404,21 @@ test("cost comparison includes the first second of a rolling sync but rejects ea
   assert.equal(outside.partial, true);
   assert.equal(outside.deltaMicroUsd, null);
 });
+
+test("cost periods withhold unsafe microdollar totals independently for first attempts and retries", () => {
+  const pricing = { ...PRICING_SNAPSHOT, rows: PRICING_SNAPSHOT.rows.map(row => ({
+    ...row, usdPerMinuteMicro: Number.MAX_SAFE_INTEGER,
+  })) };
+  const run = { ...baseline, attempt: 2, jobs: [
+    job("lint", 0, 180, 1), { ...job("lint", 190, 210, 2), attempt: 2 },
+  ] };
+  const history = { ...evidence([run]), requestedTo: stamp(600) };
+  const first = costDrivers(history, pricing).before;
+  assert.equal(first.firstMicroUsd, null);
+  assert.equal(first.retryMicroUsd, Number.MAX_SAFE_INTEGER);
+  const retry = costDrivers({ ...history, runs: [{ ...run, jobs: [
+    job("lint", 0, 20, 1), { ...job("lint", 30, 210, 2), attempt: 2 },
+  ] }] }, pricing).before;
+  assert.equal(retry.firstMicroUsd, Number.MAX_SAFE_INTEGER);
+  assert.equal(retry.retryMicroUsd, null);
+});

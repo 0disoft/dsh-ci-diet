@@ -92,5 +92,6 @@ export function costDrivers(history: HistoryBundle, pricing: AnalysisReport["pri
 }
 
 function visiblePeriod(p: Period) {
-  return { ...p, firstMicroUsd: p.unpriced ? null : p.firstMicroUsd, retryMicroUsd: p.unpriced ? null : p.retryMicroUsd };
+  const visibleCost = (cost: number) => !p.unpriced && Number.isSafeInteger(cost) ? cost : null;
+  return { ...p, firstMicroUsd: visibleCost(p.firstMicroUsd), retryMicroUsd: visibleCost(p.retryMicroUsd) };
 }
