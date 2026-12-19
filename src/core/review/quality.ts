@@ -9,8 +9,7 @@ import type { FindingReviewRecord } from "./store.ts";
 export { RULE_QUALITY_GATE };
 
 export function reviewRuleQuality(store: Pick<PatchStore, "readHistoryEvidence">, binding: RepositoryBinding, config: Config,
-  latest: ReadonlyMap<string, FindingReviewRecord>) {
-  const evidence = store.readHistoryEvidence(binding.bindingId);
+  latest: ReadonlyMap<string, FindingReviewRecord>, evidence = store.readHistoryEvidence(binding.bindingId)) {
   if (evidence === null || evidence.report.bindingId !== binding.bindingId) return null;
   const { report, history } = evidence;
   const workflows = discoverWorkflows(binding.workspaceRoot, { maxBytes: config.storage.workflowMaxBytes }).workflows

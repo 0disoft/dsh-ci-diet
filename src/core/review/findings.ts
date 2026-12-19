@@ -31,8 +31,8 @@ export function workflowSourceReader(binding: RepositoryBinding, maxBytes: numbe
 
 export function currentFindingReports(store: Pick<PatchStore, "latestStaticReportForBinding"> & {
   reports: Pick<PatchStore["reports"], "currentHistoryReportForBinding">;
-}, bindingId: string): AnalysisReport[] {
-  return [store.reports.currentHistoryReportForBinding(bindingId), store.latestStaticReportForBinding(bindingId)]
+}, bindingId: string, history = store.reports.currentHistoryReportForBinding(bindingId)): AnalysisReport[] {
+  return [history, store.latestStaticReportForBinding(bindingId)]
     .filter((report): report is AnalysisReport => report !== null && report.bindingId === bindingId);
 }
 

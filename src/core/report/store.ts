@@ -796,7 +796,18 @@ export class ReportStore {
 
   readLatestHistory(bindingId: string): HistoryBundle | null {
     const id = requireId(bindingId, "bindingId");
-    const snapshot = this.readCurrentSnapshot(id);
+    return this.latestHistory(id, this.readCurrentSnapshot(id));
+  }
+
+  /** Share a verified generation within one review. Legacy and report-only reads keep their own fallbacks. */
+  readReviewSnapshot(bindingId: string, includeLatest: boolean) {
+    const id = requireId(bindingId, "bindingId");
+    const evidence = this.readCurrentSnapshot(id);
+    if (!evidence || evidence.report.coverage.requestedTo !== evidence.history.requestedTo) return null;
+    return { evidence, latest: includeLatest ? this.latestHistory(id, evidence) : null };
+  }
+
+  private latestHistory(id: string, snapshot: HistoryEvidence | null): HistoryBundle | null {
     const legacy = this.readHistory(this.path("snapshots", "history", id + ".json"));
     if (snapshot === null) return legacy;
     if (legacy === null) return snapshot.history;

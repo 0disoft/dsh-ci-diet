@@ -667,3 +667,39 @@ test("review returns the two saved price versions separately", async t => {
   assert.equal(view.priceVersion, "earlier-rate");
   assert.equal(view.staticPriceVersion, scan.report.pricingSnapshot.pricingSnapshotId);
 });
+
+test("review reads one generation per combined request and keeps plain loads report-only", async t => {
+  const { store, binding, engine, call } = fixture(t);
+  const history = store.readLatestHistory(binding.bindingId)!;
+  const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
+    generatedAt: history.requestedTo, enabledRules: [] });
+  assert.ok(store.saveHistorySnapshot(binding, history, report));
+  const read = fs.readFileSync;
+  const reads: string[] = [];
+  const spy = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
+    const file = String(args[0]).split(/[\\/]/).at(-1);
+    if (file === "history.json" || file === "report.json") reads.push(file);
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await call("load", { compact: true });
+    assert.deepEqual(reads, ["report.json"]);
+    for (let i = 0; i < 2; i++) {
+      reads.length = 0;
+      const view = await call("load", { compact: true, quality: true, costs: true, reliability: true });
+      assert.ok("report" in view && view.report?.reportId === report.reportId);
+      assert.ok(view.qualityReport && view.costs?.length);
+      assert.deepEqual(view.retries, []);
+      assert.deepEqual(reads.sort(), ["history.json", "report.json"]);
+    }
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const newer = new Date(Date.parse(history.requestedTo) + 1000).toISOString();
+  assert.ok(store.saveHistory(binding.bindingId, { ...history, requestedTo: newer }));
+  const snapshot = store.reports.readReviewSnapshot(binding.bindingId, true);
+  assert.equal(snapshot?.latest?.requestedTo, newer);
+  assert.equal(snapshot?.evidence.history.requestedTo, history.requestedTo);
+});

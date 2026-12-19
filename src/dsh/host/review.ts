@@ -213,7 +213,9 @@ export class ReviewService {
     if (request.action === "load" || request.action === "diagnose") {
       const binding = hasBindings ? reader.reports.findReportBindingByRoot(root) : null;
       const { compact, section, after } = request;
-      const reports = binding === null || section !== undefined ? [] : currentFindingReports(reader, binding.bindingId);
+      const snapshot = binding && section === undefined && (request.quality || request.reliability || request.costs || settings.billingUsage)
+        ? reader.reports.readReviewSnapshot(binding.bindingId, request.reliability === true) : null;
+      const reports = binding === null || section !== undefined ? [] : currentFindingReports(reader, binding.bindingId, snapshot?.evidence.report);
       const selectedPlan = section === "plan" && binding ? reader.readPlan(request.id!) : null;
       const selectedChange = section === "change" && binding ? reader.readChange(request.id!) : null;
       if (section === "plan" && (!selectedPlan || selectedPlan.plan.payload.bindingId !== binding?.bindingId)) throw new Error("PLAN_NOT_FOUND");
@@ -244,7 +246,7 @@ export class ReviewService {
       const historyPage = !compact ? { items: [...records].reverse(), next: null }
         : section === "history" ? reviewPage(records, row => [row.evaluation.at, row.evaluation.evaluationId], after)
         : { items: [], next: null };
-      const quality = binding === null || section !== undefined || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest);
+      const quality = binding === null || section !== undefined || request.quality !== true ? null : reviewRuleQuality(reader, binding, settings.engine.config, latest, snapshot?.evidence);
       const needsLinks = reports.length > 0 || quality !== null || historyPage.items.length > 0;
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
@@ -252,7 +254,7 @@ export class ReviewService {
       const preview = !binding && !section && compact && !diagnosis
         ? await diagnoseWorkspace(root, stateDir, settings.engine, false, signal, true) : null;
       const evidence = (settings.billingUsage || request.costs) && binding && primary && reportMode(primary) === "history"
-        ? reader.readHistoryEvidence(binding.bindingId) : null;
+        ? snapshot?.evidence ?? reader.readHistoryEvidence(binding.bindingId) : null;
       const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
       const scope = history && usageScope(history);
       const month = now.toISOString().slice(0, 7);
@@ -260,7 +262,7 @@ export class ReviewService {
         ?? (scope && history && history.requestedTo.slice(0, 7) !== month
           ? reader.billing.usage.read(scope, history.requestedTo.slice(0, 7)) : null)
         ?? history?.monthlyUsage;
-      const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
+      const retryHistory = request.reliability && binding ? snapshot?.latest ?? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
         ...(diagnosis || preview ? { diagnosis: diagnosis ?? preview } : {}),
