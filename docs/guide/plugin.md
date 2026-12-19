@@ -86,7 +86,7 @@ reload the page before editing so an existing draft cannot target the new entry.
 | Analysis rules | `rules` (`CD001`, `CD002`, `CD003`, `CD004`, `CD005`, `CD006`, `CD008`); at least one remains enabled |
 | History collection | `historyLookbackDays`, `historyMaxRuns`, `historyMaxRequests`, `historyConcurrentRequests`, `historyRequestTimeoutMs` |
 | Storage | `storageStoreMaxBytes`, `storageWorkflowMaxBytes`, `storageCacheMaxBytes`, `storageCacheDays`, `storageReportDays`, `storagePlanDays`; zero disables that cap |
-| Cost estimate | `billingIncludedMinutes`, `billingAccountMinutesUsed`; both optional, applied automatically when both are provided |
+| Cost estimate | `displayCurrency` (default `auto`), plus optional `billingIncludedMinutes` and `billingAccountMinutesUsed` applied together |
 
 Network access defaults to true for DSH tools; the CLI remains offline unless `--network` is passed. Static scans and reports work offline. History sync requires network access and authenticated `gh` read access. Changing settings does not run a scan.
 
@@ -102,6 +102,17 @@ CD006, and CD008 are enabled. The bundle patch repeats the three switch values.
 CD003 and CD005 stay off unless explicitly enabled. Cost estimation is automatic. Sync Actions history to see runner time,
 list-price savings where rates are available, and zero modeled charge savings
 for confirmed standard GitHub-hosted jobs in public repositories.
+**Cost estimate → Display currency** follows the interface language by default.
+Korean uses KRW, Simplified Chinese CNY, Hindi INR, Spanish and French EUR,
+and English USD. Choose any of these currencies or JPY to override the profile.
+Save and refresh review to display old reports with the new preference.
+The CLI follows `report --lang` for text and HTML. JSON always keeps USD.
+
+Local amounts use the bundled [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+dated 2026-12-18, with no live lookup. The date and conversion rate appear
+alongside estimates. Small positive amounts that round to zero display below
+one minor unit. The display currency never changes billing reconciliation.
+
 Under **Cost estimate → Advanced**, optionally enter both account-wide minute
 totals to estimate savings above your allowance on the next analysis.
 Leave unknown values blank (`null`). An explicit `0` means zero minutes.

@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import type { Context, Volatile } from "@deepseek-ai/cordis";
 import Schema from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { CURRENCY_CHOICES, type CurrencyChoice } from "../../shared/currency.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../../core/config/plugin-settings.ts";
 import type { PluginSettingsValues } from "../../core/config/plugin-settings.ts";
 import { HISTORY_CONCURRENT_REQUESTS_MAX, HISTORY_CONCURRENT_REQUESTS_MIN, HISTORY_LOOKBACK_DAYS_MAX, HISTORY_LOOKBACK_DAYS_MIN } from "../../core/policy/constants.ts";
@@ -55,6 +56,7 @@ export interface Config {
   storagePlanDays: Volatile<number>;
   /** Hidden compatibility input, removed from the profile by migration. */
   billingEnabled: Volatile<boolean>;
+  displayCurrency: Volatile<CurrencyChoice>;
   billingIncludedMinutes: Volatile<number | null>;
   billingAccountMinutesUsed: Volatile<number | null>;
 }
@@ -86,6 +88,7 @@ export const Config = Schema.object({
   storageCacheDays: Schema.number().min(0).step(1).default(SHIPPED.storageCacheDays).volatile(),
   storageReportDays: Schema.number().min(0).step(1).default(SHIPPED.storageReportDays).volatile(),
   storagePlanDays: Schema.number().min(0).step(1).default(SHIPPED.storagePlanDays).volatile(),
+  displayCurrency: Schema.union(CURRENCY_CHOICES.map(code => Schema.const(code))).default(SHIPPED.displayCurrency).volatile(),
   billingEnabled: Schema.boolean().default(false).hidden().volatile(),
   billingIncludedMinutes: Schema.union([Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1), Schema.const(null)]).default(SHIPPED.billingIncludedMinutes).volatile(),
   billingAccountMinutesUsed: Schema.union([Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1), Schema.const(null)]).default(SHIPPED.billingAccountMinutesUsed).volatile(),
@@ -113,6 +116,7 @@ export function readPluginSettings(config: Config): PluginSettingsValues {
     storageCacheDays: config.storageCacheDays.get(),
     storageReportDays: config.storageReportDays.get(),
     storagePlanDays: config.storagePlanDays.get(),
+    displayCurrency: config.displayCurrency.get(),
     billingIncludedMinutes: config.billingIncludedMinutes.get() ?? legacyZero,
     billingAccountMinutesUsed: config.billingAccountMinutesUsed.get() ?? legacyZero,
   };
@@ -234,7 +238,7 @@ function toolRoot(ctx: Context, exec: ToolRootExec, requested: string | undefine
 
 export function apply(ctx: Context, config: Config) {
   registerDefaultsMigration(ctx, () => config.defaultsRevision.get());
-  registerReview(ctx, () => ({ engine: engineSettingsOf(readPluginSettings(config)),
+  registerReview(ctx, () => ({ engine: engineSettingsOf(readPluginSettings(config)), displayCurrency: config.displayCurrency.get(),
     localApplyEnabled: typeof config.localApplyEnabled === "boolean" ? config.localApplyEnabled : config.localApplyEnabled.get() }));
   // The registry captures this text at mount time; a live locale switch needs a reload.
   const locale = resolveRequestedLocale(null, process.env);

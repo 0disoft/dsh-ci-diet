@@ -1,3 +1,4 @@
+import { displayCurrency, convertedUsd, rateNote } from "../../shared/currency.ts";
 import type { AnalysisReport, Finding, Metric } from "../contracts/schema.ts";
 import { t, type Locale } from "../../shared/i18n/index.ts";
 import { ENGINE_VERSION } from "../version.ts";
@@ -84,13 +85,15 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
   const title = options.title ?? t("report.title", undefined, locale);
   const mode = t(reportMode(report) === "history" ? "report.mode.history" : "report.mode.static", undefined, locale);
   const metrics = report.metrics;
-  const metricRows: readonly (readonly [string, Metric])[] = [
+  const currency = displayCurrency(locale);
+  const local = (metric: Metric) => metric.status === "known" ? convertedUsd(String(metric.value), currency, locale) : "";
+  const metricRows: readonly (readonly [string, Metric, string?])[] = [
     [t("metric.observedRunnerSeconds", undefined, locale), metrics.observedRunnerSeconds],
     [t("metric.candidateRemovableSeconds", undefined, locale), metrics.candidateRemovableSeconds],
     [t("metric.modeledRoundedMinutes", undefined, locale), metrics.modeledRoundedMinutes],
-    [t("metric.listPriceUsd", undefined, locale), metrics.listPriceUsd],
-    [t("metric.estimatedMarginalUsd", undefined, locale), metrics.estimatedMarginalUsd],
-    [t("metric.actualBilledUsd", undefined, locale), metrics.actualBilledUsd],
+    [t("metric.listPriceUsd", undefined, locale), metrics.listPriceUsd, local(metrics.listPriceUsd)],
+    [t("metric.estimatedMarginalUsd", undefined, locale), metrics.estimatedMarginalUsd, local(metrics.estimatedMarginalUsd)],
+    [t("metric.actualBilledUsd", undefined, locale), metrics.actualBilledUsd, local(metrics.actualBilledUsd)],
     [t("metric.queueSeconds", undefined, locale), metrics.queueSeconds],
     [t("metric.executionSpanSeconds", undefined, locale), metrics.executionSpanSeconds],
     [t("metric.criticalPathWorkSeconds", undefined, locale), metrics.criticalPathWorkSeconds],
@@ -115,8 +118,9 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
     "</tbody></table>",
     "<h2>" + escapeHtml(t("report.costMetrics", undefined, locale)) + "</h2>",
     "<table><thead><tr><th>" + escapeHtml(t("report.metric", undefined, locale)) + "</th><th>" + escapeHtml(t("report.value", undefined, locale)) + "</th><th>" + escapeHtml(t("report.basis", undefined, locale)) + "</th><th>" + escapeHtml(t("report.reason", undefined, locale)) + "</th></tr></thead><tbody>",
-    ...metricRows.map(([label, metric]) => "<tr><td>" + escapeHtml(label) + "</td><td>" + metricCell(metric) + "</td><td>" + escapeHtml(metric.basis) + "</td><td>" + metricReason(metric) + "</td></tr>"),
+    ...metricRows.map(([label, metric, amount]) => "<tr><td>" + escapeHtml(label) + "</td><td>" + metricCell(metric) + (amount ? "<br>" + escapeHtml(amount) : "") + "</td><td>" + escapeHtml(metric.basis) + "</td><td>" + metricReason(metric) + "</td></tr>"),
     "</tbody></table>",
+    metricRows.some(([, , amount]) => amount) ? "<p>" + escapeHtml(rateNote(currency, locale)) + "</p>" : "",
     "<h2>" + escapeHtml(t("report.findings", { count: report.findings.length }, locale)) + "</h2>",
     findingRows(report.findings, locale),
     "<h2>" + escapeHtml(t("report.ruleResults", undefined, locale)) + "</h2>",

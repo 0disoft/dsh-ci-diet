@@ -68,6 +68,25 @@ describe("html report", () => {
 });
 
 describe("ci-diet report", () => {
+  it("converts history text for Korean without changing JSON", async () => {
+    const dir = join(workspace, "currency");
+    const store = PatchStore.open(dir);
+    const priced: AnalysisReport = { ...report, normalizedInputs: { ...report.normalizedInputs,
+      sourceRefs: ["history:example/project"] }, metrics: { ...report.metrics,
+      listPriceUsd: { status: "known", value: "1.070400", basis: "list", reason: null },
+      estimatedMarginalUsd: { status: "known", value: "0.000000", basis: "free", reason: null } } };
+    store.saveReport(priced);
+    const args = ["report", "--cwd", scanRoot, "--state-dir", dir, "--report", priced.reportId, "--lang", "ko"];
+    const result = await runCli(args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1\.070400 USD · ≈ KRW\s1,440/);
+    assert.match(result.stdout, /0\.000000 USD · ≈ KRW\s0/);
+    assert.match(result.stdout, /ECB · 2026-12-18/);
+    const json = await runCli([...args, "--json"]);
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), priced);
+  });
+
   it("prints the latest report as JSON", async () => {
     const result = await runCli(["report", "--cwd", scanRoot, "--state-dir", stateDir, "--json"]);
     assert.equal(result.status, 0);
@@ -141,6 +160,17 @@ describe("ci-diet prune", () => {
   });
 });
 describe("localized rendering", () => {
+  it("adds a dated estimate only to known USD metrics without rewriting the report", () => {
+    const priced: AnalysisReport = { ...report, metrics: { ...report.metrics,
+      listPriceUsd: { status: "known", value: "1.070400", basis: "list", reason: null } } };
+    const before = JSON.stringify(priced);
+    const korean = renderHtmlReport(priced, { locale: "ko" });
+    assert.match(korean, /1\.070400<br>≈ KRW\s1,440/);
+    assert.match(korean, /ECB · 2026-12-18/);
+    assert.doesNotMatch(renderHtmlReport(priced, { locale: "en" }), /ECB/);
+    assert.doesNotMatch(renderHtmlReport(report, { locale: "ko" }), /ECB/);
+    assert.equal(JSON.stringify(priced), before);
+  });
   it("renders each shipped language with its own lang attribute", async () => {
     const englishFinding = localizedFinding(report.findings[0]!, "en").title;
     const english = renderHtmlReport(report, { locale: "en" });

@@ -213,7 +213,7 @@ test("review reads current session from the public UI scope adapter", () => {
   assert.equal(injected.ctx.useSessionId(), "current-dsh-session");
 });
 
-function reviewHarness(call: (payload: Record<string, unknown>) => Promise<unknown>) {
+function reviewHarness(call: (payload: Record<string, unknown>) => Promise<unknown>, dictionary?: Record<string, string>) {
   const fake = fakeReact();
   let effectIndex = 0;
   const effects: { deps: readonly unknown[]; cleanup?: void | (() => void) }[] = [];
@@ -227,7 +227,8 @@ function reviewHarness(call: (payload: Record<string, unknown>) => Promise<unkno
   };
   const component = loadBundle(fake.react).sections[1]!.component;
   let session = "session-one";
-  const ctx = { useSessionId: () => session, connection: { rpc: { call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
+  const ctx = { locale: dictionary ? { bind: () => (key: string) => dictionary[key] } : undefined,
+    useSessionId: () => session, connection: { rpc: { call: async (_channel: string, endpoint: string, payload: Record<string, unknown>) => {
     assert.equal(endpoint, "ci-diet-review"); return { ok: true, value: await call(payload) };
   } } } };
   return {
@@ -861,4 +862,34 @@ test("review separates recommendations and filters by rule, workflow, state and 
   assert.ok(!label("Cancel outdated CI"));
   (label("Candidates")!.props.onClick as () => void)();
   assert.ok(label("Cancel outdated CI"));
+});
+
+test("currency preferences apply to review values without converting missing amounts", async () => {
+  assert.deepEqual(collectSettingsEdits({ displayCurrency: "KRW" }, key => key).ops,
+    [{ op: "set", path: ["displayCurrency"], value: "KRW" }]);
+  assert.equal(collectSettingsEdits({ displayCurrency: "unknown" }, key => key).ops.length, 0);
+  const h = reviewHarness(async () => ({ root: "/workspace", bindingId: "b", displayCurrency: "KRW", report: {
+    reportId: "report_one", findings: [], metrics: {
+      listPriceUsd: { status: "known", value: "1.070400", basis: "list", reason: null },
+      estimatedMarginalUsd: { status: "unknown", value: null, basis: "allowance_unknown", reason: "BILLING_ESTIMATE_UNCONFIGURED" },
+    },
+  }, plans: [], changes: [] }));
+  h.render(); await h.settle();
+  const tree = JSON.stringify(h.render());
+  assert.match(tree, /1\.070400 USD/);
+  assert.match(tree, /≈ KRW\s1,440/);
+  assert.match(tree, /ECB · 2026-12-18/);
+  assert.doesNotMatch(tree, /KRW\s0/);
+});
+
+test("Korean review converts an existing report with no currency preference", async () => {
+  const h = reviewHarness(async () => ({ root: "/workspace", bindingId: "b", report: {
+    reportId: "report_one", findings: [], metrics: {
+      listPriceUsd: { status: "known", value: "0.000001", basis: "list", reason: null },
+    },
+  }, plans: [], changes: [] }), REVIEW_DICTIONARIES.ko);
+  h.render(); await h.settle();
+  const tree = JSON.stringify(h.render());
+  assert.match(tree, /0\.000001 USD/);
+  assert.match(tree, /< KRW\s1/);
 });

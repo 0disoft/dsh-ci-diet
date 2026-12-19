@@ -3,6 +3,13 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.46.0 - Unreleased
+
+- Show approximate local currency alongside USD in Harness review, text
+  reports and HTML. Include the ECB reference date and rate offline.
+- Choose the display currency per Harness profile or follow the interface
+  language. Preserve USD values in saved reports, JSON and reconciliation.
+
 ## 0.45.0 - Unreleased
 
 - Use repository visibility and runner evidence from Actions sync to identify

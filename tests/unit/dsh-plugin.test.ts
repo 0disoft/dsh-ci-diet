@@ -215,8 +215,10 @@ test("uses account inputs automatically only when both are provided, including e
   }
 });
 
-test("host nullable account inputs and legacy migration preserve explicit values", () => {
+test("host nullable account inputs and legacy migration preserve explicit values", async () => {
   const blank = Config({}) as never;
+  assert.equal(readPluginSettings(blank).displayCurrency, "auto");
+  assert.equal((await Config["~standard"].validate({ displayCurrency: "unknown" })).issues?.[0]?.path?.[0], "displayCurrency");
   assert.equal(readPluginSettings(blank).billingIncludedMinutes, null);
   assert.equal(readPluginSettings(blank).billingAccountMinutesUsed, null);
   for (const raw of [{ billingIncludedMinutes: -1 }, { billingAccountMinutesUsed: 1.5 }]) assert.throws(() => Config(raw));

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { RULE_CHOICES, SETTINGS_FIELDS, SETTINGS_GROUPS, collectSettingsEdits } from "./fields.ts";
 import type { SettingGroupId, SettingsDraftValue } from "./fields.ts";
+import { CURRENCY_CHOICES, displayCurrency, rateNote } from "../shared/currency.ts";
 import { CLIENT_LANGUAGES, DICTIONARIES, NS } from "./i18n.ts";
 import { installStyles } from "./styles.ts";
 import { ReviewPage } from "./review.ts";
@@ -184,14 +185,25 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
       return Array.isArray(rules) && rules.includes(id);
     }) && !resets.some((key) => ["preflightEnabled", "networkEnabled", "localApplyEnabled", "rules"].includes(key));
 
+  const locale = t("currency.locale");
+  const currencyChoice = resets.includes("displayCurrency") ? "auto" : valueOf("displayCurrency") ?? "auto";
+  const note = rateNote(displayCurrency(locale, currencyChoice), locale);
   const body = SETTINGS_GROUPS.map((group) => {
-    const rows = SETTINGS_FIELDS.filter((field) => field.group === group).map((field) => {
+    const fields = SETTINGS_FIELDS.filter((field) => field.group === group);
+    const rows = fields.map((field) => {
       const raw = valueOf(field.key);
       const overridden = isOverridden(snapshot.user, field.key);
       const label = t("field." + field.key);
       const selected = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
       const control = field.kind === "switch"
         ? switchControl(label, raw === true, disabled || readOnly, () => edit(field.key, raw !== true))
+        : field.kind === "currency"
+          ? React.createElement("select", {
+              id: "ci-diet-" + field.key, className: "ci-diet-input", value: currencyChoice,
+              disabled: disabled || readOnly, "aria-label": label,
+              onChange: (event: { target: { value: string } }) => edit(field.key, event.target.value),
+            }, CURRENCY_CHOICES.map(code => React.createElement("option", { key: code, value: code },
+              code === "auto" ? t("currency.auto") + " · " + displayCurrency(locale) : code)))
         : field.kind === "rules"
           ? rulesControl(selected, disabled || readOnly, (id) => t("field.rule" + id), (id) => {
               const next = selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id];
@@ -258,10 +270,12 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
       group === "billing" ? React.createElement("p", { className: "ci-diet-notice", role: "status" }, t(billingReady ? "billing.ready" : "billing.auto")) : null,
+      group === "billing" ? rows.filter((_, i) => fields[i]?.kind === "currency") : null,
+      group === "billing" && note ? React.createElement("p", { className: "ci-diet-group-desc" }, note) : null,
       group === "billing" ? React.createElement("details", { className: "ci-diet-advanced" },
         React.createElement("summary", null, t("billing.advanced")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
-        rows,
+        rows.filter((_, i) => fields[i]?.kind !== "currency"),
       ) : rows,
       group === "general" ? React.createElement("p", { className: "ci-diet-scope-note" }, t("page.scopeNote")) : null,
     );

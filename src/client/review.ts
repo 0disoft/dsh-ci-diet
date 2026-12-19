@@ -1,5 +1,6 @@
 import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
+import { displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
 import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
 import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
@@ -141,6 +142,7 @@ export interface ReviewData {
   readonly bindingId: string | null;
   readonly localApplyEnabled: boolean;
   readonly networkEnabled: boolean;
+  readonly displayCurrency: CurrencyChoice;
   readonly report: ReviewReport | null;
   readonly staticReport: ReviewReport | null;
   readonly qualityReport: ReviewReport | null;
@@ -341,6 +343,7 @@ function normalizeReview(value: unknown): ReviewData | null {
     bindingId: typeof value.bindingId === "string" ? value.bindingId : null,
     localApplyEnabled: value.localApplyEnabled === true,
     networkEnabled: value.networkEnabled === true,
+    displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
     qualityReport: normalizeReport(value.qualityReport),
@@ -376,7 +379,7 @@ function mergePage(current: ReviewData, next: ReviewData, section: Section, id?:
   if (current.bindingId !== next.bindingId || current.root !== next.root || !current.pages || !next.pages) {
     throw new Error("WORKSPACE_CHANGED");
   }
-  const merged = { ...current, localApplyEnabled: next.localApplyEnabled, networkEnabled: next.networkEnabled };
+  const merged = { ...current, localApplyEnabled: next.localApplyEnabled, networkEnabled: next.networkEnabled, displayCurrency: next.displayCurrency };
   if (section === "plan" || section === "change") {
     const plan = next.plans[0], change = next.changes[0];
     if (section === "plan" && plan && plan.id === id && !plan.deferred) {
@@ -805,11 +808,16 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
           React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
             React.createElement("li", { key: index }, detail)))))));
+      const currency = displayCurrency(t("currency.locale"), review.displayCurrency);
       const report = active === "candidates" && showQuality && review.qualityReport !== null ? review.qualityReport
         : showStatic && review.staticReport !== null ? review.staticReport : review.report;
       if (report === null) {
         bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
       } else {
+        if (active === "candidates" && currency !== "USD" && report.findings.some(f => f.priority?.modeledMicroUsd != null)) {
+          bodyChildren.push(React.createElement("p", { key: "currency", className: "ci-diet-group-desc" },
+            rateNote(currency, t("currency.locale"))));
+        }
         const ranked = [...report.findings].sort((a,b) => tier(goal,b.ruleId,b.priority) - tier(goal,a.ruleId,a.priority));
         const candidates = filtered(showHidden ? ranked : ranked.filter(f => suppressionStatus(f) !== "active"),
           f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
@@ -825,7 +833,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
                 React.createElement("span", null, finding.workflowPath),
               ),
               React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
-              finding.priority ? React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, priorityText(finding.priority, t)) : null,
+              finding.priority ? React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, priorityText(finding.priority, t, currency)) : null,
               React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
               finding.target?.jobKey == null ? null : React.createElement("p", { className: "ci-diet-group-desc" },
                 t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
@@ -868,7 +876,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             ...(review.retries ?? []).map((row,i) => React.createElement("p",{key:i,className:"ci-diet-review-wrap"},row)))
           : active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
             report.findings.length, renderFinding, t)
-            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t),
+            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t, currency),
         ));
       }
 

@@ -1,6 +1,8 @@
+import { isCurrencyChoice } from "../shared/currency.ts";
+
 /** Settings groups and controls rendered by the CI Diet settings page. */
 export type SettingGroupId = "general" | "rules" | "history" | "storage" | "billing";
-export type SettingKind = "switch" | "number" | "text" | "rules";
+export type SettingKind = "switch" | "number" | "text" | "rules" | "currency";
 
 /** Analysis rules a human can enable, in contract order. */
 export const RULE_CHOICES = ["CD001", "CD002", "CD003", "CD004", "CD005", "CD006", "CD008"] as const;
@@ -37,6 +39,7 @@ export const SETTINGS_FIELDS: readonly SettingField[] = [
   { key: "storageReportDays", group: "storage", kind: "number", min: 0, integer: true },
   { key: "storagePlanDays", group: "storage", kind: "number", min: 0, integer: true },
 
+  { key: "displayCurrency", group: "billing", kind: "currency" },
   { key: "billingIncludedMinutes", group: "billing", kind: "number", min: 0, max: Number.MAX_SAFE_INTEGER, integer: true, nullable: true },
   { key: "billingAccountMinutesUsed", group: "billing", kind: "number", min: 0, max: Number.MAX_SAFE_INTEGER, integer: true, nullable: true },
 ];
@@ -71,6 +74,11 @@ export function collectSettingsEdits(
     }
     if (!Object.prototype.hasOwnProperty.call(draft, key)) continue;
     const raw = draft[key]!;
+    if (field.kind === "currency") {
+      if (isCurrencyChoice(raw)) ops.push({ op: "set", path: [key], value: raw });
+      else errors[key] = message("field.displayCurrency");
+      continue;
+    }
     if (field.kind === "rules") {
       const selected = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
       const unknown = selected.filter((id) => !(RULE_CHOICES as readonly string[]).includes(id));

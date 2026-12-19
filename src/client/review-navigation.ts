@@ -1,3 +1,4 @@
+import { convertedUsd, type Currency } from "../shared/currency.ts";
 import * as React from "react";
 
 const screens = ["overview", "candidates", "approvals", "results"] as const;
@@ -49,7 +50,7 @@ export interface Priority {
   blockers: string[];
 }
 
-export function priorityText(p: Priority, t: Translate) {
+export function priorityText(p: Priority, t: Translate, currency: Currency = "USD") {
   return [
     p.score === null ? null : t("view.score") + " " + p.score.toFixed(1),
     t("view.seconds") + " " + (p.seconds ?? "—"),
@@ -57,7 +58,8 @@ export function priorityText(p: Priority, t: Translate) {
     t("view.evidence") + " " + p.evidenceLevel + "/" + p.level,
     t("view.risk") + " " + p.risk,
     t("view.patch") + " " + p.patchability,
-    p.modeledMicroUsd == null ? null : t("metric.listPriceUsd") + " " + p.modeledMicroUsd / 1e6,
+    p.modeledMicroUsd == null ? null : t("metric.listPriceUsd") + " " + p.modeledMicroUsd / 1e6 + " USD",
+    p.modeledMicroUsd == null ? null : convertedUsd((p.modeledMicroUsd / 1e6).toFixed(6), currency, t("currency.locale")),
     p.sharedRuns?.length ? t("view.shared") + " " + p.sharedRuns.join(", ") : null,
     ...p.blockers,
   ].filter(Boolean).join(" · ");

@@ -26,6 +26,7 @@ export interface PluginSettingsValues {
   readonly storageCacheDays: number;
   readonly storageReportDays: number;
   readonly storagePlanDays: number;
+  readonly displayCurrency: import("../../shared/currency.ts").CurrencyChoice;
   readonly billingIncludedMinutes: number | null;
   readonly billingAccountMinutesUsed: number | null;
 }
@@ -60,6 +61,7 @@ export function defaultPluginSettings(): PluginSettingsValues {
     storageCacheDays: DEFAULT_CONFIG.storage.cacheDays,
     storageReportDays: DEFAULT_CONFIG.storage.reportDays,
     storagePlanDays: DEFAULT_CONFIG.storage.planDays,
+    displayCurrency: "auto",
     billingIncludedMinutes: DEFAULT_CONFIG.billing?.includedMinutes ?? null,
     billingAccountMinutesUsed: DEFAULT_CONFIG.billing?.accountMinutesUsed ?? null,
   };

@@ -1,3 +1,4 @@
+import { convertedUsd, rateNote, type Currency } from "../shared/currency.ts";
 import { RUNNER_COST } from "../shared/runner-cost.ts";
 import { nextAction } from "../shared/next-action.ts";
 import * as React from "react";
@@ -51,8 +52,10 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
   return "status.unavailable";
 }
 
-function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate): unknown {
+function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
   const statusKey = metricStatusKey(metric);
+  const local = metricKey.endsWith("Usd") && metric?.status === "known"
+    ? convertedUsd(String(metric.value), currency, t("currency.locale")) : "";
   const category = Object.entries(RUNNER_COST).find(([, basis]) => basis === metric?.basis)?.[0];
   return React.createElement(
     "div",
@@ -64,6 +67,7 @@ function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, 
       React.createElement("span", { className: "ci-diet-review-badge status-" + (metric?.status ?? "unknown") }, t(statusKey)),
     ),
     React.createElement("div", { className: "ci-diet-review-metric-value" }, metricValue(metric, metricKey, t)),
+    local ? React.createElement("div", { className: "ci-diet-label" }, local) : null,
     React.createElement(
       "div",
       { className: "ci-diet-review-metric-detail" },
@@ -73,7 +77,7 @@ function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, 
   );
 }
 
-export function overview(report: ReviewReport, count: number, top: string | undefined, onCandidates: () => void, t: Translate) {
+export function overview(report: ReviewReport, count: number, top: string | undefined, onCandidates: () => void, t: Translate, currency: Currency) {
   const gaps = COVERAGE_KEYS
     .map((key) => ({ key, dimension: report.coverage[key] }))
     .filter((entry) => entry.dimension.status !== "complete");
@@ -104,10 +108,12 @@ export function overview(report: ReviewReport, count: number, top: string | unde
     coverage,
     React.createElement("code", null, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
     React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
+    currency !== "USD" && METRIC_KEYS.some(key => key.endsWith("Usd") && report.metrics[key]?.status === "known")
+      ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, t("currency.locale"))) : null,
     React.createElement(
       "div",
       { className: "ci-diet-review-metrics" },
-      METRIC_KEYS.map((key) => metricCard(key, report.metrics[key], t)),
+      METRIC_KEYS.map((key) => metricCard(key, report.metrics[key], t, currency)),
     ),
   );
 }

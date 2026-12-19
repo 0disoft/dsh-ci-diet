@@ -1,3 +1,4 @@
+import { convertedUsd, displayCurrency, rateNote } from "../shared/currency.ts";
 import { retries } from "../core/rules/cd010.ts";
 import { escapeHtml } from "../core/report/html.ts";
 import { existsSync, realpathSync } from "node:fs";
@@ -82,12 +83,18 @@ export function reportCommand(io: CliRuntime, options: Options, locale: Locale):
     at: report.generatedAt,
   }));
   lines.push(t("report.mode.label") + " · " + t(reportMode(report) === "history" ? "report.mode.history" : "report.mode.static"));
+  const currency = displayCurrency(locale);
+  const local = price.status === "known" ? convertedUsd(String(price.value), currency, locale) : "";
   lines.push(t("cli.report.metrics", {
     observed: observed.status === "known" ? String(observed.value) + "s" : observed.status,
     modeled: modeled.status === "known" ? String(modeled.value) + " min" : modeled.status,
     price: price.status === "known" ? String(price.value) : price.status,
-  }));
+  }) + (local ? " · " + local : ""));
   if (reportMode(report) === "history") {
+    const marginal = report.metrics.estimatedMarginalUsd;
+    const avoided = marginal.status === "known" ? convertedUsd(String(marginal.value), currency, locale) : "";
+    if (avoided) lines.push(t("metric.estimatedMarginalUsd") + " · " + marginal.value + " USD · " + avoided);
+    if (local || avoided) lines.push(rateNote(currency, locale));
     for (const key of ["queueSeconds", "executionSpanSeconds", "criticalPathWorkSeconds"] as const) {
       const metric = report.metrics[key];
       lines.push(t(`metric.${key}` as const) + " · " + (metric.value === null ? t("metric.unknown") : metric.value + " s")

@@ -29,7 +29,7 @@ import { reviewRuleQuality } from "../../core/review/quality.ts";
 import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../core/review/store.ts";
 
 export { REVIEW_CHANNEL, REVIEW_ENDPOINT } from "./browser.ts";
-interface ReviewSettings { readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
+interface ReviewSettings { readonly displayCurrency?: import("../../shared/currency.ts").CurrencyChoice; readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
 interface ReviewRequest {
   action: "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
   sessionId: string;
@@ -240,6 +240,7 @@ export class ReviewService {
       const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
+        displayCurrency: settings.displayCurrency ?? "auto",
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,
           verdict:latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" })) } : {}),
