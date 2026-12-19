@@ -462,6 +462,26 @@ test("billing portfolio compares exact net USD across pinned collections without
   assert.deepEqual(result.before.repositories[0].measurements, []);
   assert.equal(result.after.comparedModel.pricedBuckets, 2);
   assert.equal(result.verifiedCausalSavings, false);
+  for (const [period, line, validPeriod, validNet] of [
+    ["before", 3, "after", "0.029"], ["after", 5, "before", "0.04"],
+  ] as const) {
+    const inconsistent = [...lines];
+    const fields = inconsistent[line - 1]!.split(",");
+    fields[7] = ".028";
+    inconsistent[line - 1] = fields.join(",");
+    writeFileSync(usage, inconsistent.join("\n"));
+    const mismatch = await compare();
+    assert.deepEqual(mismatch.comparison, {
+      blockers: ["SOURCE_AMOUNT_MISMATCH"], netChangeUsd: null, discountChangeUsd: null,
+    });
+    assert.equal(mismatch[period].allocation, null);
+    assert.equal(mismatch[validPeriod].allocation.estimatedNetUsd, validNet);
+    const affected = mismatch[period].repositories[1];
+    assert.equal(affected.repository, "owner/two");
+    assert.deepEqual(affected.amountMismatchLines, [line]);
+    assert.equal(affected.billed.netUsd, "0.028");
+    assert.deepEqual(await cli("report", "--id", mismatch.reconciliationId), mismatch);
+  }
   const large = "2026-12-09,Actions,actions_linux,1,minutes,5e29,0,5e29,owner,two";
   writeFileSync(usage, [...lines, large, large].join("\n"));
   const totals = await compare();
