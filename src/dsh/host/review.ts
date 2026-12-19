@@ -4,9 +4,9 @@ import { adviceRows, costAdvice } from "../../core/analysis/cost-advice.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
 import { prioritize } from "../../core/analysis/priorities.ts";
 import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
-import { MAX_PHASE_SAMPLES, selectionMatchesIds, suggestChangeSamples } from "../../core/analysis/change-samples.ts";
+import { MAX_PHASE_SAMPLES, selectionMatchesIds } from "../../core/analysis/change-samples.ts";
 import { collectChangeEffect } from "../../adapters/github/change-effect.ts";
-import { withDeadline } from "../../core/support/deadline.ts";
+import { measureWorkspaceChange, workspaceSamples } from "../../core/analysis/workspace-measurement.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { registerBrowserReview } from "./browser.ts";
@@ -343,15 +343,8 @@ export class ReviewService {
       const change = reader.readChange(request.id!);
       if (change === null || change.bindingId !== binding.bindingId) throw new Error("CHANGE_NOT_FOUND");
       const recommended = request.proposalId !== undefined || request.expectedAttempts !== undefined;
-      const evidence = (() => {
-        try { return reader.readHistoryEvidence(binding.bindingId); }
-        catch (error) {
-          if (request.action === "measure" && !recommended && error instanceof StoreCorruptionError) return null;
-          throw error;
-        }
-      })();
       const selected = request.action === "measure" && !recommended ? { before: request.beforeRuns!, after: request.afterRuns! } : undefined;
-      const suggestion = suggestChangeSamples(change, evidence?.history ?? null, { historyReportId: evidence?.report.reportId, selected });
+      const suggestion = workspaceSamples(reader, change, binding.bindingId, selected);
       if (request.action === "suggest") return suggestion;
       const before = request.beforeRuns!, after = request.afterRuns!;
       const verified = suggestion.verified ?? undefined;
@@ -361,18 +354,15 @@ export class ReviewService {
         || request.expectedAttempts?.some((attempt, index) => attempt !== samples[index]?.attempt))) {
         throw new Error("MEASUREMENT_SUGGESTION_CHANGED");
       }
-      const deadline = withDeadline(signal, 120_000, "measure");
-      try {
-        const effect = await this.collect(binding.repositoryFullName, change, before, after, {
-          signal: deadline.signal, selection: recommended ? "recommended" : "manual", verified,
-        });
-        signal.throwIfAborted();
-        const current = reader.readChange(change.changeId);
-        if (current?.state !== "APPLIED" || current.planDigest !== change.planDigest
-          || current.updatedAt !== change.updatedAt) throw new Error("CHANGE_CHANGED_DURING_COLLECTION");
-        PatchStore.open(stateDir, settings.engine.config.storage).saveMeasurement(effect, new Date());
-        return { state: effect.comparable ? "measured" : "blocked", reasons: effect.blockers };
-      } finally { deadline.dispose(); }
+      const effect = await measureWorkspaceChange(change, {
+        signal,
+        collect: collectionSignal => this.collect(binding.repositoryFullName, change, before, after, {
+          signal: collectionSignal, selection: recommended ? "recommended" : "manual", verified,
+        }),
+        readCurrent: () => reader.readChange(change.changeId),
+        publish: result => PatchStore.open(stateDir, settings.engine.config.storage).saveMeasurement(result, new Date()),
+      });
+      return { state: effect.comparable ? "measured" : "blocked", reasons: effect.blockers };
     }
     if (!settings.localApplyEnabled) throw new Error("LOCAL_APPLY_DISABLED");
     if (binding === null) throw new Error("BINDING_NOT_FOUND");

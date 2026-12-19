@@ -2,11 +2,11 @@ import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { collectChangeEffect } from "../adapters/github/change-effect.ts";
-import { suggestChangeSamples, type VerifiedSelection } from "../core/analysis/change-samples.ts";
+import { measureWorkspaceChange, workspaceSamples } from "../core/analysis/workspace-measurement.ts";
 import type { GhRunner } from "../adapters/github/transport.ts";
 import { PatchStore, StoreCorruptionError, StoreQuotaError } from "../core/patch/store.ts";
 import { defaultStateDir } from "../core/state/paths.ts";
-import { DeadlineExceededError, withDeadline } from "../core/support/deadline.ts";
+import { DeadlineExceededError } from "../core/support/deadline.ts";
 import { type CliContext, writeCommandError, writeNewOutput } from "./context.ts";
 import { GitHubError } from "../adapters/github/errors.ts";
 import { outputContract, outputJson, type OutputContract } from "./output.ts";
@@ -72,40 +72,28 @@ export async function measureCommand(argv: readonly string[], context: CliContex
       write(outputJson("measurement", measurement.effect, contract));
       return measurement.effect.comparable ? EXIT_OK : EXIT_INCOMPLETE;
     }
-    const evidence = (() => {
-      try { return store.readHistoryEvidence(binding.bindingId); }
-      catch (error) {
-        if (!suggest && !recommended && error instanceof StoreCorruptionError) return null;
-        throw error;
-      }
-    })();
-    let verified: VerifiedSelection | undefined;
-    if (suggest || recommended) {
-      const suggestion = suggestChangeSamples(change, evidence?.history ?? null, { historyReportId: evidence?.report.reportId });
-      if (suggest || suggestion.state !== "ready") {
-        context.stdout.write(outputJson("measurement-selection", suggestion, contract));
-        return suggestion.state === "ready" ? EXIT_OK : EXIT_INCOMPLETE;
-      }
-      before = suggestion.before.map((run) => run.id);
-      after = suggestion.after.map((run) => run.id);
-      verified = suggestion.verified ?? undefined;
-    } else {
-      verified = suggestChangeSamples(change, evidence?.history ?? null, { historyReportId: evidence?.report.reportId,
-        selected: { before, after },
-      }).verified ?? undefined;
+    const suggestion = workspaceSamples(store, change, binding.bindingId, suggest || recommended ? undefined : { before, after });
+    if (suggest || (recommended && suggestion.state !== "ready")) {
+      context.stdout.write(outputJson("measurement-selection", suggestion, contract));
+      return suggestion.state === "ready" ? EXIT_OK : EXIT_INCOMPLETE;
     }
-    const deadline = withDeadline(context.signal, 120_000, "measure");
-    try {
-      const report = await collectChangeEffect(binding.repositoryFullName, change, before, after, {
-        signal: deadline.signal, selection: recommended ? "recommended" : "manual", verified, ...(runner === undefined ? {} : { runner }),
-      });
-      context.signal?.throwIfAborted();
-      const current = store.readChange(changeId);
-      if (current?.state !== "APPLIED" || current.planDigest !== change.planDigest || current.updatedAt !== change.updatedAt) throw new Error("CHANGE_CHANGED_DURING_COLLECTION");
-      write(outputJson("measurement", report, contract));
-      PatchStore.open(statePath, DEFAULT_CONFIG.storage).saveMeasurement(report, context.clock.now());
-      return report.comparable ? EXIT_OK : EXIT_INCOMPLETE;
-    } finally { deadline.dispose(); }
+    if (recommended) {
+      before = suggestion.before.map(run => run.id);
+      after = suggestion.after.map(run => run.id);
+    }
+    const report = await measureWorkspaceChange(change, {
+      signal: context.signal,
+      collect: signal => collectChangeEffect(binding.repositoryFullName, change, before, after, {
+        signal, selection: recommended ? "recommended" : "manual", verified: suggestion.verified ?? undefined,
+        ...(runner === undefined ? {} : { runner }),
+      }),
+      readCurrent: () => store.readChange(changeId),
+      publish(effect) {
+        write(outputJson("measurement", effect, contract));
+        PatchStore.open(statePath, DEFAULT_CONFIG.storage).saveMeasurement(effect, context.clock.now());
+      },
+    });
+    return report.comparable ? EXIT_OK : EXIT_INCOMPLETE;
   } catch (error) {
     writeCommandError(context, error);
     if (context.signal?.aborted === true) return EXIT_CANCELLED;
