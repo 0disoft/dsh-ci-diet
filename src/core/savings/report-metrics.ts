@@ -1,3 +1,4 @@
+import { RUNNER_COST, type RunnerCost } from "../../shared/runner-cost.ts";
 import type { AnalysisReport, JobInput } from "../contracts/schema.ts";
 import { pricePerMinuteMicro } from "../data/index.ts";
 import { jobScenario } from "./intervals.ts";
@@ -6,6 +7,7 @@ import {
   knownCount,
   knownSeconds,
   knownUsd,
+  notApplicableUsd,
   secondsFromMillis,
   unknownCount,
   unknownSeconds,
@@ -20,6 +22,7 @@ export interface BillingEstimate {
 }
 
 export interface MetricsOptions {
+  readonly category?: RunnerCost;
   /** Reason reported for every field that needs history this run did not collect. */
   readonly unavailableReason: string;
   /** When known, estimate the marginal charge avoided by the modeled savings. */
@@ -92,17 +95,24 @@ export function computeReportMetrics(jobs: readonly JobInput[], options: Metrics
 
   const billing = options.billing ?? null;
   let estimatedMarginalUsd;
-  if (unknownSku || knownSkuJobs === 0) {
+  if (options.category === "selfHosted") {
+    estimatedMarginalUsd = notApplicableUsd(RUNNER_COST.selfHosted);
+  } else if (unknownSku || knownSkuJobs === 0) {
     estimatedMarginalUsd = unknownUsd(
-      "known subset " + formatUsd(knownRateMicroUsd) + " USD across " + knownSkuJobs + "/" + jobs.length + " jobs",
+      options.category ? RUNNER_COST[options.category] :
+        "known subset " + formatUsd(knownRateMicroUsd) + " USD across " + knownSkuJobs + "/" + jobs.length + " jobs",
       "UNKNOWN_SKU",
     );
+  } else if (options.category === "free") {
+    estimatedMarginalUsd = knownUsd("0.000000", RUNNER_COST.free);
+  } else if (options.category === "mixed") {
+    estimatedMarginalUsd = unknownUsd(RUNNER_COST.mixed, "UNKNOWN_SKU");
   } else if (knownRateMinutes <= 0) {
     // Nothing removable means nothing billed, even though the SKU is known.
     estimatedMarginalUsd = knownUsd("0.000000", "no removable minutes at confirmed SKUs");
   } else if (billing === null) {
     estimatedMarginalUsd = unknownUsd(
-      "configure billing.includedMinutes and billing.accountMinutesUsed",
+      options.category ? RUNNER_COST[options.category] : "allowance unknown",
       "BILLING_ESTIMATE_UNCONFIGURED",
     );
   } else {

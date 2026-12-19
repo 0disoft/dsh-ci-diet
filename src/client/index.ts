@@ -257,8 +257,12 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("h3", { className: "ci-diet-group-title" }, t("group." + group + ".title")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
-      group === "billing" ? React.createElement("p", { className: "ci-diet-notice", role: "status" }, t(billingReady ? "billing.ready" : "billing.missing")) : null,
-      rows,
+      group === "billing" ? React.createElement("p", { className: "ci-diet-notice", role: "status" }, t(billingReady ? "billing.ready" : "billing.auto")) : null,
+      group === "billing" ? React.createElement("details", { className: "ci-diet-advanced" },
+        React.createElement("summary", null, t("billing.advanced")),
+        React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
+        rows,
+      ) : rows,
       group === "general" ? React.createElement("p", { className: "ci-diet-scope-note" }, t("page.scopeNote")) : null,
     );
   });

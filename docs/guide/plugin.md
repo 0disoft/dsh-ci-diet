@@ -99,11 +99,13 @@ and source, policy, TTL, nonce, dependency, backup, and lock checks still apply.
 New DSH profiles use these server-side defaults: `preflightEnabled`,
 `networkEnabled`, and `localApplyEnabled` are `true`, and CD001, CD002, CD004,
 CD006, and CD008 are enabled. The bundle patch repeats the three switch values.
-CD003 and CD005 stay off unless explicitly enabled. Runner-time results do not
-require account setup. Monetary estimates use both account-wide inputs
-automatically on the next analysis after saving. Unknown values are blank
-(`null`); an explicitly entered `0` means actual zero. Clearing or resetting
-either input makes the monetary estimate unknown without hiding runner time.
+CD003 and CD005 stay off unless explicitly enabled. Cost estimation is automatic. Sync Actions history to see runner time,
+list-price savings where rates are available, and zero modeled charge savings
+for confirmed standard GitHub-hosted jobs in public repositories.
+Under **Cost estimate → Advanced**, optionally enter both account-wide minute
+totals to estimate savings above your allowance on the next analysis.
+Leave unknown values blank (`null`). An explicit `0` means zero minutes.
+Clearing or resetting either input returns to automatic estimation.
 The old `billingEnabled` switch is hidden and no longer controls calculation.
 No billing API is queried. Existing stored reports need a new analysis to update.
 
@@ -315,7 +317,7 @@ Bindings, reports, plans, attestations, backups, changes, and the event log live
 
 The text report shows the report id, observed runner time, modeled minutes, list price, findings, and incomplete coverage axes. JSON emits the stored `AnalysisReport`. HTML is one self-contained file with inline CSS, no scripts, and no external URLs.
 
-Reports keep four cost values separate: `observedRunnerSeconds`, `modeledRoundedMinutes`, `listPriceUsd`, and `actualBilledUsd`. The actual billed value remains `null` until it can be proven. Each report embeds the pricing snapshot and content hash used for reproduction. A finding or plan is not a claim that CI time was saved.
+Reports separate `observedRunnerSeconds`, `modeledRoundedMinutes`, `listPriceUsd`, `estimatedMarginalUsd`, and `actualBilledUsd`. The actual billed value remains `null` until it can be proven. Each report embeds the pricing snapshot and content hash used for reproduction. A finding or plan is not a claim that CI time was saved.
 
 `ci-diet diagnose` is read-only and works from stored history. It explains job-name attribution, matrix expansion, incomplete collection axes, and advisory cache hygiene. `--require-complete` exits `3` when an axis is incomplete or a run has no resolved definition.
 

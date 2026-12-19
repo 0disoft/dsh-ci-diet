@@ -73,7 +73,7 @@ export async function collectJobs(
         signal?.throwIfAborted();
         const key = JSON.stringify([
           API_VERSION,
-          "jobs",
+          "jobs-with-runner-group",
           run.id,
           attempt,
           workflowPath,
@@ -154,8 +154,10 @@ export async function collectJobs(
                 completedAt: job.completed_at,
                 durationMillis,
                 labels: job.labels ?? [],
+                runnerGroupName: job.runner_group_name ?? null,
                 runnerName: job.runner_name ?? null,
-                sku: skuForLabels(job.labels ?? []),
+                sku: job.runner_group_name && job.runner_group_name !== "GitHub Actions"
+                  ? null : skuForLabels(job.labels ?? []),
               });
             }
             if (!result.hasNext) {

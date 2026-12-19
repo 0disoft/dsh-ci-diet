@@ -3,6 +3,13 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.45.0 - Unreleased
+
+- Use repository visibility and runner evidence from Actions sync to identify
+  free standard public runs. Distinguish list-price savings from avoided charges.
+- Move optional account minutes into advanced settings. Keep saved values
+  and continue showing runner time when rates or allowances are unknown.
+
 ## 0.44.1 - 2026-12-19
 
 - Accept authenticated Harness desktop owners in CI Diet review even when

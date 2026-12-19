@@ -467,7 +467,7 @@ test("account input edits distinguish missing values from explicit zero", () => 
   assert.deepEqual(collectSettingsEdits({ billingIncludedMinutes: null }, key => key).ops[0], batch.ops[0]);
 });
 
-test("account setup saves without a switch and clearing or resetting returns to unknown", async () => {
+test("account setup saves without a switch and clearing or resetting returns to automatic mode", async () => {
   const fake = fakeReact();
   const component = loadBundle(fake.react).sections[0]!.component;
   const value: Record<string, unknown> = { billingIncludedMinutes: null, billingAccountMinutesUsed: null };
@@ -489,17 +489,23 @@ test("account setup saves without a switch and clearing or resetting returns to 
     (findElement(render(), e => e.props.className === "ci-diet-save")!.props.onClick as () => void)();
     await new Promise(resolve => setImmediate(resolve));
   };
+  const advanced = findElement(render(), e => e.type === "details" && e.props.className === "ci-diet-advanced")!;
+  assert.equal(advanced.props.open, undefined);
+  assert.ok(JSON.stringify(advanced).includes("billing.advanced"));
+  for (const key of ["billingIncludedMinutes", "billingAccountMinutesUsed"]) {
+    assert.equal(findElement(advanced.props.children, e => e.props.id === "ci-diet-" + key)!.props.value, "");
+  }
   assert.equal(input("billingIncludedMinutes").props.value, "");
-  assert.ok(JSON.stringify(render()).includes("billing.missing"));
+  assert.ok(JSON.stringify(render()).includes("billing.auto"));
   type("billingIncludedMinutes", "0");
-  assert.ok(JSON.stringify(render()).includes("billing.missing"));
+  assert.ok(JSON.stringify(render()).includes("billing.auto"));
   type("billingAccountMinutesUsed", "0");
   assert.ok(JSON.stringify(render()).includes("billing.ready"));
   await save();
   assert.equal(value.billingIncludedMinutes, 0);
   assert.equal(value.billingAccountMinutesUsed, 0);
   type("billingAccountMinutesUsed", "");
-  assert.ok(JSON.stringify(render()).includes("billing.missing"));
+  assert.ok(JSON.stringify(render()).includes("billing.auto"));
   await save();
   assert.equal(value.billingAccountMinutesUsed, null);
   type("billingAccountMinutesUsed", "2100");
@@ -507,13 +513,13 @@ test("account setup saves without a switch and clearing or resetting returns to 
   const row = findElement(render(), e => e.props.className === "ci-diet-row" && !!findElement(e.props.children, c => c.props.id === "ci-diet-billingIncludedMinutes"))!;
   (findElement(row.props.children, e => e.props.className === "ci-diet-reset")!.props.onClick as () => void)();
   assert.equal(input("billingIncludedMinutes").props.value, "");
-  assert.ok(JSON.stringify(render()).includes("billing.missing"));
+  assert.ok(JSON.stringify(render()).includes("billing.auto"));
   await save();
   assert.equal(value.billingIncludedMinutes, null);
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { ops: [{ op: "unset", path: ["billingIncludedMinutes"] }], revision: 7 });
 });
 
-test("review shows account information needed instead of a zero dollar estimate", async () => {
+test("review shows uncertain savings instead of a zero dollar estimate", async () => {
   const h = reviewHarness(async () => ({ root: "C:/workspace", bindingId: "b_one", report: {
     reportId: "report_one", findings: [], metrics: {
       observedRunnerSeconds: { status: "known", value: 62, basis: "observed", reason: null },
@@ -522,7 +528,7 @@ test("review shows account information needed instead of a zero dollar estimate"
   }, plans: [], changes: [] }));
   h.render(); await h.settle();
   const tree = JSON.stringify(h.render());
-  assert.ok(tree.includes(REVIEW_DICTIONARIES.en["metric.accountRequired"]));
+  assert.ok(tree.includes(REVIEW_DICTIONARIES.en["metric.allowanceUnknown"]));
   assert.ok(tree.includes("62 s"));
   assert.equal(tree.includes("0.000000"), false);
 });

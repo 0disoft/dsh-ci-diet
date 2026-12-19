@@ -440,6 +440,12 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     ghVersion: versionLabel,
     repositoryId: String(repository.id),
     repositoryFullName: repository.full_name,
+    repositoryVisibility: repository.visibility === "internal" ? "internal"
+      : repository.visibility === "private" || repository.private === true ? "private"
+      : repository.visibility === "public" || (repository.visibility === undefined && repository.private === false)
+        ? "public" : "unknown",
+    repositoryOwnerType: repository.owner?.type === "User" || repository.owner?.type === "Organization"
+      ? repository.owner.type : "unknown",
     defaultBranch,
     requestedFrom: requestedFrom.toISOString(),
     requestedTo: requestedTo.toISOString(),

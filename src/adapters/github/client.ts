@@ -10,6 +10,8 @@ export interface GitHubRepository {
   readonly full_name: string;
   readonly default_branch: string;
   readonly private: boolean;
+  readonly visibility?: string;
+  readonly owner?: { readonly type?: string };
 }
 
 export interface GitHubWorkflow {
@@ -51,6 +53,7 @@ export interface GitHubJob {
   readonly started_at: string | null;
   readonly completed_at: string | null;
   readonly labels?: readonly string[];
+  readonly runner_group_name?: string | null;
   readonly runner_name?: string | null;
 }
 

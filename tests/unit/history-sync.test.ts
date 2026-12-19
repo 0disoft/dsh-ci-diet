@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createLocalBinding } from "../../src/core/scan/binding.ts";
+import { buildHistoryReport } from "../../src/core/analysis/report.ts";
+import { historyFromRecord, historyRecord } from "../../src/core/history/storage.ts";
+import { RUNNER_COST } from "../../src/shared/runner-cost.ts";
 import { DEFAULT_CONFIG } from "../../src/core/data/default-config.ts";
 import { collectWorkspaceHistory } from "../../src/core/history/workspace-sync.ts";
 import { parseWorkflow } from "../../src/core/workflow/parse.ts";
@@ -79,6 +83,7 @@ function routes(): Route[] {
           completed_at: "2026-10-19T10:01:10Z",
           labels: ["ubuntu-latest"],
           runner_name: "GitHub Actions 1",
+          runner_group_name: "GitHub Actions",
         }],
       }),
     },
@@ -87,7 +92,7 @@ function routes(): Route[] {
     { match: /\/permissions\/artifact-and-log-retention$/, handle: () => response({ days: 90, maximum_allowed_days: 90 }) },
     { match: /\/rules\/branches\//, handle: () => response([]) },
     { match: /\/actions\/artifacts$/, handle: () => response({ total_count: 0, artifacts: [] }) },
-    { match: /\/repos\/o\/r$/, handle: () => response({ id: 1, full_name: "o/r", default_branch: "main" }) },
+    { match: /\/repos\/o\/r$/, handle: () => response({ id: 1, full_name: "o/r", default_branch: "main", visibility: "public", owner: { type: "Organization" } }) },
   ];
 }
 
@@ -1216,4 +1221,31 @@ test("quality sync collects supplemental PR files while normal report rules stay
   assert.ok(compares > 0);
   assert.ok(quality.history.runs.some((run) => run.pullDiffs?.some((diff) => diff.files !== null)));
   assert.deepEqual(quality.report.ruleResults.map((row) => row.ruleId), normal.report.ruleResults.map((row) => row.ruleId));
+});
+
+test("sync preserves cost evidence and only standard public jobs qualify as free", async () => {
+  const result = await syncRepositoryHistory({ owner: "o", repo: "r", config: config(), now: NOW,
+    transport: fakeTransport(), enabledRules: ["CD005"] });
+  const history = historyFromRecord(historyRecord(result.history));
+  assert.equal(history.repositoryOwnerType, "Organization");
+  assert.equal(history.repositoryVisibility, "public");
+  const run = history.runs[0]!;
+  const job = run.jobs[0]!;
+  assert.equal(job.runnerGroupName, "GitHub Actions");
+  const binding = createLocalBinding(process.cwd(), NOW.toISOString(), { repositoryFullName: "o/r" }).binding;
+  function metrics(jobs: typeof run.jobs) {
+    return buildHistoryReport({ binding, workflows: [], config: DEFAULT_CONFIG, generatedAt: NOW.toISOString(),
+      history: { ...history, runs: [{ ...run, jobs }] }, enabledRules: [] }).report.metrics;
+  }
+  assert.equal(metrics([job]).estimatedMarginalUsd.basis, RUNNER_COST.free);
+  assert.equal(metrics([job]).actualBilledUsd.status, "unknown");
+  assert.notEqual(metrics([{ ...job, runnerGroupName: null }]).estimatedMarginalUsd.basis, RUNNER_COST.free);
+  const large = { ...job, jobId: "12", sku: null, labels: ["macos-15-xlarge"] };
+  assert.equal(metrics([large]).estimatedMarginalUsd.basis, RUNNER_COST.larger);
+  assert.equal(metrics([job, large]).estimatedMarginalUsd.status, "unknown");
+  assert.equal(metrics([job, large]).estimatedMarginalUsd.basis, RUNNER_COST.mixed);
+  const self = metrics([{ ...job, labels: ["self-hosted", "linux"], sku: null }]);
+  assert.equal(self.estimatedMarginalUsd.status, "not_applicable");
+  assert.equal(self.observedRunnerSeconds.value, 60);
+  assert.equal(metrics([]).estimatedMarginalUsd.status, "unknown");
 });

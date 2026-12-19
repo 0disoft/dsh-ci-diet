@@ -658,6 +658,7 @@ export const CSS_TEXT = [
   "    border-left: 0;",
   "  }",
   "}",
+  ".ci-diet-advanced summary { cursor: pointer; padding: 12px 0; }",
   ".ci-diet-notice {",
   "  box-sizing: border-box;",
   "  padding: 16px;",

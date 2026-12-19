@@ -4,7 +4,8 @@ import { historyIdentity, reportIdFor } from "./report-id.ts";
 import { assertValidDocument } from "../contracts/validate.ts";
 import type { AnalysisReport, Config, JobInput, RepositoryBinding, RuleResult } from "../contracts/schema.ts";
 import { PRICING_SNAPSHOT } from "../data/index.ts";
-import type { HistoryBundle } from "../history/model.ts";
+import type { RunnerCost } from "../../shared/runner-cost.ts";
+import type { HistoryBundle, HistoryJob } from "../history/model.ts";
 import type { RuleId } from "../model/domain.ts";
 import { evaluateRules } from "../rules/index.ts";
 import type { RuleEvaluation, RuleIdentity, RuleRemoval } from "../rules/index.ts";
@@ -30,14 +31,23 @@ export interface HistoryReportResult {
 
 export { reportMode } from "./report-id.ts";
 
-function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]): JobInput[] {
-  const byId = new Map<string, { durationMillis: number; attempt: number; sku: string | null }>();
+function runnerCost(history: HistoryBundle, job: HistoryJob): RunnerCost {
+  if (job.labels.some(label => /^self-hosted$/i.test(label))) return "selfHosted";
+  if (job.labels.some(label => /^macos-(latest|[0-9.]+)-x?large$/i.test(label))) return "larger";
+  if (job.sku === null || job.runnerGroupName !== "GitHub Actions") return "uncertain";
+  if (history.repositoryVisibility === "public") return "free";
+  if (history.repositoryVisibility === "private" || history.repositoryVisibility === "internal") return "standard";
+  return "uncertain";
+}
+
+function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]) {
+  const byId = new Map<string, { durationMillis: number; sku: string | null; category: RunnerCost }>();
   for (const run of history.runs) {
     for (const job of run.jobs) {
       if (job.durationMillis === null || job.durationMillis < 0) continue;
       const existing = byId.get(job.jobId);
       if (existing !== undefined && existing.durationMillis >= job.durationMillis) continue;
-      byId.set(job.jobId, { durationMillis: job.durationMillis, attempt: job.attempt, sku: job.sku });
+      byId.set(job.jobId, { durationMillis: job.durationMillis, sku: job.sku, category: runnerCost(history, job) });
     }
   }
   const removalsByJob = new Map<string, RuleRemoval[]>();
@@ -47,7 +57,9 @@ function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]): Job
     else bucket.push(removal);
   }
   const jobs: JobInput[] = [];
+  const categories = new Set<RunnerCost>();
   for (const [jobId, record] of byId) {
+    categories.add(record.category);
     jobs.push({
       jobId,
       durationMillis: record.durationMillis,
@@ -60,7 +72,8 @@ function jobsFrom(history: HistoryBundle, removals: readonly RuleRemoval[]): Job
     });
   }
   jobs.sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
-  return jobs;
+  const category: RunnerCost = categories.size > 1 ? "mixed" : categories.values().next().value ?? "uncertain";
+  return { jobs, category };
 }
 
 /** Compose the observed report shared by the CLI and the DSH tools. */
@@ -98,8 +111,8 @@ export function buildHistoryReport(input: HistoryReportInput): HistoryReportResu
   const findings = evaluations.flatMap((evaluation) => evaluation.findings);
   const ruleResults: RuleResult[] = evaluations.flatMap((evaluation) => evaluation.results);
   const removals = evaluations.flatMap((evaluation) => evaluation.removals);
-  const jobs = jobsFrom(input.history, removals);
-  const { metrics } = computeReportMetrics(jobs, { unavailableReason: "HISTORY_EMPTY", billing: input.config.billing ?? null });
+  const { jobs, category } = jobsFrom(input.history, removals);
+  const { metrics } = computeReportMetrics(jobs, { category, unavailableReason: "HISTORY_EMPTY", billing: input.config.billing ?? null });
   const { source, runHash } = historyIdentity(input.history);
   const inputHashes = input.workflows
     .map((workflow) => workflow.sha256)

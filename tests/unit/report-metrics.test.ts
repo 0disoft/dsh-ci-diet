@@ -91,3 +91,18 @@ test("an unknown SKU keeps the marginal estimate unknown", () => {
   assert.equal(value.status, "unknown");
   assert.equal(value.reason, "UNKNOWN_SKU");
 });
+
+test("free public jobs keep list savings separate from avoided charges even with overage", () => {
+  for (const billing of [null, { accountMinutesUsed: 5000, includedMinutes: 2000 }]) {
+    const options = { unavailableReason: "NO_HISTORY", billing };
+    const free = computeReportMetrics([job("j")], { ...options, category: "free" }).metrics;
+    assert.ok(Number(free.listPriceUsd.value) > 0);
+    assert.equal(free.estimatedMarginalUsd.value, "0.000000");
+    assert.equal(free.actualBilledUsd.status, "unknown");
+    const standard = computeReportMetrics([job("j")], { ...options, category: "standard" }).metrics;
+    assert.equal(standard.listPriceUsd.value, free.listPriceUsd.value);
+    assert.equal(standard.estimatedMarginalUsd.value, billing ? free.listPriceUsd.value : null);
+    assert.equal(computeReportMetrics([job("j", "unknown")], { ...options, category: "free" })
+      .metrics.estimatedMarginalUsd.status, "unknown");
+  }
+});

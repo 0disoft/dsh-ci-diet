@@ -23,7 +23,7 @@ integer milliseconds so that 60.001 seconds never becomes 1 minute.
 | `candidateRemovableSeconds` | Union of removable intervals under valid scenarios. |
 | `modeledRoundedMinutes` | Baseline and scenario values after per-job minute rounding. |
 | `listPriceUsd` | Reference amount at confirmed SKU list prices. |
-| `estimatedMarginalUsd` | Marginal cost estimate when the account allowance is known from `billing.includedMinutes` and `billing.accountMinutesUsed`. |
+| `estimatedMarginalUsd` | Modeled charge savings, zero for free standard public jobs. For allowance-based estimates use `billing.includedMinutes` and `billing.accountMinutesUsed`. |
 | `actualBilledUsd` | Actual charge from billing data. History reports leave this `unknown`. Offline reconciliations have their own reported net amount. |
 | `standaloneRunnerSeconds` | Interval removed by one finding in isolation. |
 
@@ -191,9 +191,14 @@ self-hosted runners may reuse any label, so an unconfirmed provider,
 standard/larger class, OS, architecture, or core count makes the SKU
 `unknown`. The label map is not billing evidence.
 
-Confirmed standard GitHub-hosted runs in public repositories are shown with zero
-direct charge; larger runners are excluded, and self-hosted GitHub-hosted cost is
-`not_applicable` with unknown infrastructure cost. Private repository included
+Sync stores repository visibility, owner type and runner group with history.
+The automatic free estimate requires public visibility at sync, a supported
+standard label and the GitHub Actions runner group for every timed job.
+Visibility at sync cannot establish historical charges. List-price savings
+remain a reference even when the modeled charge savings are zero.
+Larger runners with no known rate keep the estimate unknown. For self-hosted
+jobs the hosted charge estimate is `not_applicable` and infrastructure costs
+are unknown. Older reports are unchanged. Sync again to collect this evidence. Private repository included
 minutes are shared across the account, so remaining allowance cannot be derived
 from one repository's usage.
 

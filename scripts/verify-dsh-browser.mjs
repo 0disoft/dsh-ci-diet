@@ -82,6 +82,14 @@ try {
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "CI Diet", exact: true }).click();
   await page.getByText("Allow approved local changes", { exact: true }).waitFor();
+  await page.locator("#ci-diet-tab-billing").click();
+  await page.getByText("Automatic · No setup needed.", { exact: false }).waitFor();
+  const minutes = page.locator("#ci-diet-billingIncludedMinutes");
+  assert.equal(await minutes.isVisible(), false);
+  await page.locator(".ci-diet-advanced summary").click();
+  await minutes.waitFor();
+  assert.equal(await minutes.inputValue(), "");
+  assert.equal(await page.locator("#ci-diet-billingAccountMinutesUsed").inputValue(), "");
   await page.getByRole("button", { name: "CI Diet review", exact: true }).click();
   await page.getByRole("heading", { name: "Reports and changes", exact: true }).waitFor();
 
@@ -139,7 +147,7 @@ try {
 
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
-    checks: ["native plugin install", "installed plugin icon", "native settings", "native review screen", "browser owner finding evaluation and preview",
+    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "native review screen", "browser owner finding evaluation and preview",
       "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {

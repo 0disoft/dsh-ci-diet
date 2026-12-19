@@ -12,6 +12,7 @@ export interface HistoryJob {
   readonly completedAt: string | null;
   readonly durationMillis: number | null;
   readonly labels: readonly string[];
+  readonly runnerGroupName?: string | null;
   readonly runnerName: string | null;
   readonly sku: string | null;
 }
@@ -92,6 +93,8 @@ export interface HistoryBundle {
   readonly requestBudget?: BudgetLedger;
   readonly collectionScope?: HistoryCollectionScope;
   readonly repositoryId: string;
+  readonly repositoryVisibility?: "public" | "private" | "internal" | "unknown";
+  readonly repositoryOwnerType?: "User" | "Organization" | "unknown";
   readonly repositoryFullName: string;
   readonly defaultBranch: string;
   readonly requestedFrom: string;

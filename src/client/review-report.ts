@@ -1,3 +1,4 @@
+import { RUNNER_COST } from "../shared/runner-cost.ts";
 import { nextAction } from "../shared/next-action.ts";
 import * as React from "react";
 import type { ReviewFinding, ReviewMetric, ReviewReport } from "./review.ts";
@@ -25,7 +26,7 @@ const COVERAGE_KEYS = [
 
 function metricValue(metric: ReviewMetric | null | undefined, key: string, t: Translate): string {
   if (key === "estimatedMarginalUsd" && metric?.status === "unknown" && metric.reason === "BILLING_ESTIMATE_UNCONFIGURED") {
-    return t("metric.accountRequired");
+    return t("metric.allowanceUnknown");
   }
   if (metric === undefined || metric === null || metric.status !== "known" || metric.value === null) {
     return t("metric.noValue");
@@ -52,6 +53,7 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
 
 function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate): unknown {
   const statusKey = metricStatusKey(metric);
+  const category = Object.entries(RUNNER_COST).find(([, basis]) => basis === metric?.basis)?.[0];
   return React.createElement(
     "div",
     { key: metricKey, className: "ci-diet-review-metric" },
@@ -65,8 +67,8 @@ function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, 
     React.createElement(
       "div",
       { className: "ci-diet-review-metric-detail" },
-      React.createElement("span", null, t("metric.basis") + ": " + (metric?.basis || t("metric.none"))),
-      React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
+      React.createElement("span", null, t("metric.basis") + ": " + (category ? t("cost." + category) : metric?.basis || t("metric.none"))),
+      category || metric?.reason === "BILLING_ESTIMATE_UNCONFIGURED" ? null : React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
     ),
   );
 }
