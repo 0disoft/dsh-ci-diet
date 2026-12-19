@@ -15,7 +15,11 @@ export async function diagnoseWorkspace(root: string, stateDir: string, engine: 
     enabledRules: engine.enabledRules, maxWorkflowBytes: engine.config.storage.workflowMaxBytes });
   const summary = { workflows: scan.report.coverage.workflowDefinitions.fetched, skipped: scan.skipped.length, findings: scan.report.findings.length };
   const result = (status: string) => ({ ...summary, status });
-  if (preview) return result(!summary.workflows ? "empty" : scan.binding.repositoryId.startsWith("git:") ? "ready" : "local");
+  if (preview) {
+    if (!summary.workflows) return result("empty");
+    if (scan.warnings.includes("GITHUB_REMOTE_UNAVAILABLE")) return result("gitUnavailable");
+    return result(scan.binding.repositoryId.startsWith("git:") ? "ready" : "local");
+  }
   signal.throwIfAborted();
   const store = PatchStore.open(stateDir, engine.config.storage);
   store.saveBinding(scan.binding);
@@ -24,7 +28,8 @@ export async function diagnoseWorkspace(root: string, stateDir: string, engine: 
   if (!engine.networkEnabled) return result("offline");
   const lookup = lookupGithubRemote(root, { signal });
   signal.throwIfAborted();
-  if (lookup.kind !== "github") return result("local");
+  if (lookup.kind === "error") return result("gitUnavailable");
+  if (lookup.kind === "none") return result("local");
   const { owner, repository: repo, fullName } = lookup.remote;
   let synced;
   try {

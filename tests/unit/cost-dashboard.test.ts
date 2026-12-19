@@ -113,3 +113,24 @@ test("a valid price can exceed safe integer microdollars when multiplied by save
   assert.equal(metrics.listPriceUsd.value, "18014398509.481982");
   assert.equal(metrics.estimatedMarginalUsd.value, "9007199254.740991");
 });
+
+test("diagnosis distinguishes a failed Git lookup from a missing GitHub origin and keeps local results", async t => {
+  const { root, stateDir } = setup(t);
+  execFileSync("git", ["init", "--quiet"], { cwd: root });
+  execFileSync("git", ["remote", "add", "origin", "https://example.org/example/test.git"], { cwd: root });
+  const engine = engineSettingsOf({ ...defaultPluginSettings(), stateDir, networkEnabled: true });
+  const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false }));
+  const call = (payload: object) => service.execute({ sessionId: "s", ...payload }, "browser", new AbortController().signal);
+  const local = await call({ action: "load", compact: true });
+  assert.ok(local && typeof local === "object" && "diagnosis" in local && local.diagnosis?.status === "local");
+  writeFileSync(join(root, ".git", "config"), "[invalid\n");
+  const preview = await call({ action: "load", compact: true });
+  assert.ok(preview && typeof preview === "object" && "diagnosis" in preview);
+  assert.equal(preview.diagnosis?.status, "gitUnavailable");
+  assert.equal(existsSync(stateDir), false);
+  const result = await call({ action: "diagnose" });
+  assert.ok(result && typeof result === "object" && "diagnosis" in result);
+  assert.equal(result.diagnosis?.status, "gitUnavailable");
+  assert.ok("report" in result && result.report?.mode === "static");
+  assert.equal(existsSync(join(stateDir, "reports")), true);
+});
