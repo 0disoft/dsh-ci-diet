@@ -77,3 +77,31 @@ test("account scope and standalone refresh are explicit network-only actions", (
   assert.throws(() => parse("sync", "--network", "--account-usage"));
   assert.throws(() => parse("portfolio", "--account-usage"));
 });
+
+test("surviving usage callers share one replacement when the original collector is cancelled", async t => {
+  const cache = fixture(t);
+  const controller = new AbortController();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const leader = cache().collect(scope, now, controller.signal, async () => {
+    await pending;
+    return data(now, "99");
+  });
+  let replacements = 0;
+  const recovered = data(now, "7");
+  const waiters = Array.from({ length: 4 }, () => cache().collect(scope, now, signal, async () => {
+    replacements++;
+    assert.equal(cache().read(scope, recovered.month), null);
+    return recovered;
+  }));
+  assert.equal(replacements, 0);
+  const reason = new Error("original sync cancelled");
+  const rejected = assert.rejects(leader, error => error === reason);
+  controller.abort(reason);
+  release();
+  await rejected;
+  const results = await Promise.all(waiters);
+  assert.equal(replacements, 1);
+  for (const usage of results) assert.deepEqual(usage, recovered);
+  assert.deepEqual(cache().read(scope, recovered.month), recovered);
+});
