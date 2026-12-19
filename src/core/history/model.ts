@@ -93,6 +93,7 @@ export interface HistoryBundle {
   readonly requestBudget?: BudgetLedger;
   readonly collectionScope?: HistoryCollectionScope;
   readonly repositoryId: string;
+  readonly monthlyUsage?: import("../../shared/monthly-usage.ts").MonthlyUsage;
   readonly repositoryVisibility?: "public" | "private" | "internal" | "unknown";
   readonly repositoryOwnerType?: "User" | "Organization" | "unknown";
   readonly repositoryFullName: string;

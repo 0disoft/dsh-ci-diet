@@ -1,3 +1,4 @@
+import { isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overview } from "./review-report.ts";
 import { displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
@@ -142,6 +143,7 @@ export interface ReviewData {
   readonly bindingId: string | null;
   readonly localApplyEnabled: boolean;
   readonly networkEnabled: boolean;
+  readonly monthlyUsage?: MonthlyUsage;
   readonly displayCurrency: CurrencyChoice;
   readonly report: ReviewReport | null;
   readonly staticReport: ReviewReport | null;
@@ -343,6 +345,7 @@ function normalizeReview(value: unknown): ReviewData | null {
     bindingId: typeof value.bindingId === "string" ? value.bindingId : null,
     localApplyEnabled: value.localApplyEnabled === true,
     networkEnabled: value.networkEnabled === true,
+    monthlyUsage: isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
     displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
@@ -876,7 +879,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             ...(review.retries ?? []).map((row,i) => React.createElement("p",{key:i,className:"ci-diet-review-wrap"},row)))
           : active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
             report.findings.length, renderFinding, t)
-            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t, currency),
+            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t, currency, report === review.report ? review.monthlyUsage : undefined),
         ));
       }
 

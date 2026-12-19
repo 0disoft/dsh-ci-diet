@@ -39,6 +39,7 @@ export const SETTINGS_FIELDS: readonly SettingField[] = [
   { key: "storageReportDays", group: "storage", kind: "number", min: 0, integer: true },
   { key: "storagePlanDays", group: "storage", kind: "number", min: 0, integer: true },
 
+  { key: "billingUsage", group: "billing", kind: "switch" },
   { key: "displayCurrency", group: "billing", kind: "currency" },
   { key: "billingIncludedMinutes", group: "billing", kind: "number", min: 0, max: Number.MAX_SAFE_INTEGER, integer: true, nullable: true },
   { key: "billingAccountMinutesUsed", group: "billing", kind: "number", min: 0, max: Number.MAX_SAFE_INTEGER, integer: true, nullable: true },

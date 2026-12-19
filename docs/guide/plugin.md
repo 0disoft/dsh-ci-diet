@@ -86,7 +86,7 @@ reload the page before editing so an existing draft cannot target the new entry.
 | Analysis rules | `rules` (`CD001`, `CD002`, `CD003`, `CD004`, `CD005`, `CD006`, `CD008`); at least one remains enabled |
 | History collection | `historyLookbackDays`, `historyMaxRuns`, `historyMaxRequests`, `historyConcurrentRequests`, `historyRequestTimeoutMs` |
 | Storage | `storageStoreMaxBytes`, `storageWorkflowMaxBytes`, `storageCacheMaxBytes`, `storageCacheDays`, `storageReportDays`, `storagePlanDays`; zero disables that cap |
-| Cost estimate | `displayCurrency` (default `auto`), plus optional `billingIncludedMinutes` and `billingAccountMinutesUsed` applied together |
+| Cost estimate | `billingUsage` (default off), `displayCurrency` (default `auto`), plus optional `billingIncludedMinutes` and `billingAccountMinutesUsed` applied together |
 
 Network access defaults to true for DSH tools; the CLI remains offline unless `--network` is passed. Static scans and reports work offline. History sync requires network access and authenticated `gh` read access. Changing settings does not run a scan.
 
@@ -118,7 +118,26 @@ totals to estimate savings above your allowance on the next analysis.
 Leave unknown values blank (`null`). An explicit `0` means zero minutes.
 Clearing or resetting either input returns to automatic estimation.
 The old `billingEnabled` switch is hidden and no longer controls calculation.
-No billing API is queried. Existing stored reports need a new analysis to update.
+### Optional monthly Actions usage
+
+Enable **Cost estimate → Read monthly GitHub usage** once for the profile,
+save, run `ci_diet_sync` and refresh **CI Diet review → Overview**.
+In the CLI use `ci-diet sync --network --billing-usage` for a text summary.
+No billing requests run on startup, while opening settings or during review.
+The optional GET uses the existing GitHub connection and the remaining
+sync request budget. It requests only the synced repository and current UTC
+month. [GitHub usage summaries](https://docs.github.com/en/rest/billing/usage)
+are in public preview. Personal accounts require Plan read access and
+organizations require Administration read access with an eligible account.
+
+History stores the collection time, month, status and aggregate minutes,
+gross USD, discount USD and net USD for minute-based Actions usage.
+It excludes storage and other products. The review shows the latest matching
+snapshot when enabled. Turning the option off hides the summary and stops
+future reads. It does not erase previously stored history.
+No result, an incomplete response or unavailable access leaves estimates
+usable. The monthly total cannot establish a plan allowance, a final invoice
+or the savings from an individual change. Report JSON remains unchanged.
 
 New profiles use advisory preflight. CI Diet checks supported deployment
 commands and attaches any findings to the tool result. Turn on **Pause deployment

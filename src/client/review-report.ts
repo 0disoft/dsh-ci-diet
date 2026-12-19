@@ -1,3 +1,4 @@
+import { usageLine, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { convertedUsd, rateNote, type Currency } from "../shared/currency.ts";
 import { RUNNER_COST } from "../shared/runner-cost.ts";
 import { nextAction } from "../shared/next-action.ts";
@@ -77,7 +78,7 @@ function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, 
   );
 }
 
-export function overview(report: ReviewReport, count: number, top: string | undefined, onCandidates: () => void, t: Translate, currency: Currency) {
+export function overview(report: ReviewReport, count: number, top: string | undefined, onCandidates: () => void, t: Translate, currency: Currency, usage?: MonthlyUsage) {
   const gaps = COVERAGE_KEYS
     .map((key) => ({ key, dimension: report.coverage[key] }))
     .filter((entry) => entry.dimension.status !== "complete");
@@ -108,7 +109,8 @@ export function overview(report: ReviewReport, count: number, top: string | unde
     coverage,
     React.createElement("code", null, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
     React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
-    currency !== "USD" && METRIC_KEYS.some(key => key.endsWith("Usd") && report.metrics[key]?.status === "known")
+    usage ? React.createElement("p", { className: "ci-diet-notice" }, usageLine(usage, t("currency.locale"), currency)) : null,
+    currency !== "USD" && (usage?.status === "available" || METRIC_KEYS.some(key => key.endsWith("Usd") && report.metrics[key]?.status === "known"))
       ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, t("currency.locale"))) : null,
     React.createElement(
       "div",

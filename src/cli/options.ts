@@ -25,6 +25,7 @@ export interface Options {
   readonly help: boolean;
   readonly version: boolean;
   readonly repo: string | null;
+  readonly billingUsage?: boolean;
   readonly network: boolean;
   readonly days: number | null;
   readonly accountMinutesUsed: number | null;
@@ -84,6 +85,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let help = false;
   let version = false;
   let repo: string | null = null;
+  let billingUsage = false;
   let network = false;
   let days: number | null = null;
   let accountMinutesUsed: number | null = null;
@@ -135,6 +137,8 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       index += 1;
     } else if (arg === "--quality") {
       reviewQuality = true;
+    } else if (arg === "--billing-usage") {
+      billingUsage = true;
     } else if (arg === "--network") {
       network = true;
     } else if (arg === "--export-baseline") {
@@ -291,6 +295,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
+  if (billingUsage && (command !== "sync" || !network)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (focusRetries && (command !== "report" || report !== null || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (command !== "digest" && (period !== undefined || format === "markdown")) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if ((reviewQuality && command !== "sync") || (command !== "pr-check" && (format === "github" || failOnNew || exportBaseline !== null || base !== null || head !== null || prCheckJsonOutPath !== null))
@@ -317,6 +322,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     help,
     version,
     repo,
+    billingUsage,
     network,
     days,
     accountMinutesUsed,

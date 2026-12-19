@@ -56,6 +56,7 @@ export interface Config {
   storagePlanDays: Volatile<number>;
   /** Hidden compatibility input, removed from the profile by migration. */
   billingEnabled: Volatile<boolean>;
+  billingUsage: Volatile<boolean>;
   displayCurrency: Volatile<CurrencyChoice>;
   billingIncludedMinutes: Volatile<number | null>;
   billingAccountMinutesUsed: Volatile<number | null>;
@@ -88,6 +89,7 @@ export const Config = Schema.object({
   storageCacheDays: Schema.number().min(0).step(1).default(SHIPPED.storageCacheDays).volatile(),
   storageReportDays: Schema.number().min(0).step(1).default(SHIPPED.storageReportDays).volatile(),
   storagePlanDays: Schema.number().min(0).step(1).default(SHIPPED.storagePlanDays).volatile(),
+  billingUsage: Schema.boolean().default(SHIPPED.billingUsage).volatile(),
   displayCurrency: Schema.union(CURRENCY_CHOICES.map(code => Schema.const(code))).default(SHIPPED.displayCurrency).volatile(),
   billingEnabled: Schema.boolean().default(false).hidden().volatile(),
   billingIncludedMinutes: Schema.union([Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1), Schema.const(null)]).default(SHIPPED.billingIncludedMinutes).volatile(),
@@ -116,6 +118,7 @@ export function readPluginSettings(config: Config): PluginSettingsValues {
     storageCacheDays: config.storageCacheDays.get(),
     storageReportDays: config.storageReportDays.get(),
     storagePlanDays: config.storagePlanDays.get(),
+    billingUsage: config.billingUsage.get(),
     displayCurrency: config.displayCurrency.get(),
     billingIncludedMinutes: config.billingIncludedMinutes.get() ?? legacyZero,
     billingAccountMinutesUsed: config.billingAccountMinutesUsed.get() ?? legacyZero,
@@ -238,7 +241,7 @@ function toolRoot(ctx: Context, exec: ToolRootExec, requested: string | undefine
 
 export function apply(ctx: Context, config: Config) {
   registerDefaultsMigration(ctx, () => config.defaultsRevision.get());
-  registerReview(ctx, () => ({ engine: engineSettingsOf(readPluginSettings(config)), displayCurrency: config.displayCurrency.get(),
+  registerReview(ctx, () => ({ billingUsage: config.billingUsage.get(), engine: engineSettingsOf(readPluginSettings(config)), displayCurrency: config.displayCurrency.get(),
     localApplyEnabled: typeof config.localApplyEnabled === "boolean" ? config.localApplyEnabled : config.localApplyEnabled.get() }));
   // The registry captures this text at mount time; a live locale switch needs a reload.
   const locale = resolveRequestedLocale(null, process.env);
@@ -360,7 +363,7 @@ export function apply(ctx: Context, config: Config) {
       const stateDir = stateDirOf(config);
       const checkpoint = new PatchStore(stateDir, syncConfig.storage).syncCheckpoint(discovery.root, owner + "/" + repo, syncConfig.storage.cacheDays);
       const { synced, binding, history, report } = await collectWorkspaceHistory(root, workflows, {
-        owner, repo, enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
+        owner, repo, billingUsage: config.billingUsage.get(), enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
       });
       exec.signal.throwIfAborted();
       const store = PatchStore.open(stateDir, settings.config.storage);

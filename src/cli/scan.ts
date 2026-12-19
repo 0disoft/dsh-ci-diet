@@ -4,6 +4,8 @@ import { runStaticScan } from "../core/scan/scan.ts";
 import { lookupGithubRemote } from "../core/scan/binding.ts";
 import { discoverWorkflows } from "../core/scan/discover.ts";
 import { parseWorkflow } from "../core/workflow/parse.ts";
+import { usageLine } from "../shared/monthly-usage.ts";
+import { displayCurrency, rateNote } from "../shared/currency.ts";
 import { collectWorkspaceHistory } from "../core/history/workspace-sync.ts";
 import type { Config } from "../core/contracts/schema.ts";
 import { PatchStore } from "../core/patch/store.ts";
@@ -123,6 +125,7 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
   let progressPrinted = false;
   const { synced: syncResult, binding, history, report } = await collectWorkspaceHistory(discovery.root, workflows, {
     enabledRules: options.rules ?? undefined,
+    billingUsage: options.billingUsage,
     reviewQuality: options.reviewQuality,
     owner,
     repo: repository,
@@ -184,6 +187,11 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
     lines.push(t("cli.scan.summary", { findings: report.findings.length }));
   }
   if (isIncomplete(report.coverage)) lines.push(t("cli.scan.incomplete"));
+  if (history.monthlyUsage) {
+    const currency = displayCurrency(locale);
+    lines.push(usageLine(history.monthlyUsage, locale, currency));
+    if (currency !== "USD" && history.monthlyUsage.status === "available") lines.push(rateNote(currency, locale));
+  }
   lines.push(t("cli.sync.note"));
   if (options.out !== null) lines.push(t("cli.sync.written", { path: resolve(io.context.cwd, options.out) }));
 

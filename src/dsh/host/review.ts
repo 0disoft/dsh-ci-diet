@@ -29,7 +29,7 @@ import { reviewRuleQuality } from "../../core/review/quality.ts";
 import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../core/review/store.ts";
 
 export { REVIEW_CHANNEL, REVIEW_ENDPOINT } from "./browser.ts";
-interface ReviewSettings { readonly displayCurrency?: import("../../shared/currency.ts").CurrencyChoice; readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
+interface ReviewSettings { readonly billingUsage?: boolean; readonly displayCurrency?: import("../../shared/currency.ts").CurrencyChoice; readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
 interface ReviewRequest {
   action: "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
   sessionId: string;
@@ -237,9 +237,13 @@ export class ReviewService {
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
+      const evidence = settings.billingUsage && binding && primary && reportMode(primary) === "history"
+        ? reader.readHistoryEvidence(binding.bindingId) : null;
+      const monthlyUsage = evidence && evidence.report.reportId === primary?.reportId ? evidence.history.monthlyUsage : undefined;
       const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
+        ...(monthlyUsage ? { monthlyUsage } : {}),
         displayCurrency: settings.displayCurrency ?? "auto",
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,

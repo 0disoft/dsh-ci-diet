@@ -15,6 +15,8 @@ interface EndpointRule {
 const REPO = String.raw`^/repos/[^/]+/[^/]+`;
 
 const RULES: readonly EndpointRule[] = [
+  { name: "billing-summary", pattern: /^\/(?:users|organizations)\/[a-z0-9-]+\/settings\/billing\/usage\/summary$/i,
+    query: ["year", "month", "repository", "product"], requiredQuery: ["year", "month", "repository", "product"] },
   { name: "repository", pattern: new RegExp(REPO + "$"), query: [] },
   { name: "git-commit", pattern: new RegExp(REPO + "/git/commits/[0-9a-fA-F]{40}$"), query: [] },
   { name: "run", pattern: new RegExp(REPO + "/actions/runs/[0-9]+$"), query: [] },
@@ -78,6 +80,12 @@ export function validateRequest(request: EndpointRequest): EndpointRule {
     }
     for (const key of rule.requiredQuery ?? []) {
       if (query[key] === undefined) throw new GitHubError("INVALID_ENDPOINT", "missing query key for " + rule.name + ": " + key);
+    }
+    if (rule.name === "billing-summary" && (query.product !== "Actions"
+      || !/^\d{4}$/.test(query.year ?? "") || !/^(?:[1-9]|1[0-2])$/.test(query.month ?? "")
+      || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(query.repository ?? "")
+      || query.repository?.split("/")[0] !== request.path.split("/")[2])) {
+      throw new GitHubError("INVALID_ENDPOINT", "expected a repository-scoped monthly Actions summary");
     }
     return rule;
   }

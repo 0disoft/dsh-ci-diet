@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.47.0 - Unreleased
+
+- Optionally fetch the current UTC month's GitHub Actions runner usage for
+  one repository during history sync. Show gross charges, discounts and
+  reported net usage separately from modeled savings.
+- Keep sync usable without billing access. The new read is off by default
+  and shares the existing GitHub request budget.
+
 ## 0.46.0 - Unreleased
 
 - Show approximate local currency alongside USD in Harness review, text

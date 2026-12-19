@@ -231,7 +231,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
           "div",
           { className: "ci-diet-row-text" },
           React.createElement("label", { htmlFor: "ci-diet-" + field.key, className: "ci-diet-label" }, label),
-          field.kind === "switch" && field.group === "general"
+          field.kind === "switch"
             ? React.createElement("p", { className: "ci-diet-field-help" }, t("help." + field.key)) : null,
           resets.includes(field.key)
             ? React.createElement("span", { className: "ci-diet-badge" }, t("page.resetPending")) : null,
@@ -270,12 +270,12 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
       group === "billing" ? React.createElement("p", { className: "ci-diet-notice", role: "status" }, t(billingReady ? "billing.ready" : "billing.auto")) : null,
-      group === "billing" ? rows.filter((_, i) => fields[i]?.kind === "currency") : null,
+      group === "billing" ? rows.filter((_, i) => fields[i]?.kind !== "number") : null,
       group === "billing" && note ? React.createElement("p", { className: "ci-diet-group-desc" }, note) : null,
       group === "billing" ? React.createElement("details", { className: "ci-diet-advanced" },
         React.createElement("summary", null, t("billing.advanced")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
-        rows.filter((_, i) => fields[i]?.kind !== "currency"),
+        rows.filter((_, i) => fields[i]?.kind === "number"),
       ) : rows,
       group === "general" ? React.createElement("p", { className: "ci-diet-scope-note" }, t("page.scopeNote")) : null,
     );

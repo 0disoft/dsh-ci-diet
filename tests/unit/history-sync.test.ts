@@ -1249,3 +1249,32 @@ test("sync preserves cost evidence and only standard public jobs qualify as free
   assert.equal(self.observedRunnerSeconds.value, 60);
   assert.equal(metrics([]).estimatedMarginalUsd.status, "unknown");
 });
+
+test("billing is opt-in and does not replace history metrics or break sync on denial", async () => {
+  const transport = fakeTransport();
+  const original = transport.get.bind(transport);
+  let calls = 0;
+  transport.get = async (request, family) => {
+    if (!request.path.includes("/settings/billing/")) return original(request, family);
+    calls++;
+    if (calls === 1) throw new GitHubError("PERMISSION_DENIED", "private detail", 403);
+    return response({ organization: "o", timePeriod: { year: 2026, month: 10 }, usageItems: [
+      { product: "Actions", unitType: "minutes", grossQuantity: 600, grossAmount: 5, discountAmount: 2, netAmount: 3 },
+    ] });
+  };
+  const options = { owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD005"] as const };
+  const normal = await syncRepositoryHistory(options);
+  assert.equal(calls, 0);
+  assert.equal(normal.history.monthlyUsage, undefined);
+  const denied = await syncRepositoryHistory({ ...options, billingUsage: true });
+  assert.equal(denied.history.monthlyUsage?.status, "permission");
+  assert.doesNotMatch(JSON.stringify(denied.history), /private detail/);
+  assert.deepEqual(denied.history.coverage, normal.history.coverage);
+  const { history, report } = await collectWorkspaceHistory(process.cwd(), [], { ...options, billingUsage: true });
+  const stored = historyFromRecord(historyRecord(history));
+  assert.ok(stored.monthlyUsage?.status === "available");
+  assert.equal(stored.monthlyUsage.netUsd, "3");
+  assert.equal(report.metrics.actualBilledUsd.status, "unknown");
+  assert.equal(report.metrics.estimatedMarginalUsd.value, "0.000000");
+  assert.equal(calls, 2);
+});

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { ReviewService, registerReview, REVIEW_CHANNEL, REVIEW_ENDPOINT } from "../../src/dsh/host/review.ts";
+import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../../src/core/config/plugin-settings.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
 import { createLocalBinding } from "../../src/core/scan/binding.ts";
@@ -544,4 +545,20 @@ test("DSH 0.3 review accepts the authenticated desktop owner without a browser p
     });
   }
   assert.deepEqual(sessions, ["desktop", "desktop", "desktop"]);
+});
+
+test("review only shows saved GitHub usage for the opted-in profile", async t => {
+  const { root, store, binding, engine } = fixture(t);
+  const summary = { status: "available" as const, month: "2026-12", collectedAt: "2026-12-19T00:00:00Z",
+    minutes: "50", grossUsd: "2", discountUsd: "1", netUsd: "1" };
+  const history = { ...store.readLatestHistory(binding.bindingId)!, monthlyUsage: summary };
+  const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
+    generatedAt: history.requestedTo, enabledRules: [] });
+  store.saveHistorySnapshot(binding, history, report);
+  for (const billingUsage of [false, true]) {
+    const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false, billingUsage }));
+    const loaded = await service.execute({ action: "load", sessionId: "s", compact: true }, "browser", new AbortController().signal);
+    assert.ok(loaded && typeof loaded === "object");
+    assert.deepEqual("monthlyUsage" in loaded ? loaded.monthlyUsage : undefined, billingUsage ? summary : undefined);
+  }
 });

@@ -84,12 +84,17 @@ try {
   await page.getByText("Allow approved local changes", { exact: true }).waitFor();
   await page.locator("#ci-diet-tab-billing").click();
   await page.getByText("Automatic · No setup needed.", { exact: false }).waitFor();
+  const usage = page.getByRole("switch", { name: "Read monthly GitHub usage", exact: true });
+  assert.equal(await usage.getAttribute("aria-checked"), "false");
+  await usage.click();
+  assert.equal(await usage.getAttribute("aria-checked"), "true");
   const currency = page.locator("#ci-diet-displayCurrency");
   assert.equal(await currency.inputValue(), "auto");
   await currency.selectOption("KRW");
   await page.locator("#ci-diet-panel-billing").getByText(/ECB .*KRW/).waitFor();
   await page.locator(".ci-diet-save").click();
   await page.locator(".ci-diet-save:disabled").waitFor();
+  assert.equal(await usage.getAttribute("aria-checked"), "true");
   const minutes = page.locator("#ci-diet-billingIncludedMinutes");
   assert.equal(await minutes.isVisible(), false);
   await page.locator(".ci-diet-advanced summary").click();
@@ -154,7 +159,7 @@ try {
 
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
-    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "profile currency in review", "native review screen", "browser owner finding evaluation and preview",
+    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "browser owner finding evaluation and preview",
       "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {

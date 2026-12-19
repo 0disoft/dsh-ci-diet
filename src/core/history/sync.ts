@@ -3,6 +3,7 @@ import { assertValidDocument } from "../contracts/validate.ts";
 import { collectJobs, failureReason, missingScope } from "./collect-jobs.ts";
 import { evidenceReaders } from "./evidence-readers.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
+import { readMonthlyUsage } from "../billing/monthly-usage.ts";
 import { RequestBudget } from "../../adapters/github/budget.ts";
 import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/transport.ts";
 import { GitHubClient } from "../../adapters/github/client.ts";
@@ -35,6 +36,7 @@ function isoSeconds(date: Date): string {
 }
 
 export interface SyncOptions {
+  readonly billingUsage?: boolean;
   readonly enabledRules?: readonly string[];
   readonly owner: string;
   readonly repo: string;
@@ -430,7 +432,14 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
   const coverageReasons = (status: Dimension["status"], reasons: readonly string[]): string[] =>
     status === "complete" ? [] : reasons.length === 0 ? [status === "partial" ? "PARTIAL_COLLECTION" : "UNAVAILABLE"] : [...reasons];
 
+  // Leave the optional read until all normal collection has had first use of the budget.
+  const billingTransport = options.billingUsage && !options.transport ? new GhTransport({
+    budget, http, signal, runner: options.runner, retries: 0, cache: false,
+    timeoutMs: Math.min(5000, historyConfig.requestTimeoutMs),
+  }) : transport;
+  const monthlyUsage = options.billingUsage ? await readMonthlyUsage(repository, now, billingTransport, signal) : undefined;
   const history: HistoryBundle = {
+    ...(monthlyUsage ? { monthlyUsage } : {}),
     apiVersion: API_VERSION,
     workflowEvidenceVersion: 1,
     collectionScope: {
@@ -517,5 +526,5 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     observations.record({ kind: "run-index", key: indexKey, at: now.getTime(), fullAt: delta?.fullAt ?? now.getTime(),
       runs: runs.length > PAGE_SIZE ? runs.map(indexRun) : [] });
   }
-  return { history, budget, ghVersion: versionLabel, requests: transport.measurements, reusedRuns, reused: observations.reused };
+  return { history, budget, ghVersion: versionLabel, requests: billingTransport === transport ? transport.measurements : [...transport.measurements, ...billingTransport.measurements], reusedRuns, reused: observations.reused };
 }

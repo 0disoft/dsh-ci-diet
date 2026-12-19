@@ -893,3 +893,23 @@ test("Korean review converts an existing report with no currency preference", as
   assert.match(tree, /0\.000001 USD/);
   assert.match(tree, /< KRW\s1/);
 });
+
+test("review separates GitHub monthly net usage from the modeled savings and reports missing access", async () => {
+  for (const status of ["available", "permission"]) {
+    const h = reviewHarness(async () => ({ root: "/workspace", bindingId: "b",
+      monthlyUsage: { status, month: "2026-12", collectedAt: "2026-12-19T00:00:00Z",
+        minutes: "600", grossUsd: "5", discountUsd: "2", netUsd: "3" },
+      report: { reportId: "report_one", findings: [], metrics: {
+        estimatedMarginalUsd: { status: "known", value: "0.000000", basis: "free", reason: null },
+      } }, plans: [], changes: [] }), REVIEW_DICTIONARIES.ko);
+    h.render(); await h.settle();
+    const tree = JSON.stringify(h.render());
+    assert.ok(tree.includes("0.000000 USD"));
+    if (status === "available") {
+      assert.match(tree, /600 min .*5 USD .*2 USD .*3 USD .*KRW/);
+    } else {
+      assert.match(tree, /GitHub 청구 정보 읽기 권한/);
+      assert.doesNotMatch(tree, /600 min/);
+    }
+  }
+});
