@@ -606,6 +606,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         setShowStatic(next.diagnosis !== undefined && !["synced", "partial", "newer"].includes(next.diagnosis.status)
           && next.staticReport !== null);
         setShowQuality(false);
+      } else if (next.staticReport === null) {
+        setShowStatic(false);
       }
       setData(next);
       setLoadedSessionId(currentSession);

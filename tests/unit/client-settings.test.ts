@@ -982,3 +982,29 @@ test("review pricing follows the selected history or static report", async () =>
   assert.ok(history.includes("history-id") && history.includes("history-rate-v1"));
   assert.ok(!history.includes("static-rate-v2"));
 });
+
+test("refresh restores history metrics and cost advice when the selected static report expires", async () => {
+  let hasStatic = true;
+  const h = reviewHarness(async () => ({
+    root: "/repo", bindingId: "binding", plans: [], changes: [],
+    report: { mode: "history", reportId: "history-id", findings: [], metrics: {
+      observedRunnerSeconds: { status: "known", value: 777, basis: "observed", reason: null },
+    } },
+    staticReport: hasStatic ? { mode: "static", reportId: "static-id", findings: [], metrics: {} } : null,
+  }));
+  h.render(); await h.settle();
+  const click = (key: "report.mode.static" | "page.refresh") => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en[key]);
+    assert.ok(button);
+    (button.props.onClick as () => void)();
+  };
+  click("report.mode.static");
+  assert.ok(JSON.stringify(h.render()).includes("static-id"));
+  hasStatic = false;
+  click("page.refresh");
+  await h.settle();
+  const tree = h.render();
+  assert.ok(JSON.stringify(tree).includes("history-id"));
+  assert.ok(JSON.stringify(tree).includes("777"));
+  assert.ok(findElement(tree, e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["advice.title"]));
+});
