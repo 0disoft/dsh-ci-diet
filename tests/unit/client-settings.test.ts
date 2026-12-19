@@ -958,3 +958,27 @@ test("first visit offers one workspace diagnosis and renders saved metrics witho
   assert.ok(text.includes("777"));
   assert.ok(text.includes(REVIEW_DICTIONARIES.ko["start.synced"]));
 });
+
+test("review pricing follows the selected history or static report", async () => {
+  const h = reviewHarness(async () => ({
+    root: "/repo", bindingId: "binding", plans: [], changes: [],
+    priceVersion: "history-rate-v1", staticPriceVersion: "static-rate-v2",
+    report: { mode: "history", reportId: "history-id", findings: [], metrics: {} },
+    staticReport: { mode: "static", reportId: "static-id", findings: [], metrics: {} },
+  }));
+  h.render(); await h.settle();
+  const select = (key: "report.mode.static" | "report.mode.history") => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en[key]);
+    assert.ok(button);
+    (button.props.onClick as () => void)();
+    return JSON.stringify(h.render());
+  };
+  assert.ok(JSON.stringify(h.render()).includes("history-rate-v1"));
+  const local = select("report.mode.static");
+  assert.ok(local.includes("static-id"));
+  assert.ok(local.includes("static-rate-v2"));
+  assert.ok(!local.includes("history-rate-v1"));
+  const history = select("report.mode.history");
+  assert.ok(history.includes("history-id") && history.includes("history-rate-v1"));
+  assert.ok(!history.includes("static-rate-v2"));
+});

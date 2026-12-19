@@ -10,6 +10,7 @@ import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { ReviewService, registerReview, REVIEW_CHANNEL, REVIEW_ENDPOINT } from "../../src/dsh/host/review.ts";
 import { usageScope } from "../../src/core/billing/usage-cache.ts";
+import { PRICING_SNAPSHOT } from "../../src/core/data/index.ts";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../../src/core/config/plugin-settings.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
@@ -623,4 +624,20 @@ test("automatic advice uses saved history, compares optional monthly discounts a
   }
   assert.notEqual((await runCli(["simulate", "--auto", "--job", "test", "--state-dir", stateDir, "--cwd", root])).status, 0);
   assert.deepEqual(store.readHistoryEvidence(binding.bindingId)?.report, report);
+});
+
+test("review returns the two saved price versions separately", async t => {
+  const { store, root, binding, engine, call } = fixture(t);
+  const history = store.readLatestHistory(binding.bindingId)!;
+  const model = { pricingSnapshotId: "earlier-rate", observedAt: PRICING_SNAPSHOT.observedAt, rows: PRICING_SNAPSHOT.rows };
+  const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
+    pricingSnapshot: { ...PRICING_SNAPSHOT, ...model, contentHash: digestOf(model) },
+    generatedAt: history.requestedTo, enabledRules: [] });
+  store.saveHistorySnapshot(binding, history, report);
+  const scan = runStaticScan({ workspaceRoot: root });
+  store.saveReport({ ...scan.report, bindingId: binding.bindingId });
+  const view = await call("load", { compact: true });
+  assert.ok(view && typeof view === "object" && "staticPriceVersion" in view);
+  assert.equal(view.priceVersion, "earlier-rate");
+  assert.equal(view.staticPriceVersion, scan.report.pricingSnapshot.pricingSnapshotId);
 });

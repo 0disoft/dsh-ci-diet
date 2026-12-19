@@ -147,6 +147,7 @@ export interface ReviewData {
   readonly diagnosis?: { status: string; workflows: number; skipped: number; findings: number };
   readonly repository: string;
   readonly priceVersion: string;
+  readonly staticPriceVersion: string;
   readonly billingUsage: boolean;
   readonly monthlyUsage?: MonthlyUsage;
   readonly displayCurrency: CurrencyChoice;
@@ -354,6 +355,7 @@ function normalizeReview(value: unknown): ReviewData | null {
       status: textOf(value.diagnosis.status), workflows: Number(value.diagnosis.workflows),
       skipped: Number(value.diagnosis.skipped), findings: Number(value.diagnosis.findings),
     } : undefined,
+    staticPriceVersion: textOf(value.staticPriceVersion),
     repository: textOf(value.repository), priceVersion: textOf(value.priceVersion), billingUsage: value.billingUsage === true,
     monthlyUsage: isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
     displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
@@ -805,6 +807,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
 
       if (active === "overview") {
         const d = review.diagnosis;
+        const priceVersion = showStatic && review.staticReport ? review.staticPriceVersion : review.priceVersion;
         const locale = t("currency.locale");
         const currency = displayCurrency(locale, review.displayCurrency);
         bodyChildren.push(React.createElement("section", { key: "diagnose", className: "ci-diet-group" },
@@ -816,7 +819,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           React.createElement("div", { className: "ci-diet-meta" },
             review.repository ? metaRow(t("start.repo"), review.repository, "repository") : null,
             metaRow(t("start.usage"), t(review.billingUsage ? "page.on" : "page.off"), "usage"),
-            review.priceVersion ? metaRow(t("start.pricing"), review.priceVersion, "price") : null),
+            priceVersion ? metaRow(t("start.pricing"), priceVersion, "price") : null),
           !showStatic && review.report?.mode === "history" ? React.createElement("div", { className: "ci-diet-review-metrics" },
             SUMMARY_METRICS.map(key => metricCard(key, review.report?.metrics[key], t, currency))) : null,
           review.monthlyUsage && !showStatic ? React.createElement("p", { className: "ci-diet-notice" },

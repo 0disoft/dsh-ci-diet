@@ -266,6 +266,7 @@ export class ReviewService {
         ...(diagnosis || preview ? { diagnosis: diagnosis ?? preview } : {}),
         repository: binding?.repositoryFullName ?? null,
         priceVersion: primary?.pricingSnapshot.pricingSnapshotId ?? null,
+        staticPriceVersion: secondary?.pricingSnapshot.pricingSnapshotId ?? null,
         billingUsage: settings.billingUsage === true,
         ...(monthlyUsage ? { monthlyUsage } : {}),
         ...(request.costs && (!diagnosis || diagnosis.status === "synced" || diagnosis.status === "partial") ? { costs: history && evidence ? adviceRows(costAdvice(reader, evidence, now,
