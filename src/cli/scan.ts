@@ -1,7 +1,6 @@
 import { realpathSync } from "node:fs";
 import { usageScope } from "../core/billing/usage-cache.ts";
-import { readScopedUsage } from "../core/billing/monthly-usage.ts";
-import { GhTransport } from "../adapters/github/transport.ts";
+import { createUsageTransport, readScopedUsage } from "../core/billing/monthly-usage.ts";
 import { RequestBudget } from "../adapters/github/budget.ts";
 import { nextAction } from "../shared/next-action.ts";
 import { resolve } from "node:path";
@@ -96,9 +95,9 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
     if (!scope) { io.writeErr("HISTORY_REQUIRED: ci-diet sync --network\n"); return EXIT_USAGE; }
     const signal = io.context.signal ?? new AbortController().signal;
     const now = io.now();
-    const transport = new GhTransport({ budget: new RequestBudget(options.config.history.quotas, 1),
-      http: process.env.CI_DIET_GITHUB_TRANSPORT === "https", signal, cache: false, retries: 0,
-      timeoutMs: Math.min(5000, options.config.history.requestTimeoutMs) });
+    const transport = createUsageTransport(options.config.history.requestTimeoutMs, {
+      budget: new RequestBudget(options.config.history.quotas, 1), signal, cache: false,
+    });
     const usage = await store.billing.usage.collect(scope, now, signal, () => readScopedUsage(scope, now, transport, signal), true);
     const currency = displayCurrency(locale);
     const lines = [usageLine(usage, locale, currency)];

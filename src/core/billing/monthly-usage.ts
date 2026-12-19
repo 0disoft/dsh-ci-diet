@@ -1,9 +1,19 @@
 import type { UsageScope } from "./usage-cache.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
-import type { GhTransport } from "../../adapters/github/transport.ts";
+import { GhTransport, type TransportOptions } from "../../adapters/github/transport.ts";
 import type { GitHubRepository } from "../../adapters/github/client.ts";
 import { isMonthlyUsage, type MonthlyUsage } from "../../shared/monthly-usage.ts";
 import { parseUsageDecimal, usageDecimal } from "./decimal.ts";
+
+export function createUsageTransport(requestTimeoutMs: number,
+  options: Pick<TransportOptions, "budget" | "runner" | "signal" | "http" | "cache">): GhTransport {
+  return new GhTransport({
+    ...options,
+    http: options.http ?? (!options.runner && process.env.CI_DIET_GITHUB_TRANSPORT === "https"),
+    retries: 0,
+    timeoutMs: Math.min(5000, requestTimeoutMs),
+  });
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);

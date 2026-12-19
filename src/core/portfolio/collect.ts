@@ -7,9 +7,9 @@ import { GitHubError } from "../../adapters/github/errors.ts";
 import { allocateCredit } from "../billing/allocation.ts";
 import { parseUsageTotal } from "../billing/decimal.ts";
 import { USAGE_TTL_MS, usageScope, type UsageScope } from "../billing/usage-cache.ts";
-import { readScopedUsage } from "../billing/monthly-usage.ts";
+import { createUsageTransport, readScopedUsage } from "../billing/monthly-usage.ts";
 import type { MonthlyUsage } from "../../shared/monthly-usage.ts";
-import { GhTransport, type GhRunner } from "../../adapters/github/transport.ts";
+import type { GhRunner } from "../../adapters/github/transport.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { buildPortfolio, portfolioCoverageGaps, type PortfolioInput, type PortfolioReport } from "../analysis/portfolio.ts";
 import { DEFAULT_PORTFOLIO_MAX_AGE_HOURS, selectPortfolioWindow } from "../analysis/portfolio-window.ts";
@@ -324,9 +324,10 @@ async function collectAccountUsage(store: PortfolioWriter, collection: Portfolio
     }
   }
   const history = collection.profile.config.history;
-  const transport = new GhTransport({ budget: new RequestBudget({ ...history.quotas, policyAndFiles: scopes.size }, scopes.size, shared),
-    http: !options.runner && process.env.CI_DIET_GITHUB_TRANSPORT === "https", runner: options.runner,
-    signal, retries: 0, timeoutMs: Math.min(5000, history.requestTimeoutMs) });
+  const transport = createUsageTransport(history.requestTimeoutMs, {
+    budget: new RequestBudget({ ...history.quotas, policyAndFiles: scopes.size }, scopes.size, shared),
+    runner: options.runner, signal,
+  });
   return mapWithConcurrency([...scopes.values()], 2, async ({ account: scope, repos }) => {
     const usage = await store.billing.usage.collect(scope, options.now, signal,
       () => readScopedUsage(scope, options.now, transport, signal));

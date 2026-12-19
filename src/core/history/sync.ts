@@ -4,7 +4,7 @@ import { collectJobs, failureReason, missingScope } from "./collect-jobs.ts";
 import { evidenceReaders } from "./evidence-readers.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
 import { usageScope, type UsageCache } from "../billing/usage-cache.ts";
-import { readMonthlyUsage } from "../billing/monthly-usage.ts";
+import { createUsageTransport, readMonthlyUsage } from "../billing/monthly-usage.ts";
 import { RequestBudget } from "../../adapters/github/budget.ts";
 import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/transport.ts";
 import { GitHubClient } from "../../adapters/github/client.ts";
@@ -436,10 +436,9 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     status === "complete" ? [] : reasons.length === 0 ? [status === "partial" ? "PARTIAL_COLLECTION" : "UNAVAILABLE"] : [...reasons];
 
   // Leave the optional read until all normal collection has had first use of the budget.
-  const billingTransport = options.billingUsage && !options.transport ? new GhTransport({
-    budget, http, signal, runner: options.runner, retries: 0, cache: false,
-    timeoutMs: Math.min(5000, historyConfig.requestTimeoutMs),
-  }) : transport;
+  const billingTransport = options.billingUsage && !options.transport
+    ? createUsageTransport(historyConfig.requestTimeoutMs, { budget, http, signal, runner: options.runner, cache: false })
+    : transport;
   const history: HistoryBundle = {
     ...(repository.owner?.id && Number.isSafeInteger(repository.owner.id) && repository.owner.id > 0
       ? { repositoryOwnerId: String(repository.owner.id) } : {}),
