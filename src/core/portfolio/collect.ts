@@ -4,7 +4,10 @@ import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../r
 import { gitWorktreeRoot } from "../../adapters/git/local.ts";
 import { PortfolioRequestBudget, RequestBudget } from "../../adapters/github/budget.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
-import type { GhRunner } from "../../adapters/github/transport.ts";
+import { usageScope, type UsageScope } from "../billing/usage-cache.ts";
+import { readScopedUsage } from "../billing/monthly-usage.ts";
+import type { MonthlyUsage } from "../../shared/monthly-usage.ts";
+import { GhTransport, type GhRunner } from "../../adapters/github/transport.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { buildPortfolio, portfolioCoverageGaps, type PortfolioInput, type PortfolioReport } from "../analysis/portfolio.ts";
 import { DEFAULT_PORTFOLIO_MAX_AGE_HOURS, selectPortfolioWindow } from "../analysis/portfolio-window.ts";
@@ -21,6 +24,7 @@ import { collectionId, previousPortfolioWindow, type PortfolioProfile } from "./
 import type { PortfolioCollection, PortfolioRow } from "./store.ts";
 
 interface CollectionOptions {
+  readonly accountUsage?: boolean;
   readonly stateDir: string;
   readonly now: Date;
   readonly signal?: AbortSignal;
@@ -30,6 +34,7 @@ interface CollectionOptions {
 }
 
 export type PortfolioCollectionReport = PortfolioReport & {
+  readonly accountUsage?: readonly { account: string; usage: MonthlyUsage }[];
   readonly quality?: ReturnType<typeof portfolioQuality>;
   readonly collection: {
     readonly id: string;
@@ -50,7 +55,7 @@ type ReviewReader = { reviews: Pick<PatchStore["reviews"], "list"> };
 type PortfolioReader = Pick<PatchStore, "readRetainedHistoryEvidence"> & ReviewReader & {
   portfolio: Pick<PatchStore["portfolio"], "read">;
 };
-type PortfolioWriter = PortfolioReader & Pick<PatchStore, "root" | "syncCheckpoint"> & {
+type PortfolioWriter = PortfolioReader & Pick<PatchStore, "root" | "syncCheckpoint" | "billing"> & {
   portfolio: Pick<PatchStore["portfolio"], "read" | "save" | "checkpoint">;
   reports: Pick<PatchStore["reports"], "historyGeneration" | "publishHistorySnapshot">;
 };
@@ -289,9 +294,34 @@ export async function runPortfolioCollection(options: CollectionOptions & (
         if (rows[index]!.state === "complete") break;
       }
     }, { signal: options.signal });
+    const accountUsage = options.accountUsage ? await collectAccountUsage(writer, collection, options, sharedBudget) : undefined;
+    if (options.accountUsage) collection = { ...collection, lastAttempt: { requests: sharedBudget.snapshot(), reusedRepositories: reused } };
     writer.portfolio.save(collection);
-    return { collection, report: reportFor(writer, collection, options.now, sharedBudget.snapshot(), reused) };
+    const report = reportFor(writer, collection, options.now, sharedBudget.snapshot(), reused);
+    return { collection, report: accountUsage ? { ...report, accountUsage } : report };
   } finally {
     lock.release();
   }
+}
+
+/** Account totals include repositories outside this portfolio and must never be added to repository savings. */
+async function collectAccountUsage(store: PortfolioWriter, collection: PortfolioCollection, options: CollectionOptions,
+  shared: PortfolioRequestBudget): Promise<NonNullable<PortfolioCollectionReport["accountUsage"]>> {
+  const signal = options.signal ?? new AbortController().signal;
+  const scopes = new Map<string, UsageScope>();
+  for (const row of collection.rows) {
+    signal.throwIfAborted();
+    const history = retained(store, row, collection.window)?.history;
+    const scope = history && usageScope(history, true);
+    if (scope) scopes.set(scope.ownerType + ":" + scope.ownerId, scope);
+  }
+  const history = collection.profile.config.history;
+  const transport = new GhTransport({ budget: new RequestBudget({ ...history.quotas, policyAndFiles: scopes.size }, scopes.size, shared),
+    http: !options.runner && process.env.CI_DIET_GITHUB_TRANSPORT === "https", runner: options.runner,
+    signal, retries: 0, timeoutMs: Math.min(5000, history.requestTimeoutMs) });
+  return mapWithConcurrency([...scopes.values()], 2, async scope => {
+    const usage = await store.billing.usage.collect(scope, options.now, signal,
+      () => readScopedUsage(scope, options.now, transport, signal));
+    return { account: scope.ownerType + ":" + scope.owner, usage };
+  }, { signal });
 }

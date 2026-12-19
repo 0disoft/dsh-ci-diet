@@ -1,3 +1,8 @@
+import { realpathSync } from "node:fs";
+import { usageScope } from "../core/billing/usage-cache.ts";
+import { readScopedUsage } from "../core/billing/monthly-usage.ts";
+import { GhTransport } from "../adapters/github/transport.ts";
+import { RequestBudget } from "../adapters/github/budget.ts";
 import { nextAction } from "../shared/next-action.ts";
 import { resolve } from "node:path";
 import { runStaticScan } from "../core/scan/scan.ts";
@@ -82,6 +87,26 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
     return EXIT_USAGE;
   }
 
+  if (options.billingOnly) {
+    const store = new PatchStore(io.stateDirOf(options), options.config.storage);
+    const binding = store.reports.findReportBindingByRoot(realpathSync.native(options.cwd));
+    const history = binding && store.readLatestHistory(binding.bindingId);
+    const scope = history && usageScope(history);
+    if (!scope) { io.writeErr("HISTORY_REQUIRED: ci-diet sync --network\n"); return EXIT_USAGE; }
+    const signal = io.context.signal ?? new AbortController().signal;
+    const now = io.now();
+    const transport = new GhTransport({ budget: new RequestBudget(options.config.history.quotas, 1),
+      http: process.env.CI_DIET_GITHUB_TRANSPORT === "https", signal, cache: false, retries: 0,
+      timeoutMs: Math.min(5000, options.config.history.requestTimeoutMs) });
+    const usage = await store.billing.usage.collect(scope, now, signal, () => readScopedUsage(scope, now, transport, signal), true);
+    const currency = displayCurrency(locale);
+    const lines = [usageLine(usage, locale, currency)];
+    if (currency !== "USD" && usage.status === "available") lines.push(rateNote(currency, locale));
+    const json = JSON.stringify({ repository: history.repositoryFullName, usage }, null, 2) + "\n";
+    io.reportText(json, { ...options, json: options.json || options.format === "json" }, lines);
+    return usage.status === "available" || usage.status === "empty" ? EXIT_OK : EXIT_INCOMPLETE;
+  }
+
   const generatedAt = io.now().toISOString();
   const discovery = discoverWorkflows(options.cwd, { maxBytes: options.config.storage.workflowMaxBytes });
   const workflows = discovery.workflows.map((file) => parseWorkflow(file.path, file.text));
@@ -121,11 +146,12 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
 
   const showProgress = io.context.stderr.isTTY === true && !options.json;
   const stateDir = io.stateDirOf(options);
-  const checkpoint = new PatchStore(stateDir, config.storage).syncCheckpoint(discovery.root, owner + "/" + repository, config.storage.cacheDays);
+  const reader = new PatchStore(stateDir, config.storage);
+  const checkpoint = reader.syncCheckpoint(discovery.root, owner + "/" + repository, config.storage.cacheDays);
   let progressPrinted = false;
   const { synced: syncResult, binding, history, report } = await collectWorkspaceHistory(discovery.root, workflows, {
     enabledRules: options.rules ?? undefined,
-    billingUsage: options.billingUsage,
+    usageCache: reader.billing.usage, billingUsage: options.billingUsage,
     reviewQuality: options.reviewQuality,
     owner,
     repo: repository,
@@ -187,10 +213,10 @@ export async function sync(io: CliRuntime, options: Options, locale: Locale): Pr
     lines.push(t("cli.scan.summary", { findings: report.findings.length }));
   }
   if (isIncomplete(report.coverage)) lines.push(t("cli.scan.incomplete"));
-  if (history.monthlyUsage) {
+  if (syncResult.monthlyUsage) {
     const currency = displayCurrency(locale);
-    lines.push(usageLine(history.monthlyUsage, locale, currency));
-    if (currency !== "USD" && history.monthlyUsage.status === "available") lines.push(rateNote(currency, locale));
+    lines.push(usageLine(syncResult.monthlyUsage, locale, currency));
+    if (currency !== "USD" && syncResult.monthlyUsage.status === "available") lines.push(rateNote(currency, locale));
   }
   lines.push(t("cli.sync.note"));
   if (options.out !== null) lines.push(t("cli.sync.written", { path: resolve(io.context.cwd, options.out) }));

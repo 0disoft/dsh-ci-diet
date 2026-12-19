@@ -16,7 +16,7 @@ const REPO = String.raw`^/repos/[^/]+/[^/]+`;
 
 const RULES: readonly EndpointRule[] = [
   { name: "billing-summary", pattern: /^\/(?:users|organizations)\/[a-z0-9-]+\/settings\/billing\/usage\/summary$/i,
-    query: ["year", "month", "repository", "product"], requiredQuery: ["year", "month", "repository", "product"] },
+    query: ["year", "month", "repository", "product"], requiredQuery: ["year", "month", "product"] },
   { name: "repository", pattern: new RegExp(REPO + "$"), query: [] },
   { name: "git-commit", pattern: new RegExp(REPO + "/git/commits/[0-9a-fA-F]{40}$"), query: [] },
   { name: "run", pattern: new RegExp(REPO + "/actions/runs/[0-9]+$"), query: [] },
@@ -38,6 +38,7 @@ const RULES: readonly EndpointRule[] = [
 ];
 
 export interface EndpointRequest {
+  readonly accountUsage?: true;
   readonly path: string;
   readonly query?: Readonly<Record<string, string>>;
 }
@@ -83,9 +84,10 @@ export function validateRequest(request: EndpointRequest): EndpointRule {
     }
     if (rule.name === "billing-summary" && (query.product !== "Actions"
       || !/^\d{4}$/.test(query.year ?? "") || !/^(?:[1-9]|1[0-2])$/.test(query.month ?? "")
-      || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(query.repository ?? "")
-      || query.repository?.split("/")[0] !== request.path.split("/")[2])) {
-      throw new GitHubError("INVALID_ENDPOINT", "expected a repository-scoped monthly Actions summary");
+      || (request.accountUsage === true ? query.repository !== undefined
+        : !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(query.repository ?? "")
+          || query.repository?.split("/")[0] !== request.path.split("/")[2]))) {
+      throw new GitHubError("INVALID_ENDPOINT", "expected a scoped monthly Actions summary");
     }
     return rule;
   }

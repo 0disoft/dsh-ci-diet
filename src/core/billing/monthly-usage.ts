@@ -1,3 +1,4 @@
+import type { UsageScope } from "./usage-cache.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
 import type { GhTransport } from "../../adapters/github/transport.ts";
 import type { GitHubRepository } from "../../adapters/github/client.ts";
@@ -16,19 +17,28 @@ function amount(value: unknown): bigint | null {
 /** Only the current repository's minute-based Actions products, never account allowance or realized savings. */
 export async function readMonthlyUsage(repository: GitHubRepository, now: Date,
   transport: Pick<GhTransport, "get">, signal: AbortSignal): Promise<MonthlyUsage> {
+  return readSummary(repository.owner?.type, repository.full_name.split("/")[0]!, repository.full_name, now, transport, signal);
+}
+
+export function readScopedUsage(scope: UsageScope, now: Date, transport: Pick<GhTransport, "get">, signal: AbortSignal) {
+  return readSummary(scope.ownerType, scope.owner, scope.repository?.name ?? null, now, transport, signal);
+}
+
+async function readSummary(type: string | undefined, owner: string, name: string | null, now: Date,
+  transport: Pick<GhTransport, "get">, signal: AbortSignal): Promise<MonthlyUsage> {
   signal.throwIfAborted();
   const collectedAt = now.toISOString();
   const base = { month: collectedAt.slice(0, 7), collectedAt };
   const unavailable = { ...base, status: "unavailable" } as const;
-  const owner = repository.full_name.split("/")[0]!;
-  const type = repository.owner?.type;
-  if ((type !== "User" && type !== "Organization") || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository.full_name)) return unavailable;
+  if ((type !== "User" && type !== "Organization") || !/^[a-z0-9-]+$/i.test(owner)
+    || (name !== null && !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(name))) return unavailable;
   const year = now.getUTCFullYear(), month = now.getUTCMonth() + 1;
   let body: unknown;
   try {
     const response = await transport.get({
       path: "/" + (type === "User" ? "users" : "organizations") + "/" + owner + "/settings/billing/usage/summary",
-      query: { product: "Actions", repository: repository.full_name, year: String(year), month: String(month) },
+      ...(name === null ? { accountUsage: true } : {}),
+      query: { product: "Actions", ...(name === null ? {} : { repository: name }), year: String(year), month: String(month) },
     }, "policyAndFiles");
     signal.throwIfAborted();
     if (response.status !== 200 || /rel="next"/i.test(response.headers.link ?? "")) return unavailable;

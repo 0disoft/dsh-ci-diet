@@ -11,7 +11,7 @@ export interface GitHubRepository {
   readonly default_branch: string;
   readonly private: boolean;
   readonly visibility?: string;
-  readonly owner?: { readonly type?: string };
+  readonly owner?: { readonly type?: string; readonly id?: number };
 }
 
 export interface GitHubWorkflow {

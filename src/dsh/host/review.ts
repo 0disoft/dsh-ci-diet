@@ -25,6 +25,7 @@ import { localizedFinding } from "../../core/report/localize.ts";
 import { resolveRequestedLocale } from "../../shared/i18n/host.ts";
 import type { SavedMeasurement } from "../../core/analysis/saved-measurement.ts";
 import { currentFindingReports, findingLifecycle, findingReview, latestEvaluations, recordFindingReview, workflowSourceReader } from "../../core/review/findings.ts";
+import { usageScope } from "../../core/billing/usage-cache.ts";
 import { reviewRuleQuality } from "../../core/review/quality.ts";
 import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../core/review/store.ts";
 
@@ -239,7 +240,13 @@ export class ReviewService {
       const [primary, secondary] = reports;
       const evidence = settings.billingUsage && binding && primary && reportMode(primary) === "history"
         ? reader.readHistoryEvidence(binding.bindingId) : null;
-      const monthlyUsage = evidence && evidence.report.reportId === primary?.reportId ? evidence.history.monthlyUsage : undefined;
+      const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
+      const scope = history && usageScope(history);
+      const month = now.toISOString().slice(0, 7);
+      const monthlyUsage = (scope && reader.billing.usage.read(scope, month))
+        ?? (scope && history && history.requestedTo.slice(0, 7) !== month
+          ? reader.billing.usage.read(scope, history.requestedTo.slice(0, 7)) : null)
+        ?? history?.monthlyUsage;
       const retryHistory = request.reliability && binding ? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,

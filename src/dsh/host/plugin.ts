@@ -361,9 +361,10 @@ export function apply(ctx: Context, config: Config) {
       if (!Number.isSafeInteger(days) || days < HISTORY_LOOKBACK_DAYS_MIN || days > HISTORY_LOOKBACK_DAYS_MAX) throw new Error("days must be an integer between " + HISTORY_LOOKBACK_DAYS_MIN + " and " + HISTORY_LOOKBACK_DAYS_MAX);
       const syncConfig = { ...settings.config, history: { ...settings.config.history, lookbackDays: days } };
       const stateDir = stateDirOf(config);
-      const checkpoint = new PatchStore(stateDir, syncConfig.storage).syncCheckpoint(discovery.root, owner + "/" + repo, syncConfig.storage.cacheDays);
+      const reader = new PatchStore(stateDir, syncConfig.storage);
+      const checkpoint = reader.syncCheckpoint(discovery.root, owner + "/" + repo, syncConfig.storage.cacheDays);
       const { synced, binding, history, report } = await collectWorkspaceHistory(root, workflows, {
-        owner, repo, billingUsage: config.billingUsage.get(), enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
+        usageCache: reader.billing.usage, owner, repo, billingUsage: config.billingUsage.get(), enabledRules: settings.enabledRules, reviewQuality: args.quality === true, config: syncConfig, now: new Date(), signal: exec.signal, checkpoint,
       });
       exec.signal.throwIfAborted();
       const store = PatchStore.open(stateDir, settings.config.storage);

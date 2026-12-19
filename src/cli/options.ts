@@ -25,6 +25,8 @@ export interface Options {
   readonly help: boolean;
   readonly version: boolean;
   readonly repo: string | null;
+  readonly billingOnly?: boolean;
+  readonly accountUsage?: boolean;
   readonly billingUsage?: boolean;
   readonly network: boolean;
   readonly days: number | null;
@@ -85,6 +87,8 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let help = false;
   let version = false;
   let repo: string | null = null;
+  let billingOnly = false;
+  let accountUsage = false;
   let billingUsage = false;
   let network = false;
   let days: number | null = null;
@@ -137,6 +141,10 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       index += 1;
     } else if (arg === "--quality") {
       reviewQuality = true;
+    } else if (arg === "--account-usage") {
+      accountUsage = true;
+    } else if (arg === "--billing-only") {
+      billingOnly = true;
     } else if (arg === "--billing-usage") {
       billingUsage = true;
     } else if (arg === "--network") {
@@ -295,6 +303,11 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
+  if (accountUsage && (command !== "portfolio" || !network || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
+  if (billingOnly && (command !== "sync" || !network || contract !== null || billingUsage || repo !== null || days !== null
+    || rules !== null || reviewQuality || accountMinutesUsed !== null || includedMinutes !== null || format === "html")) {
+    throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
+  }
   if (billingUsage && (command !== "sync" || !network)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (focusRetries && (command !== "report" || report !== null || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (command !== "digest" && (period !== undefined || format === "markdown")) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
@@ -322,7 +335,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     help,
     version,
     repo,
-    billingUsage,
+    billingOnly, accountUsage, billingUsage,
     network,
     days,
     accountMinutesUsed,

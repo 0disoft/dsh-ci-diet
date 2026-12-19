@@ -1267,13 +1267,14 @@ test("billing is opt-in and does not replace history metrics or break sync on de
   assert.equal(calls, 0);
   assert.equal(normal.history.monthlyUsage, undefined);
   const denied = await syncRepositoryHistory({ ...options, billingUsage: true });
-  assert.equal(denied.history.monthlyUsage?.status, "permission");
+  assert.equal(denied.monthlyUsage?.status, "permission");
   assert.doesNotMatch(JSON.stringify(denied.history), /private detail/);
   assert.deepEqual(denied.history.coverage, normal.history.coverage);
-  const { history, report } = await collectWorkspaceHistory(process.cwd(), [], { ...options, billingUsage: true });
+  const { history, report, synced } = await collectWorkspaceHistory(process.cwd(), [], { ...options, billingUsage: true });
   const stored = historyFromRecord(historyRecord(history));
-  assert.ok(stored.monthlyUsage?.status === "available");
-  assert.equal(stored.monthlyUsage.netUsd, "3");
+  assert.equal(stored.monthlyUsage, undefined);
+  assert.ok(synced.monthlyUsage?.status === "available");
+  assert.equal(synced.monthlyUsage.netUsd, "3");
   assert.equal(report.metrics.actualBilledUsd.status, "unknown");
   assert.equal(report.metrics.estimatedMarginalUsd.value, "0.000000");
   assert.equal(calls, 2);

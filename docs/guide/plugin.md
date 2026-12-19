@@ -118,6 +118,7 @@ totals to estimate savings above your allowance on the next analysis.
 Leave unknown values blank (`null`). An explicit `0` means zero minutes.
 Clearing or resetting either input returns to automatic estimation.
 The old `billingEnabled` switch is hidden and no longer controls calculation.
+
 ### Optional monthly Actions usage
 
 Enable **Cost estimate → Read monthly GitHub usage** once for the profile,
@@ -130,11 +131,36 @@ month. [GitHub usage summaries](https://docs.github.com/en/rest/billing/usage)
 are in public preview. Personal accounts require Plan read access and
 organizations require Administration read access with an eligible account.
 
-History stores the collection time, month, status and aggregate minutes,
+A separate local snapshot stores the collection time, month, status and aggregate minutes,
 gross USD, discount USD and net USD for minute-based Actions usage.
 It excludes storage and other products. The review shows the latest matching
 snapshot when enabled. Turning the option off hides the summary and stops
-future reads. It does not erase previously stored history.
+future reads. It does not erase existing snapshots or legacy history.
+Version 0.47 reports with embedded usage remain readable.
+
+Successful results, including empty results, are reused for less than six
+hours and only within the same UTC month. The next enabled sync refreshes
+expired data. Permission failures and unavailable results are retried on the
+next enabled sync. Concurrent requests in one process share the same read
+when the state directory, owner, month and scope match. Review reads only
+local data and shows the collection time. No background timer is installed.
+
+Run `ci-diet sync --network --billing-only` in a previously synced checkout
+to force a new repository usage snapshot without collecting workflows or
+rebuilding history. This command uses the last synced repository identity.
+After a rename or transfer, run a regular sync first. Use `--json` for the
+standalone summary. The normal sync report contract is unchanged.
+
+For account totals, explicitly add `--account-usage` to
+`ci-diet portfolio --network --checkout ./one --checkout ./two`.
+This broader query includes other repositories in each account. It runs
+after history collection within the remaining portfolio request budget.
+Repositories with the same verified owner ID share one account read.
+Older snapshots without owner IDs need a fresh history collection.
+Account summaries are separate from repository amounts and never added to
+savings. The flag is independent of the Harness repository setting and is
+not available with the frozen output contract.
+
 No result, an incomplete response or unavailable access leaves estimates
 usable. The monthly total cannot establish a plan allowance, a final invoice
 or the savings from an individual change. Report JSON remains unchanged.

@@ -3,6 +3,7 @@ import { assertValidDocument } from "../contracts/validate.ts";
 import { collectJobs, failureReason, missingScope } from "./collect-jobs.ts";
 import { evidenceReaders } from "./evidence-readers.ts";
 import { GitHubError } from "../../adapters/github/errors.ts";
+import { usageScope, type UsageCache } from "../billing/usage-cache.ts";
 import { readMonthlyUsage } from "../billing/monthly-usage.ts";
 import { RequestBudget } from "../../adapters/github/budget.ts";
 import { API_VERSION, GhTransport, readGhVersion } from "../../adapters/github/transport.ts";
@@ -23,6 +24,7 @@ const MAX_ARTIFACT_PAGES = 3;
 
 
 export interface SyncResult {
+  readonly monthlyUsage?: HistoryBundle["monthlyUsage"];
   readonly history: HistoryBundle;
   readonly budget: RequestBudget;
   readonly ghVersion: string;
@@ -36,6 +38,7 @@ function isoSeconds(date: Date): string {
 }
 
 export interface SyncOptions {
+  readonly usageCache?: UsageCache;
   readonly billingUsage?: boolean;
   readonly enabledRules?: readonly string[];
   readonly owner: string;
@@ -437,9 +440,9 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     budget, http, signal, runner: options.runner, retries: 0, cache: false,
     timeoutMs: Math.min(5000, historyConfig.requestTimeoutMs),
   }) : transport;
-  const monthlyUsage = options.billingUsage ? await readMonthlyUsage(repository, now, billingTransport, signal) : undefined;
   const history: HistoryBundle = {
-    ...(monthlyUsage ? { monthlyUsage } : {}),
+    ...(repository.owner?.id && Number.isSafeInteger(repository.owner.id) && repository.owner.id > 0
+      ? { repositoryOwnerId: String(repository.owner.id) } : {}),
     apiVersion: API_VERSION,
     workflowEvidenceVersion: 1,
     collectionScope: {
@@ -526,5 +529,10 @@ async function collectHistory(options: SyncOptions, signal: AbortSignal, observa
     observations.record({ kind: "run-index", key: indexKey, at: now.getTime(), fullAt: delta?.fullAt ?? now.getTime(),
       runs: runs.length > PAGE_SIZE ? runs.map(indexRun) : [] });
   }
-  return { history, budget, ghVersion: versionLabel, requests: billingTransport === transport ? transport.measurements : [...transport.measurements, ...billingTransport.measurements], reusedRuns, reused: observations.reused };
+  const scope = usageScope(history);
+  const load = () => readMonthlyUsage(repository, now, billingTransport, signal);
+  const monthlyUsage = !options.billingUsage ? undefined : scope && options.usageCache
+    ? await options.usageCache.collect(scope, now, signal, load) : await load();
+  signal.throwIfAborted();
+  return { history, monthlyUsage, budget, ghVersion: versionLabel, requests: billingTransport === transport ? transport.measurements : [...transport.measurements, ...billingTransport.measurements], reusedRuns, reused: observations.reused };
 }

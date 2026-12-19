@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import { ReviewService, registerReview, REVIEW_CHANNEL, REVIEW_ENDPOINT } from "../../src/dsh/host/review.ts";
+import { usageScope } from "../../src/core/billing/usage-cache.ts";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
 import { defaultPluginSettings, engineSettingsOf } from "../../src/core/config/plugin-settings.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
@@ -561,4 +562,30 @@ test("review only shows saved GitHub usage for the opted-in profile", async t =>
     assert.ok(loaded && typeof loaded === "object");
     assert.deepEqual("monthlyUsage" in loaded ? loaded.monthlyUsage : undefined, billingUsage ? summary : undefined);
   }
+});
+
+test("review joins a refreshed usage snapshot without rewriting history or reading account totals", async t => {
+  const { root, store, binding, engine } = fixture(t);
+  const history = { ...store.readLatestHistory(binding.bindingId)!, repositoryOwnerType: "Organization" as const, repositoryOwnerId: "9" };
+  const { report } = buildHistoryReport({ binding, history, workflows: [], config: engine.config,
+    generatedAt: history.requestedTo, enabledRules: [] });
+  store.saveHistorySnapshot(binding, history, report);
+  const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false, billingUsage: true }));
+  const controller = new AbortController();
+  const load = () => service.execute({ action: "load", sessionId: "s", compact: true }, "browser", controller.signal);
+  const before = await load();
+  const now = new Date();
+  for (const account of [true, false]) {
+    const usage = await store.billing.usage.collect(usageScope(history, account)!, now, controller.signal, async () => ({
+      status: "available", month: now.toISOString().slice(0, 7), collectedAt: now.toISOString(),
+      minutes: "60", grossUsd: "4", discountUsd: "0", netUsd: account ? "50" : "4",
+    }));
+    const result = await load();
+    assert.ok(result && typeof result === "object");
+    if (account) assert.deepEqual(result, before);
+    else assert.deepEqual(result, { ...before, monthlyUsage: usage });
+  }
+  const saved = store.readHistoryEvidence(binding.bindingId)!;
+  assert.equal(saved.report.reportId, report.reportId);
+  assert.equal(saved.history.monthlyUsage, undefined);
 });

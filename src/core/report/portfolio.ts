@@ -57,6 +57,7 @@ function selectionSummary(report: PortfolioReport): string {
 }
 
 type PortfolioPresentation = PortfolioReport & {
+  readonly accountUsage?: PortfolioCollectionReport["accountUsage"];
   readonly quality?: PortfolioCollectionReport["quality"];
   readonly collection?: PortfolioCollectionReport["collection"];
   readonly periodComparison?: ReturnType<typeof comparePortfolioPeriods>;
@@ -64,6 +65,11 @@ type PortfolioPresentation = PortfolioReport & {
 
 export function renderPortfolio(report: PortfolioPresentation, format: "text" | "html"): string {
   const title = "CI Diet repository portfolio";
+  const accounts = report.accountUsage?.map(({ account, usage }) => [account, usage.month, usage.collectedAt,
+    usage.status === "available" ? usage.minutes : usage.status,
+    usage.status === "available" ? usage.netUsd : "—"]);
+  const accountTitle = "Account-wide Actions runner usage (includes repositories outside this portfolio)";
+  const accountHeader = ["Account", "UTC month", "Collected", "Minutes", "Net USD"];
   const window = report.window === null ? "No history window available" : report.window.from + " → " + report.window.to;
   const alternatives = report.windowSelection.alternatives.map(({ window, completeRepositories, repositories, fresh }) => [
     window.from, window.to, completeRepositories + "/" + repositories, fresh ? "Fresh" : "Stale",
@@ -88,7 +94,8 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     [...TOTAL_LABELS, ...TIMING_LABELS][index]!, String(metric.current ?? "—"), String(metric.previous ?? "—"),
     String(metric.change ?? "—"), metric.reason ?? metric.repositories.join(", "),
   ]);
-  if (format === "text") return [title, window, selectionSummary(report), ...(progress === null ? [] : [progress]), "", SUMMARY_HEADER.join("\t"),
+  if (format === "text") return [title, window,
+    ...(accounts ? [accountTitle, accountHeader.join("\t"), ...accounts.map(row => row.join("\t"))] : []), selectionSummary(report), ...(progress === null ? [] : [progress]), "", SUMMARY_HEADER.join("\t"),
     ...summaryRows(report).map((row) => row.join("\t")),
     ...(period === null ? [] : ["", "Previous period", period, periodHeader.join("\t"), ...periodRows.map((row) => row.join("\t"))]),
     ...(quality ? ["", "Rule quality", qualityHeader.join("\t"), ...qualityRows.map(row => row.join("\t"))] : []),
@@ -103,6 +110,7 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     "<h1>" + escapeHtml(title) + "</h1>", '<p class="muted">' + escapeHtml(window) + "</p>",
     '<p class="muted">' + escapeHtml(selectionSummary(report)) + "</p>",
     ...(progress === null ? [] : ["<p>" + escapeHtml(progress) + "</p>"]),
+    ...(accounts ? ["<h2>" + escapeHtml(accountTitle) + "</h2>", table(accountHeader, accounts)] : []),
     "<h2>Comparable observations</h2>", table(SUMMARY_HEADER, summaryRows(report)),
     ...(period === null ? [] : ["<h2>Previous period</h2>", "<p>" + escapeHtml(period) + "</p>", table(periodHeader, periodRows)]),
     ...(quality ? ["<h2>Rule quality</h2>", table(qualityHeader, qualityRows)] : []),

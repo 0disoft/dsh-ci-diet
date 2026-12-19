@@ -38,7 +38,7 @@ export async function portfolioCommand(io: CliRuntime, options: Options): Promis
   }
   const profile = byId ? undefined : profilePath === null
     ? portfolioProfile({ paths: options.checkouts, config, rules: options.rules ?? undefined }) : loadPortfolioProfile(profilePath, config);
-  const launch = { stateDir, now: currentTime, signal: io.context.signal, requestLimit: requestLimit ?? undefined,
+  const launch = { accountUsage: options.accountUsage, stateDir, now: currentTime, signal: io.context.signal, requestLimit: requestLimit ?? undefined,
     onCollection: (id: string) => io.writeErr("Portfolio collection " + id + "\n") };
   const chosenWindow = !byId && collects
     ? window ?? collectionWindow(currentTime, profile!.config.history.lookbackDays) : window;

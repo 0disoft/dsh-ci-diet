@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.48.0 - Unreleased
+
+- Reuse scoped GitHub Actions usage for up to six hours within a UTC month.
+  Coalesce concurrent reads and keep monthly snapshots separate from analysis.
+- Refresh a repository with `sync --network --billing-only` without rebuilding
+  history. Opt into account-wide totals with `portfolio --network --account-usage`.
+  Repository reads never request account-wide usage.
+
 ## 0.47.0 - Unreleased
 
 - Optionally fetch the current UTC month's GitHub Actions runner usage for

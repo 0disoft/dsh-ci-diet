@@ -652,3 +652,42 @@ test("impact preserves available repositories when a portfolio checkout disappea
   assert.deepEqual(empty.repositories, []);
   assert.deepEqual(empty.gaps, partial.gaps);
 });
+
+test("portfolio shares an explicit account summary across checkouts and reuses it on resume", async t => {
+  const env = testCheckouts(t);
+  const paths = [env.checkout("one"), env.checkout("two")];
+  const profile = portfolioProfile({ paths, config: env.options.config, rules: ["CD004"] });
+  const window = { from: "2026-12-09T00:00:00.000Z", to: NOW.toISOString() };
+  const mock = github();
+  const calls: string[] = [];
+  const runner: GhRunner = async (args, timeout, signal) => {
+    const path = args.at(-1)!;
+    if (path.startsWith("/organizations/")) {
+      calls.push(path);
+      return { exitCode: 0, stderr: "", stdout: "HTTP/2 200 OK\r\n\r\n" + JSON.stringify({
+        organization: "owner", timePeriod: { year: 2026, month: 12 }, usageItems: [
+          { product: "Actions", unitType: "minutes", grossQuantity: 80, grossAmount: 1, discountAmount: 0.4, netAmount: 0.6 },
+        ],
+      }) };
+    }
+    const result = await mock.runner(args, timeout, signal);
+    return /^\/repos\/owner\/(one|two)$/.test(path)
+      ? { ...result, stdout: result.stdout.replace('"default_branch"', '"owner":{"id":9,"type":"Organization"},"default_branch"') }
+      : result;
+  };
+  const options = { stateDir: env.options.stateDir, now: NOW, runner };
+  const first = await runPortfolioCollection({ ...options, profile, window });
+  assert.equal(calls.length, 0);
+  const refresh = { ...options, resumeId: first.collection.id, accountUsage: true };
+  const { report } = await runPortfolioCollection(refresh);
+  assert.equal(report.accountUsage?.length, 1);
+  assert.equal(report.collection.requests?.dispatchAttempts, 1);
+  assert.equal(report.accountUsage?.[0]?.usage.status, "available");
+  assert.match(renderPortfolio(report, "text"), /Organization:owner.*0\.6/);
+  assert.match(renderPortfolio(report, "html"), /Account-wide Actions/);
+  const cached = await runPortfolioCollection(refresh);
+  assert.deepEqual(cached.report.accountUsage, report.accountUsage);
+  assert.equal(cached.report.collection.requests?.dispatchAttempts, 0);
+  assert.deepEqual(calls, ["/organizations/owner/settings/billing/usage/summary?month=12&product=Actions&year=2026"]);
+  assert.equal((await runPortfolioCollection({ ...options, resumeId: first.collection.id })).report.accountUsage, undefined);
+});

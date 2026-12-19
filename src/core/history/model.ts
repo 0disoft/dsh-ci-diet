@@ -95,6 +95,7 @@ export interface HistoryBundle {
   readonly repositoryId: string;
   readonly monthlyUsage?: import("../../shared/monthly-usage.ts").MonthlyUsage;
   readonly repositoryVisibility?: "public" | "private" | "internal" | "unknown";
+  readonly repositoryOwnerId?: string;
   readonly repositoryOwnerType?: "User" | "Organization" | "unknown";
   readonly repositoryFullName: string;
   readonly defaultBranch: string;
