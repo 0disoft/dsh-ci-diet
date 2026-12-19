@@ -391,7 +391,12 @@ export class GhTransport {
     }
     if (result.exitCode === 127) throw new GitHubError("GH_NOT_INSTALLED", "gh CLI is not installed or not on PATH", null, result.stderr.trim());
     if (result.timedOut === true) throw new GitHubError("NETWORK_ERROR", "gh timed out after " + String(this.timeoutMs) + "ms", 0);
-    return { ...parseResponse(result.stdout), stderr: result.stderr };
+    const parsed = parseResponse(result.stdout);
+    if (result.exitCode !== 0 && parsed.status >= 200 && parsed.status < 300) {
+      throw new GitHubError("NETWORK_ERROR", "gh exited with code " + result.exitCode + " after HTTP " + parsed.status,
+        0, result.stderr.trim().slice(0, 400));
+    }
+    return { ...parsed, stderr: result.stderr };
   }
 
   private async dispatch(path: string, etag: string | null, sample: { responseBytes: number }): Promise<DispatchResult> {

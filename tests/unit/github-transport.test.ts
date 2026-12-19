@@ -623,3 +623,24 @@ it("native HTTPS propagates cancellation during response reads and settles its b
   assert.equal(ledger.used, 1);
   assert.equal(ledger.snapshot().inFlight, 0);
 });
+
+it("retries gh failures after successful headers instead of accepting incomplete repository data", async () => {
+  let calls = 0;
+  const transport = new GhTransport({ budget: budget(), retries: 1, sleep: async () => {},
+    runner: async () => ++calls === 1
+      ? { exitCode: 1, stdout: httpResponse(200, null), stderr: "unexpected EOF" }
+      : { exitCode: 0, stdout: httpResponse(200, { id: 42 }), stderr: "" } });
+  const repository = await new GitHubClient(transport, "owner", "repo").repository();
+  assert.equal(repository.id, 42);
+  assert.equal(calls, 2);
+});
+
+it("preserves gh transfer failures and HTTP error classifications on nonzero exit", async () => {
+  for (const [status, code] of [[200, "NETWORK_ERROR"], [404, "NOT_FOUND"]] as const) {
+    const transport = new GhTransport({ budget: budget(), retries: 0, runner: async () => ({
+      exitCode: 1, stdout: httpResponse(status, { id: 42 }), stderr: "request failed",
+    }) });
+    await assert.rejects(new GitHubClient(transport, "owner", "repo").repository(),
+      { name: "GitHubError", code, detail: "request failed" });
+  }
+});
