@@ -490,8 +490,9 @@ test("account setup saves without a switch and clearing or resetting returns to 
     (findElement(render(), e => e.props.className === "ci-diet-save")!.props.onClick as () => void)();
     await new Promise(resolve => setImmediate(resolve));
   };
-  const advanced = findElement(render(), e => e.type === "details" && e.props.className === "ci-diet-advanced")!;
-  assert.equal(advanced.props.open, undefined);
+  const advanced = findElement(render(), e => e.type === "section" && e.props.className === "ci-diet-account")!;
+  assert.ok(advanced);
+  assert.equal(findElement(input("panel-billing"), e => e.type === "details"), undefined);
   assert.ok(JSON.stringify(advanced).includes("billing.advanced"));
   for (const key of ["billingIncludedMinutes", "billingAccountMinutesUsed"]) {
     assert.equal(findElement(advanced.props.children, e => e.props.id === "ci-diet-" + key)!.props.value, "");
@@ -699,9 +700,25 @@ test("review displays observed spans, the modeled bottleneck switch and matched 
       } } }],
   }));
   h.render(); await h.settle();
-  const rendered = JSON.stringify(h.render());
-  for (const text of ["Comparable run pairs 100.0%", "Need 7 timings per phase", "Q1–Q3 220.0–220.0 s", "Observed execution span 190.0 s", "Observed execution span 160.0 s", "Observed runner time reduction",
-    "130.0 s → 100.0 s", "Critical path changed", "build → lint", "Restore step 4.0 s", "Save step 5.0 s"]) {
+  const tree = h.render();
+  assert.equal(findElement(tree, e => e.type === "details"), undefined);
+  for (const [label, beforeValue, afterValue] of [
+    ["Q1–Q3", "220.0–220.0 s", "165.0–165.0 s"],
+    ["Observed execution span", "190.0 s (n=1)", "160.0 s (n=1)"],
+    ["Install", "20.0 s", "10.0 s"],
+    ["Restore step", "4.0 s (n=1)", "4.0 s (n=1)"],
+    ["Save step", "5.0 s (n=1)", "5.0 s (n=1)"],
+  ]) {
+    const row = findElement(tree, e => e.type === "tr" && !!findElement(e.props.children,
+      c => c.type === "th" && c.props.children === label));
+    assert.ok(row, label);
+    const cells = row.props.children;
+    assert.ok(Array.isArray(cells));
+    assert.deepEqual(Array.from(cells, c => c.props.children), [label, beforeValue, afterValue]);
+  }
+  const rendered = JSON.stringify(tree);
+  for (const text of ["Comparable run pairs 100.0%", "Need 7 timings per phase", "Observed runner time reduction",
+    "130.0 s → 100.0 s", "Critical path changed", "build → lint"]) {
     assert.ok(rendered.includes(text), text);
   }
 });
@@ -731,6 +748,9 @@ test("review measurement shows signed samples and only collects explicitly selec
   h.render(); await h.settle();
   let tree = h.render();
   assert.ok(JSON.stringify(tree).includes("-5.0"));
+  assert.ok(JSON.stringify(tree).includes("USER_SELECTED_SAMPLES_MAY_BE_BIASED"));
+  assert.equal(findElement(tree, e => e.type === "details"), undefined);
+  assert.ok(findElement(tree, e => e.type === "table"));
   assert.ok(findElement(tree, (e) => e.type === "svg"));
   const measureButton = () => findElement(h.render(), (e) => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.action"])!;
   assert.equal(measureButton().props.disabled, true);

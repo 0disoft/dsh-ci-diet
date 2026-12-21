@@ -96,8 +96,8 @@ try {
   await page.locator(".ci-diet-save:disabled").waitFor();
   assert.equal(await usage.getAttribute("aria-checked"), "true");
   const minutes = page.locator("#ci-diet-billingIncludedMinutes");
-  assert.equal(await minutes.isVisible(), false);
-  await page.locator(".ci-diet-advanced summary").click();
+  assert.equal(await minutes.isVisible(), true);
+  assert.equal(await page.locator("#ci-diet-panel-billing details").count(), 0);
   await minutes.waitFor();
   assert.equal(await minutes.inputValue(), "");
   assert.equal(await page.locator("#ci-diet-billingAccountMinutesUsed").inputValue(), "");

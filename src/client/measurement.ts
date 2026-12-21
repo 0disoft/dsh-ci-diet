@@ -162,6 +162,21 @@ export function selectedRunIds(text: string): number[] | null {
   return ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length ? ids : null;
 }
 
+type ComparisonRow = [label: string, before: string, after: string];
+
+function comparisonTable(title: string, rows: ComparisonRow[], t: Translate) {
+  const h = React.createElement;
+  return h("table", { className: "ci-diet-comparison", key: title },
+    h("thead", null, h("tr", null, h("th", { scope: "col" }, title),
+      h("th", { scope: "col" }, t("measure.before")), h("th", { scope: "col" }, t("measure.after")))),
+    h("tbody", null, ...rows.map(([label, before, after]) => h("tr", { key: label },
+      h("th", { scope: "row" }, label), h("td", null, before), h("td", null, after)))));
+}
+
+function seconds(value: number | null, samples?: number) {
+  return value === null ? "—" : value.toFixed(1) + " s" + (samples ? " (n=" + samples + ")" : "");
+}
+
 function cacheView(rows: CacheRow[], count: number, t: Translate): unknown {
   const h = React.createElement;
   const details = rows.map((row, index) => h("div", { key: index, className: "ci-diet-group-desc" },
@@ -171,23 +186,19 @@ function cacheView(rows: CacheRow[], count: number, t: Translate): unknown {
       after: { ...row.after[state], medianRestoreSeconds: null, medianSaveSeconds: null, restoreSamples: 0, saveSamples: 0 },
       reductionSeconds: null,
     }))).filter((state) => state.before.samples > 0 || state.after.samples > 0).map((state) =>
-      h("div", { key: state.state }, h("strong", null, t("measure.cache." + state.state)),
-        ...(["before", "after"] as const).map((phase) => {
-          const summary = state[phase];
-          const timing = (value: number | null) => value === null ? "—" : value.toFixed(1) + " s";
-          const component = (label: string, value: number | null, samples: number) =>
-            t(label) + " " + timing(value) + (samples > 0 ? " (n=" + samples + ")" : "");
-          return h("p", { key: phase }, t("measure." + phase) + " · " + (summary.samples === 0 ? "—" : [
-            t("measure.total") + " " + timing(summary.medianTotalSeconds) + " (n=" + summary.samples + ")",
-            t("measure.setup") + " " + timing(summary.medianSetupSeconds),
-            t("measure.install") + " " + timing(summary.medianInstallSeconds),
-            t("measure.cacheActions") + " " + timing(summary.medianCacheSeconds),
-            component("measure.restore", summary.medianRestoreSeconds, summary.restoreSamples),
-            component("measure.save", summary.medianSaveSeconds, summary.saveSamples),
-          ].join(" · ")));
-        }),
-        state.reductionSeconds === null ? null : h("p", null, t("measure.medianDelta") + " " + state.reductionSeconds.toFixed(1) + " s")))));
-  return h("details", { key: "cache" }, h("summary", null, t("measure.cache") + " (" + rows.length + "/" + count + ")"), ...details);
+      h("div", { key: state.state },
+        comparisonTable(t("measure.cache." + state.state), ([
+          ["total", "medianTotalSeconds", "samples"], ["setup", "medianSetupSeconds"],
+          ["install", "medianInstallSeconds"], ["cacheActions", "medianCacheSeconds"],
+          ["restore", "medianRestoreSeconds", "restoreSamples"], ["save", "medianSaveSeconds", "saveSamples"],
+        ] as const).map(([label, key, count]): ComparisonRow => {
+          const value = (phase: StateCacheMedians) => !phase.samples ? "—"
+            : seconds(phase[key], count ? phase[count] : undefined);
+          return [t("measure." + label), value(state.before), value(state.after)];
+        }), t),
+        state.reductionSeconds === null ? null : h("p", null, t("measure.medianDelta") + " " + seconds(state.reductionSeconds))))));
+  return h("section", { key: "cache" }, h("h4", { className: "ci-diet-review-subhead" },
+    t("measure.cache") + " (" + rows.length + "/" + count + ")"), ...details);
 }
 
 function scenarioView(scenario: Scenario, t: Translate): unknown {
@@ -260,6 +271,9 @@ export function measurementView(props: {
     const effect = saved.effect;
     details.push(h("p", { key: "at", className: "ci-diet-group-desc" },
       t("measure.comparison." + effect.comparisonStatus) + " · " + saved.measuredAt));
+    if (effect.warnings.length) details.push(h("section", { key: "warnings" },
+      h("h4", { className: "ci-diet-label" }, t("measure.limits")),
+      h("ul", { className: "ci-diet-review-reasons" }, ...effect.warnings.map((warning, i) => h("li", { key: i }, warning)))));
     if (effect.transition !== null) details.push(transitionView(effect.transition, t, "measured-transition"));
     if (!effect.comparable) details.push(h("p", { key: "blocked", role: "status" }, t("measure.blocked") + ": " + effect.blockers.join(", ")));
     else details.push(h("strong", { key: "delta" }, t("measure.delta") + ": " + effect.observedReductionSeconds?.toFixed(1) + " s · "
@@ -273,24 +287,25 @@ export function measurementView(props: {
         + t("measure.interval") + " " + (interval === null ? t("measure.hold." + confidence.reason)
           : "[" + interval.lowerSeconds.toFixed(1) + ", " + interval.upperSeconds.toFixed(1) + "] s")));
     }
-    for (const phase of ["before", "after"] as const) {
-      const spread = confidence?.[phase];
-      if (spread) details.push(h("p", { key: phase + "-spread", className: "ci-diet-group-desc" },
-        t("measure." + phase) + " · Q1–Q3 " + spread.q1Seconds.toFixed(1) + "–" + spread.q3Seconds.toFixed(1)
-        + " s · " + t("measure.outliers") + " " + (spread.outlierRunIds.map(id => "#" + id).join(", ") || "0")));
-      const summary = effect[phase];
-      const span = summary.observedExecutionSpan;
-      if (span !== undefined) details.push(h("p", { key: phase + "-span", className: "ci-diet-group-desc" },
-        t("measure." + phase) + " · " + t("measure.executionSpan") + " "
-        + (span.medianSeconds === null ? "—" : span.medianSeconds.toFixed(1) + " s (n=" + span.samples + ")")));
-      details.push(h("p", { key: phase, className: "ci-diet-group-desc" },
-        t("measure." + phase) + " · " + t("measure.mean") + ": " + (effect.comparable ? summary.meanSuccessfulRunnerSeconds?.toFixed(1) ?? "—" : "—") + " s · "
-        + t("measure.median") + " " + (summary.medianSuccessfulRunnerSeconds?.toFixed(1) ?? "—") + " s · "
-        + t("measure.timingSamples") + " " + summary.timingSamples + " · "
-        + t("measure.reliabilitySamples") + " " + summary.reliabilitySamples + " · "
-        + t("measure.success") + ": " + ((summary.successRate ?? 0) * 100).toFixed(0) + "% (" + summary.successes + "/" + summary.selectedRuns + ") · "
-        + t("measure.rerun") + ": " + ((summary.rerunRate ?? 0) * 100).toFixed(0) + "% (n=" + summary.selectedRuns + ")"));
+    const rows: ComparisonRow[] = [];
+    const compare = (key: string, format: (summary: SampleSummary) => string) =>
+      rows.push([t("measure." + key), format(effect.before), format(effect.after)]);
+    compare("mean", s => seconds(effect.comparable ? s.meanSuccessfulRunnerSeconds : null));
+    compare("median", s => seconds(s.medianSuccessfulRunnerSeconds));
+    if (effect.before.observedExecutionSpan || effect.after.observedExecutionSpan) {
+      compare("executionSpan", s => seconds(s.observedExecutionSpan?.medianSeconds ?? null, s.observedExecutionSpan?.samples));
     }
+    compare("success", s => ((s.successRate ?? 0) * 100).toFixed(0) + "% (" + s.successes + "/" + s.selectedRuns + ")");
+    compare("rerun", s => ((s.rerunRate ?? 0) * 100).toFixed(0) + "% (n=" + s.selectedRuns + ")");
+    compare("timingSamples", s => String(s.timingSamples));
+    compare("reliabilitySamples", s => String(s.reliabilitySamples));
+    if (confidence?.before || confidence?.after) {
+      const range = (s: Spread | null) => s ? s.q1Seconds.toFixed(1) + "–" + s.q3Seconds.toFixed(1) + " s" : "—";
+      const outliers = (s: Spread | null) => s ? s.outlierRunIds.map(id => "#" + id).join(", ") || "0" : "—";
+      rows.push(["Q1–Q3", range(confidence.before), range(confidence.after)],
+        [t("measure.outliers"), outliers(confidence.before), outliers(confidence.after)]);
+    }
+    details.push(comparisonTable(t("measure.title"), rows, t));
     if (effect.criticalPathScenario !== undefined && effect.comparable) details.push(scenarioView(effect.criticalPathScenario, t));
     const series = (["before", "after"] as const).map((phase) => ({ phase, points: effect[phase].runs.flatMap((run) =>
       run.observation === null ? [] : [{ id: run.id, seconds: run.observation.jobs.reduce((sum, job) => sum + job.seconds, 0) }]) }));
@@ -305,15 +320,13 @@ export function measurementView(props: {
     details.push(h("p", { key: "samples", className: "ci-diet-group-desc" }, t("measure.samples") + " · "
       + series.map((s) => t("measure." + s.phase) + ": " + s.points.map((p) => "#" + p.id + " " + p.seconds + " s").join(", ")).join(" / ")));
     if (effect.cache.length > 0) details.push(cacheView(effect.cache, effect.cacheCount, t));
-    details.push(h("details", { key: "warnings" }, h("summary", null, t("measure.limits")),
-      h("p", { className: "ci-diet-group-desc" }, effect.warnings.join(" · "))));
   }
   return h("section", { className: "ci-diet-review-measurement", "aria-label": t("measure.title") },
     h("h3", { className: "ci-diet-review-subhead" }, t("measure.title")),
-    h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...details,
+    h("p", { className: "ci-diet-group-desc" }, t("measure.basis")), ...details,
     h("button", { type: "button", className: "ci-diet-discard", disabled: props.busy || props.state !== "APPLIED", onClick: props.suggest },
       t("measure.suggest")),
-    proposed, ...fields,
+    proposed, h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...fields,
     h("p", { className: "ci-diet-group-desc" }, t(props.networkEnabled ? "measure.network" : "measure.off")),
     h("button", { type: "button", className: "ci-diet-save", disabled: props.busy || !props.networkEnabled || props.state !== "APPLIED"
       || before === null || after === null || new Set([...(before ?? []), ...(after ?? [])]).size !== (before?.length ?? 0) + (after?.length ?? 0),

@@ -457,8 +457,8 @@ function PrepareFinding({ finding, reportId, busy, t, submit }: {
       onChange: (event: { currentTarget: { checked: boolean } }) => change(event.currentTarget.checked) }), " " + t(key));
   const ready = finding.ruleId === "CD001" ? ciOnly && replaceSafe
     : finding.ruleId === "CD008" ? temporary && /^\d+$/.test(days) && Number.isSafeInteger(consumerMinDays) && consumerMinDays > 0 : true;
-  return React.createElement("details", { className: "ci-diet-review-prepare" },
-    React.createElement("summary", null, t("prepare.open")),
+  return React.createElement("section", { className: "ci-diet-review-prepare" },
+    React.createElement("h4", { className: "ci-diet-label" }, t("prepare.open")),
     finding.ruleId === "CD001" ? React.createElement("div", null,
       React.createElement("div", null, checkbox("prepare.ciOnly", ciOnly, setCiOnly)),
       React.createElement("div", null, checkbox("prepare.replaceSafe", replaceSafe, setReplaceSafe))) : null,
@@ -876,8 +876,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           } }, t("review.quality")),
         showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
       if (active === "candidates" && showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
-        ...review.qualityRules.map((rule) => React.createElement("details", { key: rule.ruleId },
-          React.createElement("summary", null, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
+        ...review.qualityRules.map((rule) => React.createElement("section", { key: rule.ruleId, className: "ci-diet-quality" },
+          React.createElement("h3", { className: "ci-diet-label" }, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
             rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
           React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
             React.createElement("li", { key: index }, detail)))))));
@@ -926,7 +926,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           React.createElement(
             "div",
             { className: "ci-diet-group-head" },
-            React.createElement("h2", { className: "ci-diet-group-title" }, t("page.title")),
+            React.createElement("h2", { className: "ci-diet-group-title" }, t("view." + active)),
             review.staticReport === null || report.mode === "quality" ? React.createElement("p", { className: "ci-diet-group-desc" }, t("report.mode." + report.mode))
               : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
                 React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
@@ -957,8 +957,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
           requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
       }
-      if (active === "candidates" && review.reviewHistory.length > 0) bodyChildren.push(React.createElement("details", { key: "review-history", open: true, className: "ci-diet-group" },
-        React.createElement("summary", { className: "ci-diet-group-title" }, t("review.history")),
+      if (active === "candidates" && review.reviewHistory.length > 0) bodyChildren.push(React.createElement("section", { key: "review-history", className: "ci-diet-group" },
+        React.createElement("h2", { className: "ci-diet-group-title" }, t("review.history")),
         review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
           { key: decision.id, className: "ci-diet-review-finding" },
           React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
