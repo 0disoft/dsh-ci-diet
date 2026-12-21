@@ -10,13 +10,21 @@
   <a href="https://github.com/0disoft/dsh-ci-diet/actions/workflows/ci.yml"><img src="https://github.com/0disoft/dsh-ci-diet/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
-**ज़रूरत से ज़्यादा बार या देर तक चलने वाले GitHub Actions jobs खोजें। YAML बदलाव लागू करने से पहले उनकी समीक्षा करें।**
+GitHub Actions workflows और run history का विश्लेषण करके अनावश्यक runner उपयोग पहचानें और समीक्षा योग्य YAML patches तैयार करें।
 
-CI Diet alpha चरण का CLI और DeepSeek Harness (DSH) plugin है। यह workflow definitions पढ़ता है और सक्षम होने पर GitHub Actions history भी; फिर findings दिखाता है और workflow खुद बदले बिना सीमित YAML edits तैयार करता है।
+CI Diet एक alpha CLI और DeepSeek Harness (DSH) plugin है। यह workflow definitions को offline scan करता है और network access चालू होने पर `gh` CLI के माध्यम से GitHub Actions history पढ़ता है। यह findings और सीमित YAML edits तैयार करता है, और workflows को अपने-आप नहीं बदलता।
+
+## Features
+
+- **Static और history analysis**: `.github/workflows` को offline scan करता है और ज़रूरत पड़ने पर read-only `gh` API requests से runs और jobs sync करता है।
+- **Approval-gated YAML patches**: byte-range edits (`CD001`, `CD005`, `CD006`, `CD008`) का preview दिखाता है, digests और backups जाँचता है, और लिखने से पहले मानव स्वीकृति माँगता है।
+- **Before/after measurement**: चुने गए workflow runs की तुलना (`measure`, `compare`) करता है और observed runner seconds को modeled estimates से अलग रखता है।
+- **PR और portfolio workflows**: Git commit diffs में नए candidates जाँचता है (`pr-check`), कई checkouts की तुलना करता है (`portfolio`), आवधिक digests बनाता है (`digest`), और GitHub usage CSVs को offline मिलाता है (`billing reconcile`)।
+- **DSH integration**: `ci_diet_*` model tools के साथ **Settings → CI Diet** और **CI Diet समीक्षा** screens register करता है।
 
 ## Install
 
-CLI के लिए Node `^22.19.0 || >=24.0.0` चाहिए।
+Node `^22.19.0 || >=24.0.0` आवश्यक है। DSH plugin के लिए DSH `>=0.2.1-rc.2` आवश्यक है।
 
 ```bash
 npm install --global dsh-ci-diet@latest
@@ -25,48 +33,11 @@ dsh plugin --profile web add dsh-ci-diet@latest
 dsh --profile web
 ```
 
-Plugin DSH tools और **Settings → CI Diet** तथा **CI Diet समीक्षा** screens register करता है। केवल install करने से repository scan नहीं होता, runner minutes नहीं बचते और workflow नहीं बदलता। अगर global CLI install नहीं करना है, तो `ci-diet` की जगह `npx dsh-ci-diet@latest` इस्तेमाल करें।
+Plugin DSH tools (`ci_diet_scan`, `ci_diet_sync`, `ci_diet_report`, `ci_diet_prune`, `ci_diet_plan`) और **Settings → CI Diet** तथा **CI Diet समीक्षा** register करता है। Package install करने से repositories scan नहीं होतीं और workflows नहीं बदलते। Global CLI install न हो तो `ci-diet` की जगह `npx dsh-ci-diet@latest` इस्तेमाल करें।
 
-## स्रोत से v0.50.1 चलाएँ
+## Quick start
 
-`v0.50.1` के स्रोत को project root से Bun के साथ build करें। बदलावों के लिए [changelog](CHANGELOG.md) देखें।
-
-```bash
-bun install --frozen-lockfile
-bun run build
-node dist/cli/index.js --version
-npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.50.1.tgz
-```
-
-नीचे दिए गए उदाहरणों में source build का उपयोग करने के लिए `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` इस्तेमाल करें। जिस repository का विश्लेषण करना है, उसी directory से चलाएँ।
-
-अपने रिपॉज़िटरी में स्थानीय v0.44 बिल्ड चलाएँ। [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
-
-```bash
-ci-diet analyze
-ci-diet review list --goal quick-wins
-ci-diet review cache
-ci-diet review dashboard
-ci-diet next --limit 5
-ci-diet review rules
-ci-diet impact --period monthly
-```
-
-| काम | कमांड और गाइड |
-| --- | --- |
-| सेटअप जाँचें | ऑफ़लाइन जाँच के लिए `ci-diet doctor`, GitHub प्रमाणीकरण के लिए `ci-diet doctor --network` और प्राथमिकता सूची के लिए `ci-diet review list` चलाएँ। |
-| PR में नई workflow findings जाँचें | `ci-diet pr-check --base origin/main --head HEAD` स्थानीय Git commits की तुलना करता है। [PR जाँच](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
-| कई repositories की तुलना करें | `ci-diet portfolio --profile portfolio.json --network` ऐसा collection शुरू करता है जिसे बाद में जारी रख सकते हैं। [Portfolio profiles](docs/guide/plugin.md#comparing-multiple-repositories) |
-| साप्ताहिक रिपोर्ट | [`ci-diet digest --checkout . --period weekly --network`](docs/guide/plugin.md#scheduled-optimization-digests) |
-| Findings की समीक्षा करें | `ci-diet review list` सहेजी गई findings दिखाता है। CLI और DSH में निर्णय दर्ज करें, findings अस्थायी रूप से छिपाएँ और CD003 तथा CD005 की गुणवत्ता जाँचें। [समीक्षा](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
-| GitHub उपयोग का मिलान करें | `ci-diet billing reconcile --help` डाउनलोड किए गए CSV को सहेजे गए इतिहास से ऑफ़लाइन मिलाने के विकल्प दिखाता है। [उपयोग का मिलान](docs/guide/plugin.md#reconcile-github-usage-offline) |
-| बदलाव का असर मापें | `ci-diet measure --change CHANGE_ID --suggest` सहेजे गए इतिहास में उपयुक्त runs खोजता है। सहेजा गया माप ऑफ़लाइन खोलने के लिए `--saved` इस्तेमाल करें। [माप](docs/guide/plugin.md#measuring-an-applied-change) |
-| JSON सारांश साझा करें | `ci-diet report --contract summary-v1` कवरेज और समेकित आँकड़े निर्यात करता है। [JSON अनुबंध](docs/guide/plugin.md#json-export-contract-v1) |
-
-## पहला scan और history
-
-जिस repository को जाँचना है उसी में ये commands चलाएँ। Static scan offline चलता है और report save करता है। History sync एक अलग network step है जो authenticated `gh` CLI से read-only GitHub API requests द्वारा हाल के runs और jobs पढ़ता है।
+लक्षित repository से चलाएँ। `scan` offline चलता है और report सहेजता है। `sync --network` authenticated `gh` CLI से read-only GitHub API requests के ज़रिए हाल के runs और jobs लाता है।
 
 ```bash
 ci-diet scan --cwd .
@@ -76,32 +47,51 @@ ci-diet report --cwd .
 ci-diet report --cwd . --format html --out report.html
 ```
 
-`gh` को repository के Actions runs और jobs पढ़ने की अनुमति चाहिए। CI Diet को GitHub write access कभी नहीं चाहिए। HTML report एक self-contained file है जिसमें inline CSS है, scripts नहीं हैं और बाहरी requests नहीं होतीं। DSH में `ci_diet_scan` और `ci_diet_sync` दोनों report save करते हैं; नए plugin profiles में network access और preflight डिफ़ॉल्ट रूप से चालू हैं।
+`gh` को Actions runs और jobs पढ़ने की अनुमति चाहिए; write access आवश्यक नहीं है। HTML report एक self-contained file है जिसमें inline CSS है, कोई script नहीं है और कोई बाहरी request नहीं होती। DSH में `ci_diet_scan` और `ci_diet_sync` दोनों निर्धारित state directory में report सहेजते हैं।
 
 ![CI Diet flow: scan, preview, human approval, apply, measure](docs/assets/workflow.svg)
 
-## यह क्या ढूँढता है
+## Patch workflow
+
+बदलाव **scan → preview → approve → apply → measure** क्रम में होते हैं। `ci_diet_plan` सहित DSH model tools केवल edits का preview और plan digest बनाते हैं; वे approve, apply या revert नहीं कर सकते। Approve, apply और revert CLI या **CI Diet समीक्षा** screen से plan digest के अंतिम भाग या change ID के साथ होते हैं।
+
+```bash
+ci-diet plan --cwd . --rule CD006 --workflow .github/workflows/ci.yml --job test --step 1
+ci-diet plans --cwd . --plan PLAN_ID
+ci-diet approve --cwd . --plan PLAN_ID --confirm CONFIRMATION
+ci-diet apply --cwd . --plan PLAN_ID
+ci-diet measure --cwd . --change CHANGE_ID --before-runs 100,101 --after-runs 110,111 --network
+ci-diet revert --cwd . --change CHANGE_ID
+```
+
+प्रत्येक स्वीकृति केवल एक plan digest के लिए मान्य होती है। `apply` backup बनाता है, एक मौजूदा workflow file की केवल निर्धारित byte range बदलता है, और source hash, dependency hashes, policy, digest, lock और backup की जाँच करता है। `revert` backup बहाल करता है। CI Diet commit, push, deploy, workflow dispatch, branch protection बदलाव या artifact deletion नहीं करता।
+
+## Rules
 
 <p align="center">
-  <img src="docs/assets/settings-preview.png" alt="अंग्रेज़ी में CI Diet settings, preflight और history analysis चालू हैं" width="820">
+  <img src="docs/assets/settings-preview.png" alt="DSH में CI Diet settings screen" width="820">
 </p>
-<p align="center"><sub>Settings → CI Diet का अंग्रेज़ी इंटरफ़ेस। Preflight और history analysis डिफ़ॉल्ट रूप से चालू हैं।</sub></p>
+<p align="center"><sub>DSH में Settings → CI Diet।</sub></p>
 
-| नियम | डिफ़ॉल्ट | क्या ढूँढता है | सामान्य output |
+| नियम | डिफ़ॉल्ट | लक्ष्य | आउटपुट |
 | --- | --- | --- | --- |
-| CD001 | चालू | नए commit से अप्रचलित PR runs | `concurrency` plan |
-| CD002 | चालू | overlapping या duplicate trigger candidates | explanation |
-| CD003 | बंद | declared docs-only changes पर heavy checks | explanation |
-| CD004 | चालू | large, resolvable matrices | review note |
-| CD005 | बंद | timeout के बिना jobs | measured `timeout-minutes` plan |
-| CD006 | चालू | explicit cache के बिना supported npm, pnpm या Bun frozen-install jobs | download-cache plan |
-| CD008 | चालू | ज़रूरत से लंबे artifact retention | human attestation के साथ `retention-days` plan |
+| `CD001` | चालू | नए commits से अप्रचलित PR runs | `concurrency` patch plan |
+| `CD002` | चालू | overlapping या duplicate triggers | explanation |
+| `CD003` | बंद | docs-only बदलावों पर भारी checks | explanation |
+| `CD004` | चालू | बड़े, statically resolvable matrices | review note |
+| `CD005` | बंद | बिना timeout वाले jobs | `timeout-minutes` patch plan |
+| `CD006` | चालू | बिना explicit cache वाले समर्थित npm, pnpm या Bun frozen installs | download-cache patch plan |
+| `CD008` | चालू | आवश्यकता से लंबी artifact retention | `retention-days` patch plan (human attestation के साथ) |
 
-CD003 और CD005 डिफ़ॉल्ट रूप से बंद हैं। CD002, CD003 और CD004 patches नहीं बनाते। CD005 असामान्य runs को सीमित करता है; normal execution छोटा नहीं करता। CD008 artifact storage का retention बदलता है, runner minutes नहीं। जब तक plan की समीक्षा और result की measurement न हो, हर plan केवल hypothesis है।
+- `CD003` और `CD005` डिफ़ॉल्ट रूप से बंद हैं।
+- `CD002`, `CD003` और `CD004` केवल report के लिए हैं और patches नहीं बनाते।
+- `CD005` सामान्य execution को छोटा करने के बजाय असामान्य runs को सीमित करता है।
+- `CD008` runner minutes नहीं, artifact storage retention बदलता है।
+- अतिरिक्त advisory नियम `CD009` (cache समीक्षा) और `CD010` (retries) `ci-diet review cache` और `ci-diet report --focus retries` से उपलब्ध हैं।
 
-## समर्थित npm cache उदाहरण
+## Example patch (CD006)
 
-CD006 केवल एक संकरा रूप पहचानता है: supported `actions/setup-node@v7` step के तुरंत बाद `npm ci`, साथ में tracked manifest और lockfile। Plan केवल cache inputs जोड़ता है; versions, installation और tests जगह पर रहते हैं। यह उदाहरण मानता है कि `package.json` में `packageManager` या `devEngines.packageManager` में npm घोषित नहीं है; npm घोषित होने पर v7 खुद cache चालू कर देता है, इसलिए CI Diet अतिरिक्त cache प्रस्तावित नहीं करता।
+Tracked manifest और lockfile के साथ समर्थित `actions/setup-node@v3`–`@v7` और `npm ci` (जब `packageManager` या `devEngines.packageManager` में npm घोषित न हो) के लिए `CD006` केवल cache inputs जोड़ता है:
 
 **पहले**
 
@@ -133,60 +123,81 @@ jobs:
       - run: npm ci
 ```
 
-Plan command में `--step 1` इस YAML array का दूसरा step है: checkout step `0` है और setup-node step `1`. यह zero-based index है, step का label नहीं। pnpm, Bun, timeout, retention और मौजूदा guards के लिए [plugin guide](docs/guide/plugin.md) देखें।
+`--step 1` zero-based YAML array index है (`checkout` `0` है, `setup-node` `1` है)। pnpm, Bun और guard शर्तों के लिए [plugin guide](docs/guide/plugin.md) और [rule specification](docs/spec/rules.md#cd006-npmpnpmbun-download-cache) देखें।
 
-## लिखने से पहले समीक्षा
+## Common commands
 
-Flow है **scan → preview → human approval → apply → measure**. Model tools, जिनमें `ci_diet_plan` शामिल है, edits preview करते हैं और plan digest बनाते हैं; वे approve, apply या revert नहीं कर सकते। Review screen पर व्यक्ति plan digest का suffix या change ID लिखकर approve, apply और revert कर सकता है। Local writes एक मौजूदा workflow file की byte ranges में बदलाव करते हैं।
+जिस repository का विश्लेषण करना है, वहाँ से चलाएँ। `--network` न देने पर commands local state का उपयोग करती हैं। सभी विकल्पों के लिए [plugin guide](docs/guide/plugin.md#local-optimization-review-in-v044) देखें।
 
 ```bash
-ci-diet plan --cwd . --rule CD006 --workflow .github/workflows/ci.yml --job test --step 1
-ci-diet plans --cwd . --plan PLAN_ID
-ci-diet approve --cwd . --plan PLAN_ID --confirm CONFIRMATION
-ci-diet apply --cwd . --plan PLAN_ID
-ci-diet measure --cwd . --change CHANGE_ID --before-runs 100,101 --after-runs 110,111 --network
-ci-diet revert --cwd . --change CHANGE_ID
+ci-diet analyze
+ci-diet review list --goal quick-wins
+ci-diet review cache
+ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
-Approval केवल उसी plan के लिए है। Apply backup बनाता है, planned bytes बदलता है और source, dependency, policy, digest, lock तथा backup की जाँच करता है। Revert backup बहाल करता है। CI Diet commit, push, deploy, workflow run, branch protection बदलना या artifacts हटाना नहीं करता।
-
-## माप और सीमाएँ
-
-- Measurement से पहले savings का दावा नहीं होता। History या workflow attribution अधूरी हो तो finding गलत हो सकती है।
-- Dependency cache restore और save समय जोड़ सकता है। इसका overhead उस installation समय से बड़ा हो सकता है जिसे वह बचाता है; बराबर परिस्थितियों वाले cold और warm runs की तुलना करें और cache steps को शामिल करें।
-- `measure` चुने गए वास्तविक runs की तुलना करता है और observed runner-time difference, success और rerun rates दिखाता है। तुलना केवल उन्हीं samples की है; इससे बदलाव का कारण या वास्तविक बिल तय नहीं होता।
-- Settings page tool configuration save करता है और session-scoped reports तथा plans दिखाता है। यह खुद workflow optimize नहीं करता।
-- Source hashes, approval expiry और policy checks बदलाव रोक सकते हैं। बदलाव रखने से पहले report, diff और repository की अपनी checks देखें।
-
-| माप | अर्थ |
+| कार्य | कमांड |
 | --- | --- |
-| `observedRunnerSeconds` | Collected runs में देखा गया runner समय |
-| `modeledRoundedMinutes` | Per-job minutes को ऊपर की ओर round किया गया; केवल अनुमान |
-| `listPriceUsd` | Embedded pricing snapshot से list-price estimate |
-| `actualBilledUsd` | Actual bill सिद्ध होने तक `unknown` |
+| पर्यावरण जाँचें | `ci-diet doctor` (offline) या `ci-diet doctor --network` (`gh` auth जाँच) |
+| PR में नई findings जाँचें | `ci-diet pr-check --base origin/main --head HEAD` ([गाइड](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)) |
+| Repositories की तुलना करें | `ci-diet portfolio --profile portfolio.json --network` ([गाइड](docs/guide/plugin.md#comparing-multiple-repositories)) |
+| साप्ताहिक digest बनाएँ | `ci-diet digest --checkout . --period weekly --network` ([गाइड](docs/guide/plugin.md#scheduled-optimization-digests)) |
+| Findings और rule quality देखें | `ci-diet review list` से निर्णय दर्ज करें, प्रविष्टियाँ छिपाएँ, patch history और rule quality देखें ([गाइड](docs/guide/plugin.md#reviewing-findings-and-rule-quality)) |
+| GitHub usage CSV मिलाएँ | `ci-diet billing reconcile --help` ([गाइड](docs/guide/plugin.md#reconcile-github-usage-offline)) |
+| लागू बदलाव मापें | `ci-diet measure --change CHANGE_ID --suggest` या `--saved` ([गाइड](docs/guide/plugin.md#measuring-an-applied-change)) |
+| समेकित JSON निर्यात करें | `ci-diet report --contract summary-v1` ([गाइड](docs/guide/plugin.md#json-export-contract-v1)) |
 
-इन मानों को अलग रखने से modeled minutes billing claim नहीं बनते।
+## Measurement and limitations
 
-## दस्तावेज़
+- वास्तविक runs पर माप से पहले findings और plans अनुमान मात्र हैं। अधूरी history या workflow attribution से गलत परिणाम आ सकते हैं।
+- Dependency caching में restore और save steps जुड़ते हैं जो install समय से अधिक हो सकते हैं; cache steps सहित समान cold और warm runs की तुलना करें।
+- `measure` केवल चुने गए samples के observed runner-time अंतर, success rates और rerun rates दिखाता है। यह कारण सिद्ध नहीं करता और न ही वास्तविक बिल की नकल करता है।
+- Source hash mismatch, समाप्त स्वीकृति और policy जाँचें हल होने तक writes को रोकती हैं।
 
-| ज़रूरत | पढ़ें |
+| मीट्रिक | अर्थ |
 | --- | --- |
-| Install, settings, CLI, review और measurement | [Plugin guide](docs/guide/plugin.md) · [Measurement section](docs/guide/plugin.md#measuring-an-applied-change) |
-| Normative product और contract map | [Specification index](docs/spec/README.md) |
-| Rule guards, cost model, patches और storage | [Rules](docs/spec/rules.md) · [Cost model](docs/spec/cost-model.md) · [Patch model](docs/spec/patch-model.md) · [Storage](docs/spec/storage.md) |
-| असली cache-overhead measurement | [2026-10-25 cache review](docs/measurements/2026-10-25-cache-review.md) |
+| `observedRunnerSeconds` | संग्रहित runs में देखा गया runner समय |
+| `modeledRoundedMinutes` | प्रति job ऊपर की ओर round किए गए मिनट (अनुमान) |
+| `listPriceUsd` | कॉन्फ़िगर या bundled pricing snapshot से list-price अनुमान |
+| `actualBilledUsd` | billing data से सत्यापन तक `unknown` |
 
-<details>
-<summary>स्रोत से बनाए गए plugin के defaults, migration और compatibility</summary>
+## Default DSH configuration
 
-नए DSH profiles `preflightEnabled`, `networkEnabled`, `localApplyEnabled` और CD001, CD002, CD004, CD006, CD008 चालू करते हैं। One-time migration `defaultsRevision: 3` record करता है; बाद में बदले switches और rule choices restart के बाद भी बने रहते हैं। CD003 और CD005 साफ़ रूप से चालू करने तक बंद रहते हैं। State paths, retention, quotas और मौजूदा billing inputs सुरक्षित रहते हैं।
+- **Switches**: `preflightEnabled`, `networkEnabled` और `localApplyEnabled` चालू हैं; `preflightBlocking` और `billingUsage` बंद हैं।
+- **Rules**: `CD001`, `CD002`, `CD004`, `CD006` और `CD008` चालू हैं; `CD003` और `CD005` स्पष्ट रूप से चालू करने तक बंद हैं।
+- **Preflight**: stateless DSH bash tool में समर्थित deployment commands की स्थानीय जाँच करता है और अपरिचित shells को छोड़ देता है।
+- **Network**: CLI में GitHub API calls के लिए `--network` आवश्यक है। DSH में `networkEnabled` review screen से history sync और live measurements को नियंत्रित करता है।
+- **Updates**: `@latest` के साथ install commands दोबारा चलाएँ और DSH restart करें।
 
-Plugin DSH `>=0.2.1-rc.2` (CI Diet ≥ 0.27.1) को support करता है। Preflight समर्थित deploy commands की स्थानीय जाँच करता है और जिन्हें समझ नहीं सकता, उन shells को छोड़ देता है। CLI में इतिहास इकट्ठा करने और लाइव माप के लिए `--network` चाहिए। स्रोत से बनाए गए संस्करण में DSH की नेटवर्क सेटिंग इतिहास sync और समीक्षा स्क्रीन से लाइव माप को नियंत्रित करती है। नया प्रकाशित package लगाने के लिए install commands में `@latest` दें, फिर DSH restart करें।
+## Build from source
 
-</details>
+Repository root से Bun द्वारा CLI और plugin tarball build करें, और `<version>` को `package.json` के version से बदलें:
 
-## योगदान और license
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-<version>.tgz
+```
 
-Bug reports और सीमित दायरे के proposals [GitHub Issues](https://github.com/0disoft/dsh-ci-diet/issues) में भेजें। Rules या contracts बदलने से पहले [plugin guide](docs/guide/plugin.md) और [decisions](docs/spec/decisions.md) पढ़ें। विस्तृत specifications और public documentation English में हैं।
+ऊपर दिए गए CLI commands को source build के साथ चलाने के लिए लक्षित repository directory से `ci-diet` की जगह `node /path/to/dsh-ci-diet/dist/cli/index.js` चलाएँ।
+
+## Documentation
+
+| विषय | दस्तावेज़ |
+| --- | --- |
+| Install, settings, CLI, review और measurement | [Plugin guide](docs/guide/plugin.md) · [Measurement](docs/guide/plugin.md#measuring-an-applied-change) |
+| उत्पाद दायरा और contract map | [Specification index](docs/spec/README.md) |
+| Rules, cost model, patches और storage | [Rules](docs/spec/rules.md) · [Cost model](docs/spec/cost-model.md) · [Patch model](docs/spec/patch-model.md) · [Storage](docs/spec/storage.md) |
+| Cache-overhead measurement उदाहरण | [2026-10-25 cache review](docs/measurements/2026-10-25-cache-review.md) |
+| Release इतिहास | [Changelog](CHANGELOG.md) |
+
+## Contributing and license
+
+Bug reports और स्पष्ट प्रस्ताव [GitHub Issues](https://github.com/0disoft/dsh-ci-diet/issues) में दर्ज करें। Rules या contracts बदलने से पहले [plugin guide](docs/guide/plugin.md) और [architecture decisions](docs/spec/decisions.md) पढ़ें। विस्तृत specifications और सार्वजनिक दस्तावेज़ English में रखे जाते हैं।
 
 MIT © Rodisoft

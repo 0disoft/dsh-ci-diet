@@ -10,13 +10,21 @@
   <a href="https://github.com/0disoft/dsh-ci-diet/actions/workflows/ci.yml"><img src="https://github.com/0disoft/dsh-ci-diet/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
-**Encuentra jobs de GitHub Actions que se ejecutan más veces o durante más tiempo del necesario. Revisa los cambios YAML antes de aplicarlos.**
+Analiza workflows e historial de ejecuciones de GitHub Actions para detectar uso innecesario de runners y preparar parches YAML revisables.
 
-CI Diet es una CLI y un plugin de DeepSeek Harness (DSH) en fase alpha. Lee definiciones de workflow y, cuando está habilitado, el historial de GitHub Actions; después muestra hallazgos y prepara cambios YAML acotados sin modificar un workflow por su cuenta.
+CI Diet es una CLI y un plugin de DeepSeek Harness (DSH) en fase alpha. Escanea definiciones de workflow sin conexión y, cuando el acceso a red está habilitado, lee el historial de GitHub Actions mediante la CLI `gh`. Muestra hallazgos y genera cambios YAML acotados sin modificar workflows automáticamente.
+
+## Características
+
+- **Análisis estático y de historial**: escanea `.github/workflows` sin conexión y sincroniza ejecuciones y jobs de forma opcional mediante peticiones de solo lectura a la API con `gh`.
+- **Parches YAML sujetos a aprobación**: previsualiza cambios por rangos de bytes (`CD001`, `CD005`, `CD006`, `CD008`), verifica resúmenes y copias de seguridad, y exige aprobación humana antes de escribir.
+- **Medición antes y después**: compara ejecuciones seleccionadas (`measure`, `compare`) y mantiene separados los segundos de runner observados de las estimaciones modeladas.
+- **Flujos de PR y cartera**: comprueba diffs de commits Git en busca de nuevos candidatos (`pr-check`), compara múltiples repositorios (`portfolio`), genera resúmenes periódicos (`digest`) y concilia CSV de uso de GitHub sin conexión (`billing reconcile`).
+- **Integración con DSH**: registra herramientas de modelo `ci_diet_*` junto con las vistas **Settings → CI Diet** y **Revisión de CI Diet**.
 
 ## Instalación
 
-La CLI requiere Node `^22.19.0 || >=24.0.0`.
+Requiere Node `^22.19.0 || >=24.0.0`. El plugin de DSH requiere DSH `>=0.2.1-rc.2`.
 
 ```bash
 npm install --global dsh-ci-diet@latest
@@ -25,48 +33,11 @@ dsh plugin --profile web add dsh-ci-diet@latest
 dsh --profile web
 ```
 
-El plugin registra las herramientas de DSH y las pantallas **Settings → CI Diet** y **Revisión de CI Diet**. Instalarlo por sí solo no analiza un repositorio, no ahorra minutos de runner ni modifica un workflow. Si no instalas la CLI global, usa `npx dsh-ci-diet@latest` en lugar de `ci-diet`.
+El plugin registra las herramientas de DSH (`ci_diet_scan`, `ci_diet_sync`, `ci_diet_report`, `ci_diet_prune`, `ci_diet_plan`) junto con **Settings → CI Diet** y **Revisión de CI Diet**. Instalar el paquete no escanea repositorios ni modifica workflows. Si no instalas la CLI de forma global, usa `npx dsh-ci-diet@latest` en lugar de `ci-diet`.
 
-## Probar v0.50.1 desde el código fuente
+## Inicio rápido
 
-Compila la versión `v0.50.1` con Bun desde la raíz del proyecto. Consulta el [registro de cambios](CHANGELOG.md).
-
-```bash
-bun install --frozen-lockfile
-bun run build
-node dist/cli/index.js --version
-npm pack --ignore-scripts
-dsh plugin --profile web add ./dsh-ci-diet-0.50.1.tgz
-```
-
-Para usar el código compilado en los ejemplos siguientes, sustituye `ci-diet` por `node /ruta/a/dsh-ci-diet/dist/cli/index.js` y ejecuta los comandos desde el repositorio que quieras analizar.
-
-Prueba la versión local v0.44 en tu repositorio. [CLI](docs/guide/plugin.md#local-optimization-review-in-v044)
-
-```bash
-ci-diet analyze
-ci-diet review list --goal quick-wins
-ci-diet review cache
-ci-diet review dashboard
-ci-diet next --limit 5
-ci-diet review rules
-ci-diet impact --period monthly
-```
-
-| Tarea | Comando y guía |
-| --- | --- |
-| Comprobar la instalación | Ejecuta `ci-diet doctor` sin conexión. Comprueba la autenticación de GitHub con `ci-diet doctor --network` y consulta las prioridades con `ci-diet review list`. |
-| Revisar nuevos hallazgos en un PR | `ci-diet pr-check --base origin/main --head HEAD` compara commits locales. [Comprobaciones de PR](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates) |
-| Comparar varios repositorios | `ci-diet portfolio --profile portfolio.json --network` inicia una recopilación que se puede reanudar. [Perfiles de cartera](docs/guide/plugin.md#comparing-multiple-repositories) |
-| Resumen semanal | [`ci-diet digest --checkout . --period weekly --network`](docs/guide/plugin.md#scheduled-optimization-digests) |
-| Revisar hallazgos | `ci-diet review list` muestra los hallazgos guardados. La CLI y DSH permiten registrar decisiones, ocultar hallazgos temporalmente y revisar la calidad de CD003 y CD005. [Revisión](docs/guide/plugin.md#reviewing-findings-and-rule-quality) |
-| Conciliar el uso de GitHub | `ci-diet billing reconcile --help` muestra las opciones para conciliar un CSV de uso con la evidencia guardada sin conexión. [Conciliación](docs/guide/plugin.md#reconcile-github-usage-offline) |
-| Medir un cambio | `ci-diet measure --change CHANGE_ID --suggest` busca ejecuciones en el historial guardado. Usa `--saved` para abrir una medición sin conexión. [Mediciones](docs/guide/plugin.md#measuring-an-applied-change) |
-| Compartir JSON agregado | `ci-diet report --contract summary-v1` exporta la cobertura y las métricas agregadas. [Contrato JSON](docs/guide/plugin.md#json-export-contract-v1) |
-
-## Primer scan e historial
-
-Ejecuta estos comandos desde el repositorio que quieres inspeccionar. El escaneo estático funciona sin conexión y guarda su informe. La sincronización del historial es un paso de red aparte que lee ejecuciones y jobs recientes mediante peticiones de solo lectura a la API de GitHub a través de la CLI `gh` autenticada.
+Ejecuta desde el repositorio objetivo. `scan` funciona sin conexión y guarda un informe. `sync --network` obtiene ejecuciones y jobs recientes a través de la CLI `gh` autenticada mediante peticiones de solo lectura a la API de GitHub.
 
 ```bash
 ci-diet scan --cwd .
@@ -76,32 +47,51 @@ ci-diet report --cwd .
 ci-diet report --cwd . --format html --out report.html
 ```
 
-`gh` necesita permiso de lectura para las ejecuciones y jobs de Actions del repositorio. CI Diet nunca necesita acceso de escritura a GitHub. El informe HTML es un único archivo autónomo con CSS inline, sin scripts ni peticiones externas. En DSH, `ci_diet_scan` y `ci_diet_sync` guardan informes; los perfiles nuevos del plugin tienen la red y la comprobación previa activas por defecto.
+`gh` necesita permiso de lectura sobre ejecuciones y jobs de Actions; no requiere acceso de escritura. El informe HTML es un único archivo autónomo con CSS inline, sin scripts ni peticiones externas. En DSH, tanto `ci_diet_scan` como `ci_diet_sync` guardan informes en el directorio de estado configurado.
 
 ![Flujo de CI Diet: scan, preview, aprobación humana, apply y measure](docs/assets/workflow.svg)
 
-## Lo que detecta
+## Flujo de parches
+
+Los cambios siguen el orden **escanear → previsualizar → aprobar → aplicar → medir**. Las herramientas de modelo de DSH (incluida `ci_diet_plan`) solo pueden previsualizar cambios y calcular el digest del plan; no pueden aprobar, aplicar ni revertir. La aprobación, la aplicación y la reversión se realizan desde la CLI o **Revisión de CI Diet** usando el sufijo del digest del plan o el change ID.
+
+```bash
+ci-diet plan --cwd . --rule CD006 --workflow .github/workflows/ci.yml --job test --step 1
+ci-diet plans --cwd . --plan PLAN_ID
+ci-diet approve --cwd . --plan PLAN_ID --confirm CONFIRMATION
+ci-diet apply --cwd . --plan PLAN_ID
+ci-diet measure --cwd . --change CHANGE_ID --before-runs 100,101 --after-runs 110,111 --network
+ci-diet revert --cwd . --change CHANGE_ID
+```
+
+Cada aprobación autoriza un único digest de plan. `apply` crea una copia de seguridad, modifica solo el rango de bytes planificado en un workflow existente y comprueba los hashes de origen y dependencias, la política, el digest, el bloqueo y la integridad de la copia. `revert` restaura la copia de seguridad. CI Diet no hace commit, push ni deploy, no ejecuta workflows, no modifica branch protection ni borra artifacts.
+
+## Reglas
 
 <p align="center">
-  <img src="docs/assets/settings-preview.png" alt="Configuración de CI Diet en inglés, con comprobación previa y análisis del historial activados" width="820">
+  <img src="docs/assets/settings-preview.png" alt="Pantalla de configuración de CI Diet en DSH" width="820">
 </p>
-<p align="center"><sub>Settings → CI Diet, en inglés. La comprobación previa y el análisis del historial están activados por defecto.</sub></p>
+<p align="center"><sub>Settings → CI Diet en DSH.</sub></p>
 
-| Regla | Por defecto | Busca | Resultado habitual |
+| Regla | Por defecto | Objetivo | Salida |
 | --- | --- | --- | --- |
-| CD001 | activa | ejecuciones de PR reemplazadas por un commit más nuevo | plan de `concurrency` |
-| CD002 | activa | candidatos de trigger solapados o duplicados | explicación |
-| CD003 | desactivada | comprobaciones pesadas para cambios declarados solo de documentación | explicación |
-| CD004 | activa | matrices grandes que se pueden resolver estáticamente | nota de revisión |
-| CD005 | desactivada | jobs sin timeout | plan medido de `timeout-minutes` |
-| CD006 | activa | jobs compatibles de npm, pnpm o Bun frozen install sin caché explícita | plan de caché de descargas |
-| CD008 | activa | retención de artifacts más larga de la necesaria | plan de `retention-days` con confirmación humana |
+| `CD001` | activa | Ejecuciones de PR sustituidas por commits más recientes | Plan de parche `concurrency` |
+| `CD002` | activa | Triggers solapados o duplicados | Explicación |
+| `CD003` | desactivada | Comprobaciones pesadas en cambios solo de documentación | Explicación |
+| `CD004` | activa | Matrices grandes resolubles estáticamente | Nota de revisión |
+| `CD005` | desactivada | Jobs sin timeout | Plan de parche `timeout-minutes` |
+| `CD006` | activa | Instalaciones frozen compatibles de npm, pnpm o Bun sin caché explícita | Plan de parche de caché de descargas |
+| `CD008` | activa | Retención de artifacts mayor de la necesaria | Plan de parche `retention-days` (con confirmación humana) |
 
-CD003 y CD005 están desactivadas por defecto. CD002, CD003 y CD004 no generan parches. CD005 limita ejecuciones anómalas; no acorta la ejecución normal. CD008 cambia la retención de artifact storage, no los minutos de runner. Todo plan es una hipótesis hasta que lo revisas y mides el resultado.
+- `CD003` y `CD005` están desactivadas por defecto.
+- `CD002`, `CD003` y `CD004` son solo de informe y no generan parches.
+- `CD005` limita jobs bloqueados en lugar de acortar ejecuciones normales.
+- `CD008` cambia la retención de almacenamiento de artifacts, no los minutos de runner.
+- Las reglas informativas adicionales `CD009` (revisión de caché) y `CD010` (reintentos) están disponibles con `ci-diet review cache` y `ci-diet report --focus retries`.
 
-## Ejemplo de caché npm compatible
+## Ejemplo de parche (CD006)
 
-CD006 reconoce una forma concreta: un paso `actions/setup-node@v7` compatible seguido de `npm ci`, con un manifest y un lockfile rastreados. El plan solo añade entradas de caché; las versiones, la instalación y las pruebas permanecen igual. El ejemplo supone que `package.json` no declara npm en `packageManager` ni en `devEngines.packageManager`; si npm está declarado, v7 activa la caché automáticamente y CI Diet no propone una caché redundante.
+Para un paso compatible `actions/setup-node@v3`–`@v7` seguido de `npm ci` con un manifest y lockfile rastreados (y sin declaración de npm en `packageManager` ni en `devEngines.packageManager`), `CD006` solo añade las entradas de caché:
 
 **Antes**
 
@@ -133,60 +123,81 @@ jobs:
       - run: npm ci
 ```
 
-En un comando plan, `--step 1` significa el segundo paso de este array YAML: checkout es `0` y setup-node es `1`. Es un índice basado en cero, no una etiqueta. Consulta la [guía del plugin](docs/guide/plugin.md) para pnpm, Bun, timeouts, retención y las protecciones actuales.
+`--step 1` es el índice basado en cero del array YAML (`checkout` es `0` y `setup-node` es `1`). Consulta la [guía del plugin](docs/guide/plugin.md) y la [especificación de reglas](docs/spec/rules.md#cd006-npmpnpmbun-download-cache) para pnpm, Bun y las condiciones de protección.
 
-## Revisar antes de escribir
+## Comandos comunes
 
-El flujo es **scan → preview → human approval → apply → measure**. Las herramientas de modelo, incluida `ci_diet_plan`, previsualizan cambios y calculan un plan digest; no pueden aprobar, aplicar ni revertir. La pantalla de revisión permite aprobar, aplicar y revertir después de que una persona escriba el sufijo del plan digest o el change ID. Las escrituras locales son cambios por rangos de bytes en un único workflow existente.
+Ejecuta desde el repositorio que quieres analizar. Los comandos usan estado local salvo que se indique `--network`. Consulta la [guía del plugin](docs/guide/plugin.md#local-optimization-review-in-v044) para todas las opciones.
 
 ```bash
-ci-diet plan --cwd . --rule CD006 --workflow .github/workflows/ci.yml --job test --step 1
-ci-diet plans --cwd . --plan PLAN_ID
-ci-diet approve --cwd . --plan PLAN_ID --confirm CONFIRMATION
-ci-diet apply --cwd . --plan PLAN_ID
-ci-diet measure --cwd . --change CHANGE_ID --before-runs 100,101 --after-runs 110,111 --network
-ci-diet revert --cwd . --change CHANGE_ID
+ci-diet analyze
+ci-diet review list --goal quick-wins
+ci-diet review cache
+ci-diet review dashboard
+ci-diet next --limit 5
+ci-diet review rules
+ci-diet impact --period monthly
 ```
 
-Una aprobación vale solo para ese plan. Aplicar crea una copia de seguridad, reescribe los bytes planificados y comprueba source, dependency, policy, digest, lock y backup. Revertir restaura la copia. CI Diet no hace commit, push ni deploy, no ejecuta workflows, no cambia branch protection y no borra artifacts.
+| Tarea | Comando |
+| --- | --- |
+| Comprobar entorno | `ci-diet doctor` (sin conexión) o `ci-diet doctor --network` (verifica autenticación de `gh`) |
+| Revisar nuevos hallazgos en un PR | `ci-diet pr-check --base origin/main --head HEAD` ([guía](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)) |
+| Comparar repositorios | `ci-diet portfolio --profile portfolio.json --network` ([guía](docs/guide/plugin.md#comparing-multiple-repositories)) |
+| Generar resumen semanal | `ci-diet digest --checkout . --period weekly --network` ([guía](docs/guide/plugin.md#scheduled-optimization-digests)) |
+| Revisar hallazgos y calidad de reglas | `ci-diet review list` para registrar decisiones, ocultar entradas, seguir el historial de parches y revisar calidad ([guía](docs/guide/plugin.md#reviewing-findings-and-rule-quality)) |
+| Conciliar CSV de uso de GitHub | `ci-diet billing reconcile --help` ([guía](docs/guide/plugin.md#reconcile-github-usage-offline)) |
+| Medir un cambio aplicado | `ci-diet measure --change CHANGE_ID --suggest` o `--saved` ([guía](docs/guide/plugin.md#measuring-an-applied-change)) |
+| Exportar JSON agregado | `ci-diet report --contract summary-v1` ([guía](docs/guide/plugin.md#json-export-contract-v1)) |
 
-## Mediciones y límites
+## Mediciones y limitaciones
 
-- No se afirma un ahorro antes de medirlo. Un hallazgo puede ser erróneo si el historial o la atribución del workflow están incompletos.
-- La caché de dependencias puede añadir tiempo de restore y save. Su overhead puede superar el tiempo de instalación que evita; compara ejecuciones cold y warm equivalentes e incluye los pasos de caché.
-- `measure` compara ejecuciones reales seleccionadas y muestra diferencias observadas de runner time, tasa de éxito y de relanzamiento. La comparación solo cubre esas muestras; no determina la causa del cambio ni reproduce la factura real.
-- La página Settings guarda la configuración de herramientas y muestra informes y planes ligados a la sesión. No optimiza un workflow por sí misma.
-- Los hashes del archivo original, la caducidad de la aprobación y las comprobaciones de policy pueden bloquear un cambio. Revisa el informe, el diff y las propias comprobaciones del repositorio antes de conservarlo.
+- Los hallazgos y planes son estimaciones hasta que se miden en ejecuciones reales. Un historial o atribución de workflow incompletos pueden producir resultados inexactos.
+- La caché de dependencias añade pasos de restore y save que pueden superar el tiempo de instalación; compara ejecuciones cold y warm equivalentes incluyendo los pasos de caché.
+- `measure` informa diferencias observadas de tiempo de runner, tasas de éxito y reintentos solo para las muestras seleccionadas. No establece causalidad ni reproduce una factura.
+- Los desajustes de hash de origen, las aprobaciones caducadas y las comprobaciones de política bloquean la escritura hasta resolverse.
 
-| Medida | Significado |
+| Métrica | Significado |
 | --- | --- |
 | `observedRunnerSeconds` | Tiempo de runner observado en las ejecuciones recopiladas |
-| `modeledRoundedMinutes` | Minutos por job redondeados hacia arriba; solo una estimación |
-| `listPriceUsd` | Estimación de precio de lista desde la instantánea de precios incluida |
-| `actualBilledUsd` | `unknown` hasta poder demostrar una factura real |
+| `modeledRoundedMinutes` | Minutos por job redondeados hacia arriba (estimación) |
+| `listPriceUsd` | Estimación de precio de lista según la instantánea configurada o incluida |
+| `actualBilledUsd` | `unknown` hasta verificarlo con datos de facturación |
 
-Mantener estos valores separados evita que los minutos modelados se conviertan en una afirmación de facturación.
+## Configuración predeterminada de DSH
+
+- **Interruptores**: `preflightEnabled`, `networkEnabled` y `localApplyEnabled` están activados; `preflightBlocking` y `billingUsage` están desactivados.
+- **Reglas**: `CD001`, `CD002`, `CD004`, `CD006` y `CD008` están activadas; `CD003` y `CD005` permanecen desactivadas hasta activarlas explícitamente.
+- **Preflight**: comprueba localmente comandos de despliegue compatibles en la herramienta bash sin estado de DSH y omite shells no reconocidos.
+- **Red**: la CLI requiere `--network` para llamar a la API de GitHub. En DSH, `networkEnabled` controla la sincronización de historial y las mediciones en vivo desde la vista de revisión.
+- **Actualizaciones**: vuelve a ejecutar los comandos de instalación con `@latest` y reinicia DSH.
+
+## Compilar desde el código fuente
+
+Compila la CLI y el paquete del plugin con Bun desde la raíz del repositorio, sustituyendo `<version>` por la versión de `package.json`:
+
+```bash
+bun install --frozen-lockfile
+bun run build
+node dist/cli/index.js --version
+npm pack --ignore-scripts
+dsh plugin --profile web add ./dsh-ci-diet-<version>.tgz
+```
+
+Para ejecutar los comandos anteriores de la CLI con la compilación desde el código fuente, invoca `node /ruta/a/dsh-ci-diet/dist/cli/index.js` en lugar de `ci-diet` desde el directorio del repositorio objetivo.
 
 ## Documentación
 
-| Necesidad | Leer |
+| Tema | Documento |
 | --- | --- |
-| Instalación, ajustes, CLI, revisión y medición | [Guía del plugin](docs/guide/plugin.md) · [Sección de medición](docs/guide/plugin.md#measuring-an-applied-change) |
-| Descripción normativa y mapa de contratos | [Índice de especificación](docs/spec/README.md) |
-| Protecciones de reglas, modelo de coste, patches y storage | [Reglas](docs/spec/rules.md) · [Modelo de coste](docs/spec/cost-model.md) · [Modelo de patch](docs/spec/patch-model.md) · [Storage](docs/spec/storage.md) |
-| Una medición real de overhead de caché | [Revisión de caché del 2026-10-25](docs/measurements/2026-10-25-cache-review.md) |
-
-<details>
-<summary>Valores predeterminados, migración y compatibilidad del plugin compilado desde el código fuente</summary>
-
-Los perfiles nuevos de DSH activan `preflightEnabled`, `networkEnabled`, `localApplyEnabled` y las reglas CD001, CD002, CD004, CD006 y CD008. La migración única registra `defaultsRevision: 3`; los cambios posteriores de switches y reglas sobreviven a los reinicios. CD003 y CD005 siguen desactivadas hasta activarlas de forma explícita. Las rutas de estado, la retención, las cuotas y las entradas de facturación existentes se conservan.
-
-El plugin admite DSH `>=0.2.1-rc.2` (CI Diet ≥ 0.27.1). La comprobación previa revisa localmente los comandos de despliegue compatibles y omite los shells que no puede interpretar. La recopilación de historial y las mediciones en vivo de la CLI requieren `--network`. En la versión del código fuente, el interruptor de red de DSH controla la sincronización y las mediciones en vivo desde la pantalla de revisión. Para actualizar al último paquete publicado, usa `@latest` en los comandos de instalación y reinicia DSH.
-
-</details>
+| Instalación, ajustes, CLI, revisión y medición | [Guía del plugin](docs/guide/plugin.md) · [Medición](docs/guide/plugin.md#measuring-an-applied-change) |
+| Alcance del producto y mapa de contratos | [Índice de especificación](docs/spec/README.md) |
+| Reglas, modelo de coste, parches y almacenamiento | [Reglas](docs/spec/rules.md) · [Modelo de coste](docs/spec/cost-model.md) · [Modelo de parche](docs/spec/patch-model.md) · [Almacenamiento](docs/spec/storage.md) |
+| Ejemplo de medición de overhead de caché | [Revisión de caché del 2026-10-25](docs/measurements/2026-10-25-cache-review.md) |
+| Historial de versiones | [Registro de cambios](CHANGELOG.md) |
 
 ## Contribuir y licencia
 
-Los informes de errores y propuestas concretas son bienvenidos en [GitHub Issues](https://github.com/0disoft/dsh-ci-diet/issues). Antes de cambiar reglas o contratos, lee la [guía del plugin](docs/guide/plugin.md) y las [decisiones](docs/spec/decisions.md). Las especificaciones detalladas y la documentación pública están en inglés.
+Informa de errores o envía propuestas acotadas en [GitHub Issues](https://github.com/0disoft/dsh-ci-diet/issues). Antes de proponer cambios en reglas o contratos, revisa la [guía del plugin](docs/guide/plugin.md) y las [decisiones de arquitectura](docs/spec/decisions.md). Las especificaciones detalladas y la documentación pública se mantienen en inglés.
 
 MIT © Rodisoft
