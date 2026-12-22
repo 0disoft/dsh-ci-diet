@@ -1,8 +1,8 @@
 import { usageLine, isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
-import { METRIC_KEYS, SUMMARY_METRICS, metricCard, candidateGroups, overview } from "./review-report.ts";
+import { METRIC_KEYS, candidateGroups, overviewSections } from "./review-report.ts";
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
-import { emptyQuery, filtered, navigation, priorityText, type Priority, type Screen } from "./review-navigation.ts";
+import { emptyQuery, filtered, navigation, priorityRows, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
 import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
 /** DSH report and approval page for CI Diet.
@@ -452,20 +452,20 @@ function PrepareFinding({ finding, reportId, busy, t, submit }: {
   const [temporary, setTemporary] = React.useState(false);
   const [days, setDays] = React.useState("");
   const consumerMinDays = Number(days);
-  const checkbox = (key: string, checked: boolean, change: (value: boolean) => void) => React.createElement("label", null,
-    React.createElement("input", { type: "checkbox", checked, disabled: busy,
-      onChange: (event: { currentTarget: { checked: boolean } }) => change(event.currentTarget.checked) }), " " + t(key));
+  const checkbox = (key: string, checked: boolean, change: (value: boolean) => void) => React.createElement("label", { className: "ci-diet-rule" },
+    React.createElement("input", { type: "checkbox", className: "ci-diet-checkbox", checked, disabled: busy,
+      onChange: (event: { currentTarget: { checked: boolean } }) => change(event.currentTarget.checked) }), t(key));
   const ready = finding.ruleId === "CD001" ? ciOnly && replaceSafe
     : finding.ruleId === "CD008" ? temporary && /^\d+$/.test(days) && Number.isSafeInteger(consumerMinDays) && consumerMinDays > 0 : true;
   return React.createElement("section", { className: "ci-diet-review-prepare" },
     React.createElement("h4", { className: "ci-diet-label" }, t("prepare.open")),
-    finding.ruleId === "CD001" ? React.createElement("div", null,
-      React.createElement("div", null, checkbox("prepare.ciOnly", ciOnly, setCiOnly)),
-      React.createElement("div", null, checkbox("prepare.replaceSafe", replaceSafe, setReplaceSafe))) : null,
-    finding.ruleId === "CD008" ? React.createElement("div", null,
-      React.createElement("div", null, checkbox("prepare.temporary", temporary, setTemporary)),
-      React.createElement("label", null, t("prepare.consumerDays") + " ", React.createElement("input", {
-        type: "number", min: 1, step: 1, value: days, disabled: busy,
+    finding.ruleId === "CD001" ? React.createElement("div", { className: "ci-diet-stack-sm" },
+      checkbox("prepare.ciOnly", ciOnly, setCiOnly),
+      checkbox("prepare.replaceSafe", replaceSafe, setReplaceSafe)) : null,
+    finding.ruleId === "CD008" ? React.createElement("div", { className: "ci-diet-stack-sm" },
+      checkbox("prepare.temporary", temporary, setTemporary),
+      React.createElement("label", { className: "ci-diet-review-prepare-days" }, t("prepare.consumerDays"), React.createElement("input", {
+        type: "number", className: "ci-diet-input", min: 1, step: 1, value: days, disabled: busy,
         onChange: (event: { currentTarget: { value: string } }) => setDays(event.currentTarget.value),
       }))) : null,
     React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || !ready,
@@ -526,7 +526,7 @@ function deniedState(state: string): boolean {
 function metaRow(label: string, value: string, key: string): unknown {
   return [
     React.createElement("span", { key: key + "-key", className: "ci-diet-meta-key" }, label),
-    React.createElement("span", { key: key + "-value", className: "ci-diet-review-wrap" }, value),
+    React.createElement("span", { key: key + "-value", className: "ci-diet-meta-value" }, value),
   ];
 }
 
@@ -743,10 +743,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     void load(sessionId, generation);
   }
 
-  const bodyChildren: unknown[] = [
-    React.createElement("h1", { key: "title", className: "ci-diet-title" }, t("page.title")),
-    React.createElement("p", { key: "intro", className: "ci-diet-intro" }, t("page.intro")),
-  ];
+  const bodyChildren: unknown[] = [];
+  let headerNav: unknown = null;
 
   if (feedback !== null && loadedSessionId === sessionId) {
     const isDenied = deniedState(feedback.state);
@@ -754,7 +752,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       "div",
       {
         key: "feedback",
-        className: "ci-diet-review-feedback" + (isDenied ? " is-error" : ""),
+        className: "ci-diet-review-feedback ci-diet-tonal" + (isDenied ? " is-error" : ""),
         role: isDenied ? "alert" : "status",
         "aria-live": "polite",
       },
@@ -803,174 +801,220 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       if (review.pages) void fetchSection(review, section, id);
     };
     const active = screen ?? (review.report ? "overview" : review.plans.length ? "approvals" : review.changes.length ? "results" : "overview");
-    bodyChildren.push(navigation(active, navigate, t));
+    headerNav = navigation(active, navigate, t);
     const journal = { review, query, setQuery, t, busy: busy || refreshing, more, requestButton, perform };
     if (active === "approvals") {
       bodyChildren.push(approvalsView({ ...journal, confirmations, setConfirmations }));
     } else if (active === "results") {
       bodyChildren.push(resultsView({ ...journal, selections, suggestions, setSelections, revertId, setRevertId }));
     } else {
-      if (active === "overview") bodyChildren.push(React.createElement(
-        "div",
-        { key: "meta", className: "ci-diet-meta" },
-        metaRow(t("page.workspace"), review.root, "root"),
-        metaRow(t("page.binding"), review.bindingId ?? t("plan.none"), "binding"),
-        metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
-      ));
-
-      if (active === "overview") {
-        const d = review.diagnosis;
-        const priceVersion = showStatic && review.staticReport ? review.staticPriceVersion : review.priceVersion;
-        const locale = t("currency.locale");
-        const currency = displayCurrency(locale, review.displayCurrency);
-        bodyChildren.push(React.createElement("section", { key: "diagnose", className: "ci-diet-group" },
-          React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || refreshing,
-            onClick: () => void load(sessionId, generationRef.current, { diagnose: true }) },
-            t(review.networkEnabled ? "start.sync" : "start.scan")),
-          d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
-            t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
-          React.createElement("div", { className: "ci-diet-meta" },
-            review.repository ? metaRow(t("start.repo"), review.repository, "repository") : null,
-            metaRow(t("start.usage"), t(review.billingUsage ? "page.on" : "page.off"), "usage"),
-            priceVersion ? metaRow(t("start.pricing"), priceVersion, "price") : null),
-          !showStatic && review.report?.mode === "history" ? React.createElement("div", { className: "ci-diet-review-metrics" },
-            SUMMARY_METRICS.map(key => metricCard(key, review.report?.metrics[key], t, currency))) : null,
-          review.monthlyUsage && !showStatic ? React.createElement("p", { className: "ci-diet-notice" },
-            usageLine(review.monthlyUsage, locale, currency)) : null));
-      }
-      if (active === "overview" && !showStatic && review.bindingId && review.report?.mode === "history") {
-        const locale = t("currency.locale");
-        const currency = displayCurrency(locale, review.displayCurrency);
-        bodyChildren.push(React.createElement("section", { key: "costs", className: "ci-diet-group" },
-          React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-            onClick: () => void load(sessionId, generationRef.current, { costs: true }) }, t("advice.title")),
-          review.costs ? React.createElement("p", { className: "ci-diet-group-desc" }, t("advice.note")) : null,
-          review.costs ? React.createElement("div", { className: "ci-diet-meta" }, ...review.costs.map((row, i) => {
-            const usd = row.microUsd === null ? null : (row.microUsd / 1e6).toFixed(6);
-            const local = usd && convertedUsd(usd.replace(/^-/, ""), currency, locale);
-            return metaRow(t("advice." + row.key), [row.text, usd && usd + " USD",
-              local && (usd?.startsWith("-") ? "−" : "") + local].filter(Boolean).join(" · "), "advice" + i);
-          })) : null,
-          review.costs && currency !== "USD" ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, locale)) : null));
-      }
-      if (active === "overview" && review.bindingId) bodyChildren.push(React.createElement("section", { key: "dashboard", className: "ci-diet-group" },
-        React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
-          onClick: () => void load(sessionId, generationRef.current, { dashboard: true }) }, t("dashboard.title")),
-        ...Object.entries(review.dashboard ?? {}).map(([key,value]) => metaRow(t("dashboard." + key), String(value), key)),
-        ...(review.tasks ?? []).map((item,i) => React.createElement("p", {key:i,className:"ci-diet-review-wrap"}, item))));
-      if (!review.localApplyEnabled) {
-        bodyChildren.push(React.createElement(
-          "div",
-          { key: "apply-hint", className: "ci-diet-review-local-hint", role: "note" },
-          t("page.localApplyHint"),
-        ));
-      }
-
-      if (review.reviewError !== null) bodyChildren.push(React.createElement("p", { key: "review-error", role: "alert" }, review.reviewError));
-      if (active === "candidates" && review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle" },
-        React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing, "aria-pressed": showQuality,
-          onClick: () => {
-            setQuery(emptyQuery);
-            setShowQuality(!showQuality);
-            if (!showQuality) void load(sessionId, generationRef.current, { quality: true });
-          } }, t("review.quality")),
-        showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", null, t("review.qualityMissing")) : null));
-      if (active === "candidates" && showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
-        ...review.qualityRules.map((rule) => React.createElement("section", { key: rule.ruleId, className: "ci-diet-quality" },
-          React.createElement("h3", { className: "ci-diet-label" }, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
-            rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
-          React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
-            React.createElement("li", { key: index }, detail)))))));
-      const currency = displayCurrency(t("currency.locale"), review.displayCurrency);
+      const locale = t("currency.locale");
+      const currency = displayCurrency(locale, review.displayCurrency);
       const report = active === "candidates" && showQuality && review.qualityReport !== null ? review.qualityReport
         : showStatic && review.staticReport !== null ? review.staticReport : review.report;
-      if (report === null) {
-        if (!review.diagnosis || active !== "overview") bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
-      } else {
-        if (active === "candidates" && currency !== "USD" && report.findings.some(f => f.priority?.modeledMicroUsd != null)) {
-          bodyChildren.push(React.createElement("p", { key: "currency", className: "ci-diet-group-desc" },
-            rateNote(currency, t("currency.locale"))));
+      const modeSwitch = report === null
+        ? null
+        : review.staticReport === null || report.mode === "quality"
+          ? React.createElement("span", { className: "ci-diet-inline-meta" }, t("report.mode." + report.mode))
+          : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
+              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
+                onClick: () => { setQuery(emptyQuery); setShowStatic(false); } }, t("report.mode.history")),
+              React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": showStatic,
+                onClick: () => { setQuery(emptyQuery); setShowStatic(true); } }, t("report.mode.static")));
+
+      if (review.reviewError !== null) bodyChildren.push(React.createElement("p", { key: "review-error", className: "ci-diet-error", role: "alert" }, review.reviewError));
+
+      if (active === "overview") {
+        // Core purpose: run analysis/sync, switch report source, and jump straight to candidates.
+        const d = review.diagnosis;
+        const priceVersion = showStatic && review.staticReport ? review.staticPriceVersion : review.priceVersion;
+        const rankedTop = report
+          ? [...report.findings].sort((a, b) => tier(goal, b.ruleId, b.priority) - tier(goal, a.ruleId, a.priority))
+            .find((f) => suppressionStatus(f) !== "active" && f.priority?.score != null)
+          : undefined;
+        const visibleCount = report ? report.findings.filter((f) => suppressionStatus(f) !== "active").length : 0;
+        const parts = report
+          ? overviewSections(report, visibleCount, rankedTop?.title, () => navigate("candidates"), t, currency,
+              report === review.report ? review.monthlyUsage : undefined)
+          : null;
+
+        bodyChildren.push(React.createElement("section", { key: "overview-lead", className: "ci-diet-overview-lead" },
+          React.createElement("div", { className: "ci-diet-action-row" },
+            React.createElement("button", { type: "button", className: "ci-diet-save", disabled: busy || refreshing,
+              onClick: () => void load(sessionId, generationRef.current, { diagnose: true }) },
+              t(review.networkEnabled ? "start.sync" : "start.scan")),
+            modeSwitch),
+          d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
+            t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
+          parts?.lead ?? null));
+
+        // Supporting 1: unified metrics table plus monthly actual usage kept visually distinct.
+        const showUsage = review.monthlyUsage && !showStatic;
+        if (parts || showUsage) {
+          bodyChildren.push(React.createElement("div", { key: "metrics-band", className: "ci-diet-stack-md" },
+            parts?.metrics ?? null,
+            showUsage ? React.createElement("p", { key: "monthly-usage", className: "ci-diet-notice ci-diet-tonal" },
+              usageLine(review.monthlyUsage!, locale, currency)) : null));
         }
-        const ranked = [...report.findings].sort((a,b) => tier(goal,b.ruleId,b.priority) - tier(goal,a.ruleId,a.priority));
-        const candidates = filtered(showHidden ? ranked : ranked.filter(f => suppressionStatus(f) !== "active"),
-          f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
-            search: [f.title, f.id, f.renderedText, f.target?.jobKey, f.decision?.reason].join(" ") }), query, setQuery, t);
-        const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
-        const renderFinding = (finding: ReviewFinding, index: number) => React.createElement(
-              "article",
-              { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
-              React.createElement(
-                "div",
-                { className: "ci-diet-badge" },
+
+        // Supporting 2: coverage gaps and single consolidated context metadata grid.
+        if (report === null && !review.diagnosis) {
+          bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
+        }
+        bodyChildren.push(React.createElement("section", { key: "context", className: "ci-diet-group" },
+          parts?.coverage ?? null,
+          React.createElement("div", { className: "ci-diet-meta", style: parts ? { marginTop: "14px" } : undefined },
+            metaRow(t("page.workspace"), review.root, "root"),
+            review.repository ? metaRow(t("start.repo"), review.repository, "repository") : null,
+            metaRow(t("page.binding"), review.bindingId ?? t("plan.none"), "binding"),
+            metaRow(t("page.localApply"), review.localApplyEnabled ? t("page.on") : t("page.off"), "apply"),
+            metaRow(t("start.usage"), t(review.billingUsage ? "page.on" : "page.off"), "usage"),
+            priceVersion ? metaRow(t("start.pricing"), priceVersion, "price") : null,
+            report ? metaRow(t("report.generated"), report.generatedAt, "generated") : null,
+            report ? metaRow(t("report.id"), report.reportId, "report-id") : null)));
+
+        // Supporting 3: optional on-demand tools grouped in one secondary tonal zone.
+        const showCosts = !showStatic && review.bindingId && review.report?.mode === "history";
+        if (review.bindingId) {
+          bodyChildren.push(React.createElement("section", { key: "tools", className: "ci-diet-tools-zone" },
+            showCosts ? React.createElement("div", { key: "costs", className: "ci-diet-stack-md" },
+              React.createElement("div", { className: "ci-diet-action-row" },
+                React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+                  onClick: () => void load(sessionId, generationRef.current, { costs: true }) }, t("advice.title"))),
+              review.costs ? React.createElement("p", { className: "ci-diet-field-help" }, t("advice.note")) : null,
+              review.costs ? React.createElement("div", { className: "ci-diet-meta" }, ...review.costs.map((row, i) => {
+                const usd = row.microUsd === null ? null : (row.microUsd / 1e6).toFixed(6);
+                const local = usd && convertedUsd(usd.replace(/^-/, ""), currency, locale);
+                return metaRow(t("advice." + row.key), [row.text, usd && usd + " USD",
+                  local && (usd?.startsWith("-") ? "−" : "") + local].filter(Boolean).join(" · "), "advice" + i);
+              })) : null,
+              review.costs && currency !== "USD" ? React.createElement("p", { className: "ci-diet-field-help" }, rateNote(currency, locale)) : null) : null,
+            React.createElement("div", { key: "dashboard", className: "ci-diet-stack-md" },
+              React.createElement("div", { className: "ci-diet-action-row" },
+                React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+                  onClick: () => void load(sessionId, generationRef.current, { dashboard: true }) }, t("dashboard.title"))),
+              review.dashboard && Object.keys(review.dashboard).length > 0
+                ? React.createElement("div", { className: "ci-diet-meta" },
+                    Object.entries(review.dashboard).map(([key, value]) => metaRow(t("dashboard." + key), String(value), key)))
+                : null,
+              (review.tasks ?? []).length > 0
+                ? React.createElement("div", { className: "ci-diet-stack-sm" },
+                    (review.tasks ?? []).map((item, i) => React.createElement("p", { key: i, className: "ci-diet-field-help ci-diet-review-wrap" }, item)))
+                : null)));
+        }
+      } else {
+        if (review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle", className: "ci-diet-stack-sm" },
+          React.createElement("div", { className: "ci-diet-action-row" },
+            React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing, "aria-pressed": showQuality,
+              onClick: () => {
+                setQuery(emptyQuery);
+                setShowQuality(!showQuality);
+                if (!showQuality) void load(sessionId, generationRef.current, { quality: true });
+              } }, t("review.quality"))),
+          showQuality && review.qualityReport === null && !refreshing ? React.createElement("p", { className: "ci-diet-field-help" }, t("review.qualityMissing")) : null));
+        if (showQuality && review.qualityRules.length > 0) bodyChildren.push(React.createElement("section", { key: "quality-counts", className: "ci-diet-group" },
+          ...review.qualityRules.map((rule) => React.createElement("section", { key: rule.ruleId, className: "ci-diet-quality" },
+            React.createElement("h3", { className: "ci-diet-label" }, t("review.qualitySummary", { rule: rule.ruleId, candidates: rule.candidates, decided: rule.decided,
+              rate: rule.falsePositiveRate === null ? t("status.unavailable") : (rule.falsePositiveRate * 100).toFixed(1) + "%" })),
+            React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
+              React.createElement("li", { key: index }, detail)))))));
+
+        if (report === null) {
+          bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
+        } else {
+          if (currency !== "USD" && report.findings.some(f => f.priority?.modeledMicroUsd != null)) {
+            bodyChildren.push(React.createElement("p", { key: "currency", className: "ci-diet-field-help" },
+              rateNote(currency, locale)));
+          }
+          const ranked = [...report.findings].sort((a, b) => tier(goal, b.ruleId, b.priority) - tier(goal, a.ruleId, a.priority));
+          const candidates = filtered(showHidden ? ranked : ranked.filter(f => suppressionStatus(f) !== "active"),
+            f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
+              search: [f.title, f.id, f.renderedText, f.target?.jobKey, f.decision?.reason].join(" ") }), query, setQuery, t);
+          const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
+          const renderFinding = (finding: ReviewFinding, index: number) => React.createElement(
+            "article",
+            { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
+            React.createElement("div", { className: "ci-diet-stack-sm" },
+              React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
+              React.createElement("p", { className: "ci-diet-inline-meta" },
                 React.createElement("span", null, finding.ruleId),
                 React.createElement("span", null, finding.workflowPath),
-              ),
-              React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
-              finding.priority ? React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, priorityText(finding.priority, t, currency)) : null,
-              React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
-              finding.target?.jobKey == null ? null : React.createElement("p", { className: "ci-diet-group-desc" },
-                t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))),
-              finding.decision === null ? null : React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
-              suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-group-desc" }, t("review.suppression." + suppressionStatus(finding))),
-              reviewLinks(finding.lifecycle, t, openLink),
-              review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
-                busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
-              finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy: busy || refreshing,
-                t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
-            );
-        const top = candidates.visible.find(f => f.priority?.score != null);
+                finding.target?.jobKey == null ? null : React.createElement("span", null,
+                  t("prepare.job", { job: finding.target.jobKey }) + (finding.target.stepIndex === null ? "" : " · " + t("prepare.step", { step: finding.target.stepIndex + 1 }))))),
+            finding.priority ? React.createElement("div", { className: "ci-diet-stack-sm" },
+              React.createElement("div", { className: "ci-diet-priority-grid" },
+                priorityRows(finding.priority, t, currency).map(([label, value]) =>
+                  React.createElement("div", { key: label, className: "ci-diet-priority-item" },
+                    React.createElement("span", { className: "ci-diet-priority-key" }, label),
+                    React.createElement("span", { className: "ci-diet-priority-val" }, value)))),
+              finding.priority.blockers.length > 0
+                ? React.createElement("ul", { className: "ci-diet-review-reasons" },
+                    finding.priority.blockers.map((blocker, i) => React.createElement("li", { key: i }, blocker)))
+                : null) : null,
+            React.createElement("p", { className: "ci-diet-review-prose" }, finding.renderedText),
+            finding.decision === null ? null : React.createElement("p", { className: "ci-diet-field-help ci-diet-review-wrap" }, decisionSummary(finding.decision, t)),
+            suppressionStatus(finding) === null ? null : React.createElement("p", { className: "ci-diet-inline-meta" }, t("review.suppression." + suppressionStatus(finding))),
+            reviewLinks(finding.lifecycle, t, openLink),
+            review.reviewError !== null ? null : React.createElement(DecisionForm, { key: finding.decision?.id ?? "new", reportId: report.reportId,
+              busy: busy || refreshing, t, submit: (details: EvaluateRequest) => { void perform("evaluate", finding.id, undefined, details); } }),
+            finding.canPrepare ? React.createElement(PrepareFinding, { finding, reportId: report.reportId, busy: busy || refreshing,
+              t, submit: (details: PrepareRequest) => { void perform("prepare", finding.id, undefined, details); } }) : null,
+          );
 
-        bodyChildren.push(React.createElement(
-          "section",
-          { key: "report", className: "ci-diet-group" },
-          React.createElement(
-            "div",
-            { className: "ci-diet-group-head" },
-            React.createElement("h2", { className: "ci-diet-group-title" }, t("view." + active)),
-            review.staticReport === null || report.mode === "quality" ? React.createElement("p", { className: "ci-diet-group-desc" }, t("report.mode." + report.mode))
-              : React.createElement("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("report.mode.label") },
-                React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": !showStatic,
-                  onClick: () => { setQuery(emptyQuery); setShowStatic(false); } }, t("report.mode.history")),
-                React.createElement("button", { type: "button", className: "ci-diet-discard", "aria-pressed": showStatic,
-                  onClick: () => { setQuery(emptyQuery); setShowStatic(true); } }, t("report.mode.static"))),
-            React.createElement("p", { className: "ci-diet-group-desc" }, t("report.generated") + ": " + report.generatedAt),
-            React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("report.id") + ": " + report.reportId),
-          ),
-          active === "candidates" ? React.createElement("select", { className: "ci-diet-input", value: goal, disabled: busy || refreshing,
-            "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
-              const chosen = parseGoal(e.target.value);
-              setGoal(chosen);
-              if (chosen === "reliability") void load(sessionId, generationRef.current, { reliability: true });
-            } },
-            GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g)))) : null,
-          active === "candidates" && goal === "reliability" ? React.createElement("section",{className:"ci-diet-group"},
-            React.createElement("h3",null,"CD010 · "+t("goal.reliability")),
-            !review.retries ? "ci-diet sync --network" : React.createElement("p",null,"ci-diet report --focus retries"),
-            ...(review.retries ?? []).map((row,i) => React.createElement("p",{key:i,className:"ci-diet-review-wrap"},row)))
-          : active === "candidates" ? candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
-            report.findings.length, renderFinding, t)
-            : overview(report, candidates.visible.length, top?.title, () => navigate("candidates"), t, currency, report === review.report ? review.monthlyUsage : undefined),
-        ));
+          bodyChildren.push(React.createElement(
+            "section",
+            { key: "report", className: "ci-diet-group" },
+            React.createElement(
+              "div",
+              { className: "ci-diet-group-head" },
+              React.createElement("div", { className: "ci-diet-action-row" },
+                modeSwitch,
+                React.createElement("span", { className: "ci-diet-inline-meta" }, t("report.generated") + ": " + report.generatedAt)),
+              React.createElement("p", { className: "ci-diet-inline-meta" }, t("report.id") + ": " + report.reportId),
+            ),
+            React.createElement("div", { className: "ci-diet-goal-row" },
+              React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-goal-select" }, t("view.goal")),
+              React.createElement("select", { id: "ci-diet-goal-select", className: "ci-diet-input", value: goal, disabled: busy || refreshing,
+                "aria-label": t("view.goal"), onChange: (e: { target: { value: string } }) => {
+                  const chosen = parseGoal(e.target.value);
+                  setGoal(chosen);
+                  if (chosen === "reliability") void load(sessionId, generationRef.current, { reliability: true });
+                } },
+                GOALS.map(g => React.createElement("option", { key: g, value: g }, t("goal." + g))))),
+            goal === "reliability" ? React.createElement("section", { className: "ci-diet-group" },
+              React.createElement("h3", { className: "ci-diet-group-title" }, "CD010 · " + t("goal.reliability")),
+              !review.retries
+                ? React.createElement("code", { className: "ci-diet-next-action" }, "ci-diet sync --network")
+                : React.createElement("p", { className: "ci-diet-field-help" }, "ci-diet report --focus retries"),
+              ...(review.retries ?? []).map((row, i) => React.createElement("p", { key: i, className: "ci-diet-group-desc ci-diet-review-wrap" }, row)))
+            : candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
+                report.findings.length, renderFinding, t),
+          ));
+        }
+
+        if (review.pages && review.pages.historyCount > 0 && review.reviewHistory.length === 0) {
+          bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
+            requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
+        }
+        if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("section", { key: "review-history", className: "ci-diet-group" },
+          React.createElement("h2", { className: "ci-diet-group-title" }, t("review.history")),
+          review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
+            { key: decision.id, className: "ci-diet-review-finding" },
+            React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
+            React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
+            reviewLinks(lifecycle, t, openLink))), more("history")));
       }
-
-      if (active === "candidates" && review.pages && review.pages.historyCount > 0 && review.reviewHistory.length === 0) {
-        bodyChildren.push(React.createElement("section", { key: "show-history", className: "ci-diet-group" },
-          requestButton("history", t("review.history") + " (" + review.pages.historyCount + ")")));
-      }
-      if (active === "candidates" && review.reviewHistory.length > 0) bodyChildren.push(React.createElement("section", { key: "review-history", className: "ci-diet-group" },
-        React.createElement("h2", { className: "ci-diet-group-title" }, t("review.history")),
-        review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
-          { key: decision.id, className: "ci-diet-review-finding" },
-          React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
-          React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
-          reviewLinks(lifecycle, t, openLink))), more("history")));
-
     }
   }
 
   return React.createElement(
     "div",
     { className: "ci-diet-page ci-diet-review-page" },
+    React.createElement("header", { className: "ci-diet-review-header" },
+      React.createElement("h1", { className: "ci-diet-title" }, t("page.title")),
+      React.createElement("p", { className: "ci-diet-intro" }, t("page.intro")),
+      headerNav,
+    ),
     React.createElement("div", { className: "ci-diet-body ci-diet-review-body" }, bodyChildren),
     React.createElement(
       "div",

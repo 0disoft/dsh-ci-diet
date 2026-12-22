@@ -25,6 +25,13 @@ function planExpired(expiresAt: string): boolean {
   return Number.isFinite(timestamp) && timestamp <= Date.now();
 }
 
+function planMetaRow(label: string, value: unknown, key: string): unknown {
+  return [
+    React.createElement("span", { key: key + "-key", className: "ci-diet-meta-key" }, label),
+    React.createElement("span", { key: key + "-val", className: "ci-diet-meta-value" }, value),
+  ];
+}
+
 export function approvalsView({ review, query, setQuery, busy, t, more, requestButton, perform, confirmations, setConfirmations }: Panel & {
   confirmations: Record<string, string>; setConfirmations: Setter<Record<string, string>>;
 }) {
@@ -36,7 +43,7 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
           if (plan.deferred) return React.createElement("article",
             { key: plan.id, id: "ci-diet-plan-" + plan.id, className: "ci-diet-review-plan" },
             React.createElement("h3", { className: "ci-diet-group-title" }, plan.ruleId + " · " + plan.workflowPath),
-            React.createElement("p", { className: "ci-diet-group-desc" }, plan.state + " · " + plan.id),
+            React.createElement("p", { className: "ci-diet-inline-meta" }, plan.state + " · " + plan.id),
             requestButton("plan", t("prepare.view"), plan.id));
           const entered = confirmations[plan.id] ?? "";
           const suffix = digestSuffix(plan.digest);
@@ -72,31 +79,34 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
               { className: "ci-diet-review-plan-head" },
               React.createElement("h3", { className: "ci-diet-group-title" }, plan.ruleId + " · " + plan.workflowPath),
               React.createElement(
-                "div",
-                { className: "ci-diet-badge" },
+                "span",
+                { className: "ci-diet-inline-meta" },
                 React.createElement("span", null, t("plan.state") + ": " + plan.state),
                 React.createElement(
                   "span",
-                  { className: "ci-diet-review-badge " + (plan.sourceValid ? "status-complete" : "status-unavailable") },
+                  { className: "ci-diet-review-status " + (plan.sourceValid ? "status-complete" : "status-unavailable") },
                   t(plan.sourceValid ? "plan.sourceValid" : "plan.sourceChanged"),
                 ),
               ),
             ),
-            React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, t("plan.digest") + ": " + plan.digest),
-            React.createElement("p", { className: "ci-diet-group-desc" }, t("plan.expires") + ": " + plan.expiresAt),
-            approvalExpired ? React.createElement("p", { role: "status" }, t("plan.approvalExpired")) : null,
             React.createElement(
               "div",
-              { className: "ci-diet-review-blockers" },
-              React.createElement("span", { className: "ci-diet-label" }, t("plan.blockers")),
-              plan.blockers.length === 0
-                ? React.createElement("span", { className: "ci-diet-group-desc" }, t("plan.none"))
-                : React.createElement(
-                    "ul",
-                    { className: "ci-diet-review-reasons" },
-                    plan.blockers.map((blocker, index) => React.createElement("li", { key: index }, blocker)),
-                  ),
+              { className: "ci-diet-meta" },
+              planMetaRow(t("plan.digest"), plan.digest, "digest"),
+              planMetaRow(t("plan.expires"), plan.expiresAt, "expires"),
+              planMetaRow(
+                t("plan.blockers"),
+                plan.blockers.length === 0
+                  ? t("plan.none")
+                  : React.createElement(
+                      "ul",
+                      { className: "ci-diet-review-reasons" },
+                      plan.blockers.map((blocker, index) => React.createElement("li", { key: index }, blocker)),
+                    ),
+                "blockers",
+              ),
             ),
+            approvalExpired ? React.createElement("p", { className: "ci-diet-error", role: "status" }, t("plan.approvalExpired")) : null,
             React.createElement(
               "pre",
               { className: "ci-diet-review-diff", "aria-label": t("plan.workflow") },
@@ -110,33 +120,37 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
             ),
             React.createElement(
               "div",
-              { className: "ci-diet-review-approve" },
+              { className: "ci-diet-stack-sm" },
               React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-confirm-" + plan.id }, t("plan.confirmLabel")),
-              React.createElement("input", {
-                id: "ci-diet-confirm-" + plan.id,
-                className: "ci-diet-input ci-diet-review-confirm",
-                type: "text",
-                value: entered,
-                maxLength: 12,
-                autoComplete: "off",
-                spellCheck: false,
-                disabled: confirmDisabled,
-                onChange: (event: { target: { value: string } }) => setConfirmations((current) => ({ ...current, [plan.id]: event.target.value })),
-              }),
-              React.createElement("p", { className: "ci-diet-group-desc" }, t("plan.confirmHint")),
+              React.createElement(
+                "div",
+                { className: "ci-diet-review-approve" },
+                React.createElement("input", {
+                  id: "ci-diet-confirm-" + plan.id,
+                  className: "ci-diet-input ci-diet-review-confirm",
+                  type: "text",
+                  value: entered,
+                  maxLength: 12,
+                  autoComplete: "off",
+                  spellCheck: false,
+                  disabled: confirmDisabled,
+                  onChange: (event: { target: { value: string } }) => setConfirmations((current) => ({ ...current, [plan.id]: event.target.value })),
+                }),
+                React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ci-diet-discard",
+                    disabled: approveDisabled,
+                    onClick: () => { void perform("approve", plan.id, entered.trim()); },
+                  },
+                  t("plan.approve"),
+                ),
+              ),
+              React.createElement("p", { className: "ci-diet-field-help" }, t("plan.confirmHint")),
               entered.length > 0 && !digestMatches
                 ? React.createElement("p", { className: "ci-diet-error" }, t("plan.digestMismatch"))
                 : null,
-              React.createElement(
-                "button",
-                {
-                  type: "button",
-                  className: "ci-diet-discard",
-                  disabled: approveDisabled,
-                  onClick: () => { void perform("approve", plan.id, entered.trim()); },
-                },
-                t("plan.approve"),
-              ),
             ),
             React.createElement(
               "div",
@@ -152,7 +166,7 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
                 t("plan.apply"),
               ),
               applyReason !== null && !canApply
-                ? React.createElement("span", { className: "ci-diet-group-desc" }, applyReason)
+                ? React.createElement("span", { className: "ci-diet-field-help" }, applyReason)
                 : null,
             ),
           );
@@ -161,6 +175,9 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
       "section",
       { key: "plans", className: "ci-diet-group" },
       React.createElement("h2", { className: "ci-diet-group-title" }, t("plans.title"), review.pages ? " (" + review.pages.planCount + ")" : null),
+      !review.localApplyEnabled
+        ? React.createElement("p", { className: "ci-diet-review-local-hint ci-diet-tonal", role: "note" }, t("page.localApplyHint"))
+        : null,
       rows.controls, plans, more("plans"),
     );
 }
@@ -178,10 +195,14 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
           const matches = revertId.trim() === change.changeId;
           const suggestion = suggestions[change.changeId];
           return React.createElement(
-            "div",
+            "article",
             { key: change.changeId, id: "ci-diet-change-" + change.changeId, className: "ci-diet-review-change" },
-            React.createElement("span", { className: "ci-diet-label ci-diet-review-wrap" }, change.changeId),
-            React.createElement("span", { className: "ci-diet-group-desc" }, change.workflowPath + " · " + change.state),
+            React.createElement(
+              "div",
+              { className: "ci-diet-stack-sm" },
+              React.createElement("h3", { className: "ci-diet-group-title ci-diet-review-wrap" }, change.changeId),
+              React.createElement("p", { className: "ci-diet-inline-meta" }, change.workflowPath + " · " + change.state),
+            ),
             React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, change.deferred ? requestButton("change", t("measure.title"), change.changeId) : measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
               before: selections[change.changeId]?.before ?? "", after: selections[change.changeId]?.after ?? "",
               busy, networkEnabled: review.networkEnabled, t,
@@ -197,14 +218,18 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
                 void perform("measure", change.changeId, undefined, { beforeRuns, afterRuns, proposalId });
               } })),
             React.createElement(
-              "button",
-              {
-                type: "button",
-                className: "ci-diet-discard ci-diet-review-danger",
-                disabled: busy || !revertAllowed || !matches,
-                onClick: () => { void perform("revert", change.changeId, revertId.trim()); },
-              },
-              t("revert.action"),
+              "div",
+              { className: "ci-diet-action-row" },
+              React.createElement(
+                "button",
+                {
+                  type: "button",
+                  className: "ci-diet-discard ci-diet-review-danger",
+                  disabled: busy || !revertAllowed || !matches,
+                  onClick: () => { void perform("revert", change.changeId, revertId.trim()); },
+                },
+                t("revert.action"),
+              ),
             ),
           );
         });
@@ -214,21 +239,25 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
       { key: "changes", className: "ci-diet-group" },
       React.createElement("h2", { className: "ci-diet-group-title" }, t("changes.title"), review.pages ? " (" + review.pages.changeCount + ")" : null),
       rows.controls, changes, more("changes"),
-      React.createElement("h3", { className: "ci-diet-review-subhead" }, t("revert.title")),
-      React.createElement("p", { className: "ci-diet-group-desc" }, t("revert.hint")),
-      React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-revert-id" }, t("revert.input")),
-      React.createElement("input", {
-        id: "ci-diet-revert-id",
-        className: "ci-diet-input ci-diet-review-confirm",
-        type: "text",
-        value: revertId,
-        autoComplete: "off",
-        spellCheck: false,
-        disabled: busy,
-        onChange: (event: { target: { value: string } }) => setRevertId(event.target.value),
-      }),
-      revertId.trim().length > 0 && !matchingChange
-        ? React.createElement("p", { className: "ci-diet-error" }, t("revert.mismatch"))
-        : null,
+      React.createElement(
+        "section",
+        { className: "ci-diet-revert-zone" },
+        React.createElement("h3", { className: "ci-diet-group-title" }, t("revert.title")),
+        React.createElement("p", { className: "ci-diet-group-desc" }, t("revert.hint")),
+        React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-revert-id" }, t("revert.input")),
+        React.createElement("input", {
+          id: "ci-diet-revert-id",
+          className: "ci-diet-input ci-diet-review-confirm",
+          type: "text",
+          value: revertId,
+          autoComplete: "off",
+          spellCheck: false,
+          disabled: busy,
+          onChange: (event: { target: { value: string } }) => setRevertId(event.target.value),
+        }),
+        revertId.trim().length > 0 && !matchingChange
+          ? React.createElement("p", { className: "ci-diet-error" }, t("revert.mismatch"))
+          : null,
+      ),
     );
 }

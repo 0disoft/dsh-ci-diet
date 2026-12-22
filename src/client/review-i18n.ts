@@ -98,7 +98,7 @@ const EN = {
 
   nav: "CI Diet review",
   "page.title": "Reports and changes",
-  "page.intro": "Review the latest report and approve each plan separately. Approval and local apply are separate steps.",
+  "page.intro": "Review the report, approve each plan, then apply locally.",
   "page.loading": "Loading the latest report…",
   "page.refreshing": "Refreshing…",
   "view.overview": "Overview",
@@ -379,7 +379,7 @@ const KO: Record<ReviewMessageKey, string> = {
 
   nav: "CI Diet 검토",
   "page.title": "리포트와 변경",
-  "page.intro": "최신 리포트를 확인하고 계획을 하나씩 승인하세요. 승인과 로컬 적용은 따로 실행됩니다.",
+  "page.intro": "리포트를 확인한 뒤 계획을 승인하고 로컬에 따로 적용합니다.",
   "page.loading": "최신 리포트를 불러오는 중…",
   "page.refreshing": "새로고침 중…",
   "view.overview": "개요",
@@ -658,7 +658,7 @@ const ZH: Record<ReviewMessageKey, string> = {
 
   nav: "CI Diet 审查",
   "page.title": "报告与变更",
-  "page.intro": "查看最新报告，并逐个批准计划。批准和本地应用是两个独立步骤。",
+  "page.intro": "查看报告后逐个批准计划，再单独应用到本地。",
   "page.loading": "正在加载最新报告…",
   "page.refreshing": "正在刷新…",
   "view.overview": "概览",
@@ -937,7 +937,7 @@ const HI: Record<ReviewMessageKey, string> = {
 
   nav: "CI Diet समीक्षा",
   "page.title": "रिपोर्ट और बदलाव",
-  "page.intro": "नवीनतम रिपोर्ट देखें और हर योजना को अलग से स्वीकृत करें। स्वीकृति और स्थानीय लागू करना अलग चरण हैं।",
+  "page.intro": "रिपोर्ट देखें, हर योजना को स्वीकृत करें, फिर अलग से स्थानीय रूप से लागू करें।",
   "page.loading": "नवीनतम रिपोर्ट लोड हो रही है…",
   "page.refreshing": "रीफ़्रेश हो रहा है…",
   "view.overview": "अवलोकन",
@@ -1216,7 +1216,7 @@ const ES: Record<ReviewMessageKey, string> = {
 
   nav: "Revisión de CI Diet",
   "page.title": "Informes y cambios",
-  "page.intro": "Revisa el último informe y aprueba cada plan por separado. La aprobación y la aplicación local son pasos distintos.",
+  "page.intro": "Revisa el informe, aprueba cada plan y aplícalo localmente aparte.",
   "page.loading": "Cargando el último informe…",
   "page.refreshing": "Actualizando…",
   "view.overview": "Resumen",
@@ -1495,7 +1495,7 @@ const FR: Record<ReviewMessageKey, string> = {
 
   nav: "Revue CI Diet",
   "page.title": "Rapports et modifications",
-  "page.intro": "Consultez le dernier rapport et approuvez chaque plan séparément. L’approbation et l’application locale sont deux étapes distinctes.",
+  "page.intro": "Consultez le rapport, approuvez chaque plan, puis appliquez-le localement à part.",
   "page.loading": "Chargement du dernier rapport…",
   "page.refreshing": "Actualisation…",
   "view.overview": "Vue d’ensemble",

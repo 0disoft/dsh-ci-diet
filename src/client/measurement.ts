@@ -209,34 +209,35 @@ function scenarioView(scenario: Scenario, t: Translate): unknown {
   return h("div", { key: "scenario", className: "ci-diet-group-desc" },
     scenario.nodes?.length ? h("svg",{role:"img","aria-label":t("measure.criticalJobs"),viewBox:"0 0 440 "+(scenario.nodes.length*30+24),
       style:{width:"100%",maxWidth:"600px"}},
-      h("text",{x:260,y:13,fontSize:11,fill:"currentColor"},t("measure.before")+"   /   "+t("measure.after")),
+      h("text",{x:260,y:13,fontSize:11,className:"ci-diet-chart-text"},t("measure.before")+"   /   "+t("measure.after")),
       ...scenario.nodes.map((node,i) => h("g",{key:node.key,transform:"translate(0,"+(i*30+33)+")"},
         ...node.needs.map(parent => {
           const j = scenario.nodes!.findIndex(n => n.key===parent);
-          return j<0 ? null : h("path",{key:parent,d:"M 76 "+((j-i)*30)+" Q "+Math.max(0,65-8*(i-j))+" "+((j-i)*15)+" 76 0",stroke:"currentColor",opacity:0.55,fill:"none"});
+          return j<0 ? null : h("path",{key:parent,d:"M 76 "+((j-i)*30)+" Q "+Math.max(0,65-8*(i-j))+" "+((j-i)*15)+" 76 0",className:"ci-diet-chart-line"});
         }),
-        h("circle",{cx:76,cy:0,r:4,fill:"currentColor"}),
+        h("circle",{cx:76,cy:0,r:4,className:"ci-diet-chart-text"}),
         h("title",null,node.key+" ← "+node.needs.join(", ")),
-        h("text",{x:86,y:4,fontSize:11,fill:"currentColor"},node.key.slice(0,24)),
-        ...[node.before,node.after].map((on,j)=>h("rect",{key:j,x:260+j*75,y:-7,width:55,height:14,rx:3,fill:on?(j?"#0f9982":"#487fcb"):"none",stroke:"currentColor",strokeWidth:0.6}))
+        h("text",{x:86,y:4,fontSize:11,className:"ci-diet-chart-text"},node.key.slice(0,24)),
+        ...[node.before,node.after].map((on,j)=>h("rect",{key:j,x:260+j*75,y:-7,width:55,height:14,rx:3,className:on?(j?"ci-diet-chart-after":"ci-diet-chart-before"):"ci-diet-chart-outline"}))
       ))) : null,
     h("svg", {role:"img", "aria-label":t("measure.scenario"),viewBox:"0 0 360 68",style:{width:"100%",maxWidth:"540px"}},
       ...[scenario.baselineSeconds,scenario.scenarioSeconds].map((seconds,i) => h("g",{key:i},
-        h("text",{x:0,y:18+i*32,fill:"currentColor",fontSize:11},t(i ? "measure.after" : "measure.before")),
-        h("rect",{x:88,y:5+i*32,height:17,rx:3,width:205*seconds/Math.max(1,scenario.baselineSeconds,scenario.scenarioSeconds),fill:i ? "#0f9982" : "#487fcb"}),
-        h("text",{x:300,y:18+i*32,fill:"currentColor",fontSize:11},seconds.toFixed(1)+" s")))),
-    h("strong", null, t("measure.scenario") + " · " + scenario.baselineSeconds.toFixed(1) + " s → " + scenario.scenarioSeconds.toFixed(1) + " s"),
-    h("p", null, t("measure.scenarioDelta") + " " + scenario.reductionSeconds.toFixed(1) + " s · "
-      + t(scenario.pathChanged ? "measure.pathChanged" : "measure.pathUnchanged")
-      + " · " + t("measure.timingSamples") + " " + scenario.beforeSamples + "/" + scenario.afterSamples),
-    h("p", null, t("measure.criticalJobs") + " · " + names(scenario.baselineJobs, scenario.baselineJobCount)
-      + (scenario.pathChanged ? " → " + names(scenario.scenarioJobs, scenario.scenarioJobCount) : "")));
+        h("text",{x:0,y:18+i*32,className:"ci-diet-chart-text",fontSize:11},t(i ? "measure.after" : "measure.before")),
+        h("rect",{x:88,y:5+i*32,height:17,rx:3,width:205*seconds/Math.max(1,scenario.baselineSeconds,scenario.scenarioSeconds),className:i ? "ci-diet-chart-after" : "ci-diet-chart-before"}),
+        h("text",{x:300,y:18+i*32,className:"ci-diet-chart-text",fontSize:11},seconds.toFixed(1)+" s")))),
+    h("div", { className: "ci-diet-stack-sm" },
+      h("strong", null, t("measure.scenario") + " · " + scenario.baselineSeconds.toFixed(1) + " s → " + scenario.scenarioSeconds.toFixed(1) + " s"),
+      h("p", null, t("measure.scenarioDelta") + " " + scenario.reductionSeconds.toFixed(1) + " s · "
+        + t(scenario.pathChanged ? "measure.pathChanged" : "measure.pathUnchanged")
+        + " · " + t("measure.timingSamples") + " " + scenario.beforeSamples + "/" + scenario.afterSamples),
+      h("p", null, t("measure.criticalJobs") + " · " + names(scenario.baselineJobs, scenario.baselineJobCount)
+        + (scenario.pathChanged ? " → " + names(scenario.scenarioJobs, scenario.scenarioJobCount) : ""))));
 }
 
 function transitionView(transition: TransitionDisplay, t: Translate, key: string): unknown {
-  return React.createElement("p", { key, className: "ci-diet-group-desc" },
-    t("measure.transition") + " · " + transition.lastBefore.createdAt + " → " + transition.firstAfter.createdAt
-      + " · " + t("measure.historyThrough") + " " + transition.historyThrough);
+  return React.createElement("div", { key, className: "ci-diet-stack-sm ci-diet-field-help" },
+    React.createElement("p", { className: "ci-diet-group-desc" }, t("measure.transition") + " · " + transition.lastBefore.createdAt + " → " + transition.firstAfter.createdAt),
+    React.createElement("p", { className: "ci-diet-field-help" }, t("measure.historyThrough") + " " + transition.historyThrough));
 }
 
 /** Sample order is user-selected, never presented as a causal time series. */
@@ -282,10 +283,10 @@ export function measurementView(props: {
     if (confidence) {
       const interval = confidence.medianReductionInterval;
       const rate = confidence.environmentMatchRate;
-      details.push(h("p", { key: "confidence", className: "ci-diet-group-desc" },
-        t("measure.match") + " " + (rate === null ? "—" : (100 * rate).toFixed(1) + "%") + " · "
-        + t("measure.interval") + " " + (interval === null ? t("measure.hold." + confidence.reason)
-          : "[" + interval.lowerSeconds.toFixed(1) + ", " + interval.upperSeconds.toFixed(1) + "] s")));
+      details.push(h("div", { key: "confidence", className: "ci-diet-stack-sm" },
+        h("p", { className: "ci-diet-group-desc" }, t("measure.match") + " " + (rate === null ? "—" : (100 * rate).toFixed(1) + "%")),
+        h("p", { className: "ci-diet-group-desc" }, t("measure.interval") + " " + (interval === null ? t("measure.hold." + confidence.reason)
+          : "[" + interval.lowerSeconds.toFixed(1) + ", " + interval.upperSeconds.toFixed(1) + "] s"))));
     }
     const rows: ComparisonRow[] = [];
     const compare = (key: string, format: (summary: SampleSummary) => string) =>
@@ -312,10 +313,11 @@ export function measurementView(props: {
     const max = Math.max(1, ...series.flatMap((s) => s.points.map((p) => p.seconds)));
     if (effect.comparable) details.push(h("svg", { key: "chart", viewBox: "0 0 320 90", role: "img", "aria-label": t("measure.samples"),
       style: { width: "100%", maxWidth: "480px", height: "100px" } }, h("title", null, t("measure.samples")),
-      ...series.map(({ phase, points }) => h("g", { key: phase, opacity: phase === "before" ? 0.45 : 1 },
+      ...series.map(({ phase, points }) => h("g", { key: phase },
         h("polyline", { points: points.map((p, i) => (10 + i * 300 / Math.max(1, points.length - 1)) + "," + (80 - p.seconds / max * 70)).join(" "),
-          fill: "none", stroke: "currentColor", strokeWidth: 2, strokeDasharray: phase === "before" ? "4 3" : undefined }),
-        ...points.map((p, i) => h("circle", { key: p.id, cx: 10 + i * 300 / Math.max(1, points.length - 1), cy: 80 - p.seconds / max * 70, r: 3, fill: "currentColor" },
+          className: phase === "before" ? "ci-diet-chart-series-before" : "ci-diet-chart-series-after" }),
+        ...points.map((p, i) => h("circle", { key: p.id, cx: 10 + i * 300 / Math.max(1, points.length - 1), cy: 80 - p.seconds / max * 70, r: 3,
+          className: phase === "before" ? "ci-diet-chart-before" : "ci-diet-chart-after" },
           h("title", null, t("measure." + phase) + " #" + p.id + ": " + p.seconds + " s")))))));
     details.push(h("p", { key: "samples", className: "ci-diet-group-desc" }, t("measure.samples") + " · "
       + series.map((s) => t("measure." + s.phase) + ": " + s.points.map((p) => "#" + p.id + " " + p.seconds + " s").join(", ")).join(" / ")));

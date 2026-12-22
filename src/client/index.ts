@@ -165,7 +165,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
 
   if (snapshot.status === "loading") return React.createElement("div", { className: "ci-diet-notice" }, t("page.loading"));
   if (snapshot.status === "unavailable" || form === undefined) return React.createElement("div", { className: "ci-diet-notice", role: "alert" },
-    React.createElement("h2", null, t("connection.title")),
+    React.createElement("h2", { className: "ci-diet-group-title" }, t("connection.title")),
     React.createElement("p", null, t(snapshot.issue === undefined ? "page.unavailable" : "connection." + snapshot.issue, { ids: snapshot.entryIds?.join(", ") ?? "" })),
     form?.retry === undefined ? null : React.createElement("button", { type: "button", className: "ci-diet-discard", onClick: () => form.retry!() }, t("connection.retry")),
   );
@@ -226,7 +226,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
             });
       return React.createElement(
         "div",
-        { key: field.key, className: "ci-diet-row" },
+        { key: field.key, className: field.kind === "rules" ? "ci-diet-row ci-diet-row-stacked" : "ci-diet-row" },
         React.createElement(
           "div",
           { className: "ci-diet-row-text" },
@@ -234,11 +234,11 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
           field.kind === "switch"
             ? React.createElement("p", { className: "ci-diet-field-help" }, t("help." + field.key)) : null,
           resets.includes(field.key)
-            ? React.createElement("span", { className: "ci-diet-badge" }, t("page.resetPending")) : null,
+            ? React.createElement("span", { className: "ci-diet-inline-meta" }, t("page.resetPending")) : null,
           overridden && !resets.includes(field.key)
             ? React.createElement(
                 "span",
-                { className: "ci-diet-badge" },
+                { className: "ci-diet-inline-meta" },
                 t("page.overridden"),
                 " · ",
                 React.createElement(
@@ -258,6 +258,8 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         control,
       );
     });
+    const billingPrimaryRows = group === "billing" ? rows.filter((_, i) => fields[i]?.kind !== "number") : [];
+    const currencyRowIndex = group === "billing" ? fields.findIndex((field) => field.kind === "currency") : -1;
     return React.createElement(
       "section",
       { key: group, className: "ci-diet-group", role: "tabpanel", id: "ci-diet-panel-" + group,
@@ -269,12 +271,15 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("h3", { className: "ci-diet-group-title" }, t("group." + group + ".title")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
-      group === "billing" ? React.createElement("p", { className: "ci-diet-notice", role: "status" }, t("billing.auto"),
+      group === "billing" ? React.createElement("p", { className: "ci-diet-notice ci-diet-tonal", role: "status" }, t("billing.auto"),
         billingReady ? React.createElement("span", { className: "ci-diet-ready" }, t("billing.ready")) : null) : null,
-      group === "billing" ? rows.filter((_, i) => fields[i]?.kind !== "number") : null,
-      group === "billing" && note ? React.createElement("p", { className: "ci-diet-group-desc" }, note) : null,
+      group === "billing" ? billingPrimaryRows.flatMap((row, i) =>
+        i === currencyRowIndex && note
+          ? [row, React.createElement("p", { key: "rate-note", className: "ci-diet-settings-rate-note" }, note)]
+          : [row],
+      ) : null,
       group === "billing" ? React.createElement("section", { className: "ci-diet-account" },
-        React.createElement("h4", { className: "ci-diet-label" }, t("billing.advanced")),
+        React.createElement("h4", null, t("billing.advanced")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
         rows.filter((_, i) => fields[i]?.kind === "number"),
       ) : rows,
@@ -294,39 +299,39 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
           onClick: () => setShowHelp((current) => !current),
         }, t("page.help")),
       ),
-    ),
-    React.createElement("div", { className: "ci-diet-tabs", role: "tablist", "aria-label": t("page.tabLabel") },
-      ...SETTINGS_GROUPS.map((group, index) => {
-        const count = SETTINGS_FIELDS.filter((field) => field.group === group && changedKeys.has(field.key)).length;
-        return React.createElement("button", {
-          type: "button", role: "tab", className: "ci-diet-tab", id: "ci-diet-tab-" + group,
-          "aria-controls": "ci-diet-panel-" + group, "aria-selected": activeGroup === group,
-          tabIndex: activeGroup === group ? 0 : -1,
-          onClick: () => setActiveGroup(group),
-          onKeyDown: (event: { key: string; preventDefault(): void; currentTarget: {
-            parentElement: { querySelectorAll(selector: string): { [index: number]: { focus(): void } } } | null;
-          } }) => {
-            const next = event.key === "Home" ? 0 : event.key === "End" ? SETTINGS_GROUPS.length - 1
-              : event.key === "ArrowRight" ? (index + 1) % SETTINGS_GROUPS.length
-              : event.key === "ArrowLeft" ? (index + SETTINGS_GROUPS.length - 1) % SETTINGS_GROUPS.length : null;
-            if (next === null) return;
-            event.preventDefault();
-            setActiveGroup(SETTINGS_GROUPS[next]!);
-            event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next]?.focus();
-          },
-        }, t("tab." + group), count > 0 ? React.createElement("span", { className: "ci-diet-tab-count" }, count) : null);
-      }),
+      React.createElement("div", { className: "ci-diet-tabs", role: "tablist", "aria-label": t("page.tabLabel") },
+        ...SETTINGS_GROUPS.map((group, index) => {
+          const count = SETTINGS_FIELDS.filter((field) => field.group === group && changedKeys.has(field.key)).length;
+          return React.createElement("button", {
+            type: "button", role: "tab", className: "ci-diet-tab", id: "ci-diet-tab-" + group,
+            "aria-controls": "ci-diet-panel-" + group, "aria-selected": activeGroup === group,
+            tabIndex: activeGroup === group ? 0 : -1,
+            onClick: () => setActiveGroup(group),
+            onKeyDown: (event: { key: string; preventDefault(): void; currentTarget: {
+              parentElement: { querySelectorAll(selector: string): { [index: number]: { focus(): void } } } | null;
+            } }) => {
+              const next = event.key === "Home" ? 0 : event.key === "End" ? SETTINGS_GROUPS.length - 1
+                : event.key === "ArrowRight" ? (index + 1) % SETTINGS_GROUPS.length
+                : event.key === "ArrowLeft" ? (index + SETTINGS_GROUPS.length - 1) % SETTINGS_GROUPS.length : null;
+              if (next === null) return;
+              event.preventDefault();
+              setActiveGroup(SETTINGS_GROUPS[next]!);
+              event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next]?.focus();
+            },
+          }, t("tab." + group), count > 0 ? React.createElement("span", { className: "ci-diet-tab-count" }, count) : null);
+        }),
+      ),
     ),
     React.createElement(
       "div",
       { key: activeGroup, className: "ci-diet-body" },
-      showHelp ? React.createElement("div", { className: "ci-diet-meta", id: "ci-diet-settings-help" },
+      showHelp ? React.createElement("div", { className: "ci-diet-meta ci-diet-tonal", id: "ci-diet-settings-help" },
         React.createElement("div", { className: "ci-diet-meta-key" }, t("page.scopeLabel")),
-        React.createElement("div", null, t("page.scope")),
+        React.createElement("div", { className: "ci-diet-meta-value" }, t("page.scope")),
         React.createElement("div", { className: "ci-diet-meta-key" }, t("page.appliesLabel")),
-        React.createElement("div", null, t("page.applies")),
+        React.createElement("div", { className: "ci-diet-meta-value" }, t("page.applies")),
       ) : null,
-      readOnly ? React.createElement("div", { className: "ci-diet-notice" }, t("page.readOnly")) : null,
+      readOnly ? React.createElement("div", { className: "ci-diet-notice ci-diet-tonal" }, t("page.readOnly")) : null,
       ...body,
     ),
     React.createElement(
@@ -340,10 +345,10 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         onClick: () => { setDraft({}); setResets([]); setErrors({}); setSaved(false); setFailed(false); setConflict(false); setPinnedRevision(null); },
       }, t("page.discard")),
       changedKeys.size > 0 ? React.createElement("span", { className: "ci-diet-change-count" }, t("page.changes", { count: changedKeys.size })) : null,
-      React.createElement("span", { className: "ci-diet-apply-note" }, t("page.applies")),
       Object.keys(errors).length > 0 ? React.createElement("span", { className: "ci-diet-status", role: "alert" }, t("page.validationFailed")) : null,
       failed ? React.createElement("span", { className: "ci-diet-status", role: "alert" }, t(conflict ? "page.conflict" : "page.saveFailed")) : null,
       !failed && saved ? React.createElement("span", { className: "ci-diet-status", role: "status" }, t("page.saved")) : null,
+      React.createElement("span", { className: "ci-diet-apply-note" }, t("page.applies")),
     ),
   );
 }

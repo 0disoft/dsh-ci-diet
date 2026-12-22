@@ -8,8 +8,8 @@ export const emptyQuery = { rule: "", state: "", workflow: "", search: "" };
 type Query = typeof emptyQuery;
 
 export function navigation(screen: Screen, select: (view: Screen) => void, t: Translate) {
-  return React.createElement("nav", { key: "screens", className: "ci-diet-report-modes", "aria-label": t("page.title") },
-    screens.map(view => React.createElement("button", { key: view, type: "button", className: "ci-diet-discard",
+  return React.createElement("nav", { key: "screens", className: "ci-diet-tabs", "aria-label": t("page.title") },
+    screens.map(view => React.createElement("button", { key: view, type: "button", className: "ci-diet-tab",
       "aria-pressed": screen === view, onClick: () => select(view) }, t("view." + view))));
 }
 
@@ -31,7 +31,7 @@ export function filtered<T>(items: readonly T[], fields: (item: T) => Query, que
       return React.createElement("select", props(key), React.createElement("option", { value: "" }, t("view." + key)),
         options.map(value => React.createElement("option", { key: value, value }, value)));
     }),
-    React.createElement("span", { className: "ci-diet-group-desc", role: "status" },
+    React.createElement("span", { className: "ci-diet-inline-meta", role: "status" },
       t("view.loaded") + " · " + visible.length + " / " + rows.length));
   return { visible, controls };
 }
@@ -50,17 +50,26 @@ export interface Priority {
   blockers: string[];
 }
 
+export function priorityRows(p: Priority, t: Translate, currency: Currency = "USD"): [string, string][] {
+  const rows: [string, string][] = [];
+  if (p.score !== null) rows.push([t("view.score"), p.score.toFixed(1)]);
+  rows.push([t("view.seconds"), String(p.seconds ?? "—")]);
+  rows.push([t("view.runs"), String(p.runs ?? "—")]);
+  rows.push([t("view.evidence"), p.evidenceLevel + "/" + p.level]);
+  rows.push([t("view.risk"), p.risk]);
+  rows.push([t("view.patch"), p.patchability]);
+  if (p.modeledMicroUsd != null) {
+    const usd = (p.modeledMicroUsd / 1e6).toFixed(6);
+    const local = convertedUsd(usd, currency, t("currency.locale"));
+    rows.push([t("metric.listPriceUsd"), (p.modeledMicroUsd / 1e6) + " USD" + (local ? " · " + local : "")]);
+  }
+  if (p.sharedRuns?.length) rows.push([t("view.shared"), p.sharedRuns.join(", ")]);
+  return rows;
+}
+
 export function priorityText(p: Priority, t: Translate, currency: Currency = "USD") {
   return [
-    p.score === null ? null : t("view.score") + " " + p.score.toFixed(1),
-    t("view.seconds") + " " + (p.seconds ?? "—"),
-    t("view.runs") + " " + (p.runs ?? "—"),
-    t("view.evidence") + " " + p.evidenceLevel + "/" + p.level,
-    t("view.risk") + " " + p.risk,
-    t("view.patch") + " " + p.patchability,
-    p.modeledMicroUsd == null ? null : t("metric.listPriceUsd") + " " + p.modeledMicroUsd / 1e6 + " USD",
-    p.modeledMicroUsd == null ? null : convertedUsd((p.modeledMicroUsd / 1e6).toFixed(6), currency, t("currency.locale")),
-    p.sharedRuns?.length ? t("view.shared") + " " + p.sharedRuns.join(", ") : null,
+    ...priorityRows(p, t, currency).map(([label, value]) => label + " " + value),
     ...p.blockers,
   ].filter(Boolean).join(" · ");
 }

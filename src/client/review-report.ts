@@ -54,70 +54,117 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
   return "status.unavailable";
 }
 
-export function metricCard(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
+function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
   const statusKey = metricStatusKey(metric);
   const local = metricKey.endsWith("Usd") && metric?.status === "known"
     ? convertedUsd(String(metric.value), currency, t("currency.locale")) : "";
   const category = Object.entries(RUNNER_COST).find(([, basis]) => basis === metric?.basis)?.[0];
   return React.createElement(
-    "div",
-    { key: metricKey, className: "ci-diet-review-metric" },
+    "tr",
+    { key: metricKey },
+    React.createElement("th", { scope: "row" }, t("metric." + metricKey)),
     React.createElement(
-      "div",
-      { className: "ci-diet-review-metric-head" },
-      React.createElement("span", { className: "ci-diet-label" }, t("metric." + metricKey)),
-      React.createElement("span", { className: "ci-diet-review-badge status-" + (metric?.status ?? "unknown") }, t(statusKey)),
+      "td",
+      null,
+      React.createElement("span", { className: "ci-diet-metric-val" }, metricValue(metric, metricKey, t)),
+      local ? React.createElement("span", { className: "ci-diet-metric-local" }, local) : null,
     ),
-    React.createElement("div", { className: "ci-diet-review-metric-value" }, metricValue(metric, metricKey, t)),
-    local ? React.createElement("div", { className: "ci-diet-label" }, local) : null,
     React.createElement(
-      "div",
-      { className: "ci-diet-review-metric-detail" },
-      React.createElement("span", null, t("metric.basis") + ": " + (category ? t("cost." + category) : metric?.basis || t("metric.none"))),
-      category || metric?.reason === "BILLING_ESTIMATE_UNCONFIGURED" ? null : React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
+      "td",
+      null,
+      React.createElement(
+        "div",
+        { className: "ci-diet-metric-note" },
+        React.createElement("span", { className: "ci-diet-review-status status-" + (metric?.status ?? "unknown") }, t(statusKey)),
+        React.createElement("span", null, t("metric.basis") + ": " + (category ? t("cost." + category) : metric?.basis || t("metric.none"))),
+        category || metric?.reason === "BILLING_ESTIMATE_UNCONFIGURED"
+          ? null
+          : React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
+      ),
     ),
   );
 }
 
-export function overview(report: ReviewReport, count: number, top: string | undefined, onCandidates: () => void, t: Translate, currency: Currency, usage?: MonthlyUsage) {
+export function overviewSections(
+  report: ReviewReport,
+  count: number,
+  top: string | undefined,
+  onCandidates: () => void,
+  t: Translate,
+  currency: Currency,
+  usage?: MonthlyUsage,
+) {
   const gaps = COVERAGE_KEYS
     .map((key) => ({ key, dimension: report.coverage[key] }))
     .filter((entry) => entry.dimension.status !== "complete");
-  const coverage = gaps.length === 0
-    ? React.createElement("p", { className: "ci-diet-group-desc" }, t("coverage.complete"))
-    : gaps.map(({ key, dimension }) => React.createElement(
-        "div",
-        { key, className: "ci-diet-review-gap" },
-        React.createElement(
-          "div",
-          { className: "ci-diet-review-gap-head" },
-          React.createElement("span", { className: "ci-diet-label" }, t("coverage." + key)),
-          React.createElement("span", { className: "ci-diet-review-badge" }, t(coverageStatusKey(dimension.status))),
-        ),
-        dimension.reasons.length === 0
-          ? React.createElement("span", { className: "ci-diet-group-desc" }, t("coverage.noReason"))
-          : React.createElement(
-              "ul",
-              { className: "ci-diet-review-reasons" },
-              dimension.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
-            ),
-      ));
-  return React.createElement("div", { className: "ci-diet-overview" },
-    React.createElement("button", { type: "button", className: "ci-diet-discard", onClick: onCandidates },
-      t("view.candidates") + " · " + count),
-    top ? React.createElement("p", { className: "ci-diet-group-desc" }, t("view.ranked") + " · " + top) : null,
-    React.createElement("h3", { className: "ci-diet-review-subhead" }, t("coverage.title")),
-    coverage,
-    React.createElement("code", null, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
-    React.createElement("h3", { className: "ci-diet-review-subhead" }, t("metrics.title")),
-    currency !== "USD" && (usage?.status === "available" || METRIC_KEYS.some(key => key.endsWith("Usd") && report.metrics[key]?.status === "known"))
-      ? React.createElement("p", { className: "ci-diet-group-desc" }, rateNote(currency, t("currency.locale"))) : null,
+  const orderedKeys = report.mode === "history"
+    ? [...SUMMARY_METRICS, ...METRIC_KEYS.filter((key) => !SUMMARY_METRICS.includes(key))]
+    : [...METRIC_KEYS];
+  const hasConverted = currency !== "USD"
+    && (usage?.status === "available" || METRIC_KEYS.some((key) => key.endsWith("Usd") && report.metrics[key]?.status === "known"));
+
+  const lead = React.createElement(
+    "div",
+    { className: "ci-diet-stack-md", key: "report-lead" },
     React.createElement(
       "div",
-      { className: "ci-diet-review-metrics" },
-      METRIC_KEYS.filter(key => report.mode !== "history" || !SUMMARY_METRICS.includes(key)).map((key) => metricCard(key, report.metrics[key], t, currency)),
+      { className: "ci-diet-action-row" },
+      React.createElement("button", { type: "button", className: "ci-diet-discard", onClick: onCandidates },
+        t("view.candidates") + " · " + count),
+      top ? React.createElement("span", { className: "ci-diet-group-desc" }, t("view.ranked") + " · " + top) : null,
+    ),
+    React.createElement("code", { className: "ci-diet-next-action" }, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
+  );
+
+  const metrics = React.createElement(
+    "section",
+    { className: "ci-diet-group", key: "metrics" },
+    React.createElement("h2", { className: "ci-diet-group-title" }, t("metrics.title")),
+    hasConverted ? React.createElement("p", { className: "ci-diet-field-help" }, rateNote(currency, t("currency.locale"))) : null,
+    React.createElement(
+      "table",
+      { className: "ci-diet-comparison ci-diet-metrics-table" },
+      React.createElement(
+        "thead",
+        null,
+        React.createElement(
+          "tr",
+          null,
+          React.createElement("th", { scope: "col", "aria-label": t("metrics.title") }, ""),
+          React.createElement("th", { scope: "col" }, t("report.mode." + report.mode)),
+          React.createElement("th", { scope: "col" }, t("metric.basis")),
+        ),
+      ),
+      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency))),
     ),
   );
+
+  const coverage = React.createElement(
+    "div",
+    { className: "ci-diet-stack-sm", key: "coverage" },
+    React.createElement("h2", { className: "ci-diet-group-title" }, t("coverage.title")),
+    gaps.length === 0
+      ? React.createElement("p", { className: "ci-diet-group-desc" }, t("coverage.complete"))
+      : gaps.map(({ key, dimension }) => React.createElement(
+          "div",
+          { key, className: "ci-diet-review-gap" },
+          React.createElement(
+            "div",
+            { className: "ci-diet-review-gap-head" },
+            React.createElement("span", { className: "ci-diet-label" }, t("coverage." + key)),
+            React.createElement("span", { className: "ci-diet-review-status status-" + dimension.status }, t(coverageStatusKey(dimension.status))),
+          ),
+          dimension.reasons.length === 0
+            ? React.createElement("span", { className: "ci-diet-field-help" }, t("coverage.noReason"))
+            : React.createElement(
+                "ul",
+                { className: "ci-diet-review-reasons" },
+                dimension.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
+              ),
+        )),
+  );
+
+  return { lead, metrics, coverage };
 }
 
 export function candidateGroups(candidates: { controls: unknown; visible: ReviewFinding[] }, hiddenCount: number,
@@ -128,7 +175,7 @@ export function candidateGroups(candidates: { controls: unknown; visible: Review
     candidates.controls,
     hiddenCount === 0 ? null : React.createElement("button", { type: "button", className: "ci-diet-discard",
       onClick: toggle, "aria-pressed": showHidden }, t("review.showHidden", { count: hiddenCount })),
-    candidates.visible.length === 0 ? React.createElement("p", null, t(total ? "view.empty" : "findings.empty")) : null,
+    candidates.visible.length === 0 ? React.createElement("p", { className: "ci-diet-group-desc" }, t(total ? "view.empty" : "findings.empty")) : null,
     ranked.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.ranked")) : null,
     ranked.map(render),
     other.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.other")) : null,
