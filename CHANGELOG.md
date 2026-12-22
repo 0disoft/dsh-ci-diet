@@ -3,6 +3,13 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.50.2 - 2026-12-22
+
+- Show optional account minutes, cost conditions and measurement warnings
+  inline in Harness settings and review.
+- Compare metrics, run timings and cache costs in aligned tables. Simplify
+  navigation and spacing across findings, approvals and applied changes.
+
 ## 0.50.1 - 2026-12-20
 
 - Keep the goal selector in the review candidates tab at the same height as
