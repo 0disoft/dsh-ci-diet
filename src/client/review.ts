@@ -834,7 +834,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           : undefined;
         const visibleCount = report ? report.findings.filter((f) => suppressionStatus(f) !== "active").length : 0;
         const parts = report
-          ? overviewSections(report, visibleCount, rankedTop?.title, () => navigate("candidates"), t, currency,
+          ? overviewSections(report, visibleCount, rankedTop?.title, () => navigate("candidates"), t, currency, review.networkEnabled,
               report === review.report ? review.monthlyUsage : undefined)
           : null;
 
@@ -844,6 +844,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
               onClick: () => void load(sessionId, generationRef.current, { diagnose: true }) },
               t(review.networkEnabled ? "start.sync" : "start.scan")),
             modeSwitch),
+          !review.networkEnabled ? React.createElement("p", { className: "ci-diet-group-desc" }, t("start.enableNetwork")) : null,
           d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
             t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
           parts?.lead ?? null));

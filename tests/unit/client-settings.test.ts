@@ -1108,3 +1108,55 @@ test("a delayed refresh cannot overwrite a newer approval", async () => {
   assert.equal(approvals, 1);
   assert.equal(button("plan.apply").disabled, false);
 });
+
+test("overview uses live network permission independently of saved report source and candidates", async () => {
+  for (const mode of ["static", "history"]) for (const networkEnabled of [false, true]) for (const hasFinding of [false, true]) {
+    const h = reviewHarness(async () => ({
+      root: "/repo", bindingId: "b", plans: [], changes: [], networkEnabled,
+      report: { mode, reportId: "r", findings: hasFinding ? [{ id: "f", ruleId: "CD006" }] : [],
+        coverage: { workflowDefinitions: { status: "complete" }, history: { status: mode === "history" ? "complete" : "unavailable" } } },
+    }));
+    h.render(); await h.settle();
+    const tree = h.render();
+    const expected = hasFinding ? "ci-diet review list" : mode === "history" ? "ci-diet report --report history"
+      : networkEnabled ? "ci-diet analyze --network" : "ci-diet report --report static";
+    assert.ok(findElement(tree, e => e.type === "code" && e.props.children === "→ " + expected), expected);
+    assert.ok(findElement(tree, e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en[networkEnabled ? "start.sync" : "start.scan"]));
+    assert.equal(JSON.stringify(tree).includes(REVIEW_DICTIONARIES.en["start.enableNetwork"]), !networkEnabled);
+  }
+});
+
+test("preview uses saved preflight mode and enabled rules without creating configuration edits", () => {
+  const fake = fakeReact();
+  const component = loadBundle(fake.react).sections[0]!.component;
+  const value = { preflightEnabled: true, preflightBlocking: false, rules: ["CD006", "CD002"] };
+  const form = {
+    getSnapshot: () => ({ status: "ready", writable: true, revision: 1, value, user: {} }),
+    subscribe: () => () => {},
+    mutate: () => assert.fail("preview must not write settings"),
+  };
+  const page = () => renderPage(fake.react, component, { form, t: (key: string) => key });
+  const preview = () => {
+    const child = findElement(page(), e => typeof e.type === "function" && e.props.saved === value);
+    assert.ok(child);
+    return (child.type as (props: Record<string, unknown>) => FakeElement)(child.props);
+  };
+  const type = (command: string) => {
+    const field = findElement(preview(), e => e.props.id === "ci-diet-preview");
+    assert.ok(field);
+    (field.props.onChange as (event: unknown) => void)({ target: { value: command } });
+    return JSON.stringify(preview());
+  };
+  assert.match(type("git push"), /preview.advise · CD006"/);
+  assert.match(type("npm publish"), /preview.match/);
+  assert.match(type("git push --dry-run"), /preview.skip/);
+  assert.match(type("echo hello"), /preview.skip/);
+  value.preflightBlocking = true;
+  assert.match(type("git push"), /preview.block/);
+  value.rules = ["CD002"];
+  assert.match(type("git push"), /preview.noRules/);
+  assert.match(type("git push"), /preview.inactive/);
+  value.preflightEnabled = false;
+  assert.match(type("git push"), /preview.off/);
+  assert.equal(findElement(page(), e => e.props.className === "ci-diet-save")?.props.disabled, true);
+});

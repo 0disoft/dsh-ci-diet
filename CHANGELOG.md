@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.51.0 - Unreleased
+
+- Use the current network permission and report source to recommend the next
+  action in Harness and the CLI. Explain how to opt in to history sync.
+- Preview deployment command recognition in General settings alongside the
+  saved preflight mode and applicable rules. Commands stay in the browser
+  and are never executed or saved.
+
 ## 0.50.2 - 2026-12-22
 
 - Show optional account minutes, cost conditions and measurement warnings

@@ -265,3 +265,15 @@ test("--format json selects raw report JSON on stdout for static and network sca
     assert.equal(options.contract, null);
   }
 });
+
+test("offline analyze recommends a runnable local report and explains network opt-in", async t => {
+  const cwd = makeRoot();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const stdout = capture();
+  const args = ["--state-dir", "state", "--lang", "en"];
+  assert.equal(await executeCli(["analyze", ...args], { cwd, stdout, stderr: capture() }), 0);
+  assert.match(stdout.text(), /→ ci-diet report --report static/);
+  assert.doesNotMatch(stdout.text(), /→ .*--network/);
+  assert.match(stdout.text(), /Pass --network/);
+  assert.equal(await executeCli(["report", "--report", "static", ...args], { cwd, stdout: capture(), stderr: capture() }), 0);
+});

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PREFLIGHT_RULES, previewDeployment } from "../shared/deployment.ts";
 import { RULE_CHOICES, SETTINGS_FIELDS, SETTINGS_GROUPS, collectSettingsEdits } from "./fields.ts";
 import type { SettingGroupId, SettingsDraftValue } from "./fields.ts";
 import { CURRENCY_CHOICES, displayCurrency, rateNote } from "../shared/currency.ts";
@@ -68,6 +69,30 @@ function rulesControl(
       }),
       labelFor(id),
     )),
+  );
+}
+
+function PreflightPreview({ saved, t }: { saved: FormSnapshot["value"]; t: Translate }) {
+  const [match, setMatch] = React.useState<boolean | null>(null);
+  const configured = saved?.rules;
+  const rules = PREFLIGHT_RULES.filter(rule => Array.isArray(configured) && configured.includes(rule));
+  const mode = !saved?.preflightEnabled ? "off" : !rules.length ? "noRules" : saved.preflightBlocking ? "block" : "advise";
+  return React.createElement("section", { className: "ci-diet-preflight" },
+    React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-preview" }, t("preview.title")),
+    React.createElement("p", { className: "ci-diet-group-desc" },
+      [t("preview." + mode), ...rules].join(" · ")),
+    React.createElement("textarea", { id: "ci-diet-preview", className: "ci-diet-input", rows: 2,
+      placeholder: "git push origin main   /   npm publish   /   wrangler deploy",
+      autoComplete: "off", spellCheck: false, "aria-describedby": "ci-diet-preview-help",
+      onChange: (event: { target: { value: string } }) => {
+        const command = event.target.value;
+        setMatch(command.trim() ? previewDeployment(command) : null);
+      },
+    }),
+    React.createElement("p", { id: "ci-diet-preview-help", className: "ci-diet-field-help" }, t("preview.help")),
+    React.createElement("div", { className: "ci-diet-label", role: "status" },
+      match === null ? null : !match ? t("preview.skip")
+        : mode === "off" || mode === "noRules" ? t("preview.inactive") : t("preview.match")),
   );
 }
 
@@ -283,6 +308,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
         rows.filter((_, i) => fields[i]?.kind === "number"),
       ) : rows,
+      group === "general" ? React.createElement(PreflightPreview, { saved: snapshot.value, t }) : null,
       group === "general" ? React.createElement("p", { className: "ci-diet-scope-note" }, t("page.scopeNote")) : null,
     );
   });

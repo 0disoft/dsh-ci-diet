@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type { PostToolDecision, PreToolDecision, ToolExecution, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
+import { previewDeployment } from "../../src/shared/deployment.ts";
 import { deploymentDirectories, inspectPreflight, registerPreflight } from "../../src/dsh/host/preflight.ts";
 
 test("preflight recognizes literal deployment commands and resolves explicit directory changes", () => {
@@ -104,4 +105,12 @@ test("preflight detects modern nested pnpm installs and tracks the selected lock
   assert.notEqual(inspectPreflight(root, settings).fingerprint, first.fingerprint);
   writeFileSync(path, source.replace("setup-node@v7", "setup-node@v7\n        with:\n          package-manager-cache: false"));
   assert.equal(inspectPreflight(root, settings).opportunities.length, 0);
+});
+
+test("browser command preview matches the deployment hook without invoking a shell", () => {
+  for (const command of ["git push", "git -C sub push", "cd app && yarn npm publish", "pnpm run deploy",
+    "npm publish --dry-run", "git push -n", "wrangler deploy --help", "echo git push", "bash -c 'git push'",
+    "git push | cat", "git push " + "a".repeat(16384), "git -C a push && git -C b push && git -C c push && git -C d push && git -C e push"]) {
+    assert.equal(previewDeployment(command), deploymentDirectories(command, resolve("repo")).length > 0, command);
+  }
 });

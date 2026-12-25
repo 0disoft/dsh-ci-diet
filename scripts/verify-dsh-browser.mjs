@@ -82,6 +82,12 @@ try {
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "CI Diet", exact: true }).click();
   await page.getByText("Allow approved local changes", { exact: true }).waitFor();
+  const preview = page.locator("#ci-diet-preview");
+  await preview.fill("git push --dry-run");
+  await page.locator(".ci-diet-preflight [role=status]").getByText(/dry run/).waitFor();
+  await preview.fill("git push origin main");
+  await page.locator(".ci-diet-preflight [role=status]").getByText(/Eligible for a check/).waitFor();
+  assert.equal(await page.locator(".ci-diet-save").isDisabled(), true);
   await page.locator("#ci-diet-tab-billing").click();
   await page.getByText("Automatic · No setup needed.", { exact: false }).waitFor();
   const usage = page.getByRole("switch", { name: "Read monthly GitHub usage", exact: true });
@@ -166,7 +172,7 @@ try {
 
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
-    checks: ["native plugin install", "installed plugin icon", "native settings", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "workspace diagnosis without GitHub", "browser owner finding evaluation and preview",
+    checks: ["native plugin install", "installed plugin icon", "native settings", "local deployment preview", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "workspace diagnosis without GitHub", "browser owner finding evaluation and preview",
       "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {

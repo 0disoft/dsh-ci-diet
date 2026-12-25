@@ -92,6 +92,7 @@ export function overviewSections(
   onCandidates: () => void,
   t: Translate,
   currency: Currency,
+  network: boolean,
   usage?: MonthlyUsage,
 ) {
   const gaps = COVERAGE_KEYS
@@ -113,7 +114,7 @@ export function overviewSections(
         t("view.candidates") + " · " + count),
       top ? React.createElement("span", { className: "ci-diet-group-desc" }, t("view.ranked") + " · " + top) : null,
     ),
-    React.createElement("code", { className: "ci-diet-next-action" }, "→ " + nextAction(report.coverage, report.mode !== "static", count)),
+    React.createElement("code", { className: "ci-diet-next-action" }, "→ " + nextAction({ coverage: report.coverage, mode: report.mode, network, findings: count })),
   );
 
   const metrics = React.createElement(

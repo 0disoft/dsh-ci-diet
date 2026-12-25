@@ -1,7 +1,15 @@
 type Axis = { status: string };
-export function nextAction(coverage: { workflowDefinitions: Axis; history: Axis }, network: boolean, findings: number) {
+interface ActionContext {
+  coverage: { workflowDefinitions: Axis; history: Axis };
+  mode: "static" | "history" | "quality";
+  network: boolean;
+  findings: number;
+}
+
+export function nextAction({ coverage, mode, network, findings }: ActionContext) {
   if (coverage.workflowDefinitions.status !== "complete") return network ? "ci-diet diagnose" : "ci-diet scan --json";
   if (findings) return "ci-diet review list";
-  if (!network) return "ci-diet analyze --network";
-  return coverage.history.status !== "complete" ? "ci-diet doctor --network" : "ci-diet report";
+  if (mode === "static") return network ? "ci-diet analyze --network" : "ci-diet report --report static";
+  if (network && coverage.history.status !== "complete") return "ci-diet doctor --network";
+  return "ci-diet report --report history";
 }
