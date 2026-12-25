@@ -170,10 +170,26 @@ try {
   assert.ok(diagnosis.priceVersion);
   assert.equal(readFileSync(workflow, "utf8"), source);
 
+  // Exercise the new protocol against an actual scan in the isolated checkout.
+  const job = source.slice(source.indexOf("  test:"));
+  writeFileSync(workflow, "on: push\njobs:\n" + Array.from({ length: 31 }, (_, i) =>
+    job.replace("  test:", "  test_" + i + ":")).join(""));
+  const large = await review("diagnose", { candidates: true });
+  assert.equal(large.report.page.total, 31);
+  assert.equal(large.report.findings.length, 30);
+  const candidates = { goal: "cost", showHidden: false, query: { rule: "", workflow: "", state: "", search: "" } };
+  const pageRequest = { compact: true, section: "candidates", id: large.report.reportId, candidates };
+  const finalPage = await review("load", { ...pageRequest, after: large.report.page.next });
+  assert.equal(finalPage.candidates.findings.length, 1);
+  const lastId = finalPage.candidates.findings[0].id;
+  candidates.query.search = lastId;
+  const match = await review("load", pageRequest);
+  assert.deepEqual(match.candidates.findings.map(row => row.id), [lastId]);
+
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
     checks: ["native plugin install", "installed plugin icon", "native settings", "local deployment preview", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "workspace diagnosis without GitHub", "browser owner finding evaluation and preview",
-      "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
+      "candidate pagination and global search", "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {
     const destination = resolve(values.evidence);

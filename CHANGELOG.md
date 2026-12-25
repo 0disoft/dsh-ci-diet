@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.52.0 - Unreleased
+
+- Browse large candidate reports in pages of 30. Search, filters and counts
+  cover the entire report. Changing the goal, filters or review decisions
+  resets the page. Existing clients can still request complete findings.
+- Reuse candidate ordering, search text and per-rule coverage calculations
+  across the overview and review list.
+
 ## 0.51.0 - Unreleased
 
 - Use the current network permission and report source to recommend the next

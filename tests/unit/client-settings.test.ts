@@ -85,7 +85,7 @@ function findElement(node: unknown, predicate: (element: FakeElement) => boolean
 function loadBundle(fake?: Record<string, unknown>, settings?: { configForms: unknown; connection: unknown }): LoadedBundle {
   const captured: { id: string; factory(require: (id: string) => unknown): unknown }[] = [];
   const sandbox = { window: { __ModuleLoader__: { load(entry: unknown) { captured.push(entry as never); } } } };
-  Object.assign(sandbox, { setInterval: () => 0, clearInterval: () => {}, AbortController, AbortSignal });
+  Object.assign(sandbox, { setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, AbortController, AbortSignal });
   vm.runInNewContext(readFileSync(join(ROOT, "client", "index.js"), "utf8"), sandbox);
   assert.equal(captured.length, 1);
   const entry = captured[0]!;
@@ -972,7 +972,8 @@ test("first visit offers one workspace diagnosis and renders saved metrics witho
   (button.props.onClick as () => void)();
   await h.settle();
   assert.deepEqual(calls.map(c => c.action), ["load", "diagnose"]);
-  assert.deepEqual(Object.keys(calls[1]!).sort(), ["action", "sessionId"]);
+  assert.deepEqual(Object.keys(calls[1]!).sort(), ["action", "candidates", "sessionId"]);
+  assert.equal(calls[1]!.candidates, true);
   const text = JSON.stringify(h.render());
   assert.ok(text.includes("fixture-price"));
   assert.ok(text.includes("777"));
@@ -1159,4 +1160,43 @@ test("preview uses saved preflight mode and enabled rules without creating confi
   value.preflightEnabled = false;
   assert.match(type("git push"), /preview.off/);
   assert.equal(findElement(page(), e => e.props.className === "ci-diet-save")?.props.disabled, true);
+});
+
+test("candidate controls page through the report and ignore late results after a filter change", async () => {
+  const requests: Record<string, unknown>[] = [];
+  const finding = (id: number) => ({ id: "f" + id, title: "Job " + id, ruleId: "CD006", workflowPath: "ci.yml" });
+  const page = { total: 31, ranked: 0, matched: 31, offset: 0, hidden: 0, previous: null, next: "30:cursor",
+    options: { rule: ["CD006"], workflow: ["ci.yml"], state: ["eligible"] } };
+  const report = { reportId: "r", page, findings: Array.from({ length: 30 }, (_, i) => finding(i)) };
+  const workspace = { root: "/repo", bindingId: "b" };
+  let resolveLate!: (value: unknown) => void;
+  const late = new Promise(resolve => { resolveLate = resolve; });
+  const h = reviewHarness(async payload => {
+    requests.push(payload);
+    if (!payload.section) return { ...workspace, report };
+    if (payload.after) return late;
+    return { ...workspace, candidates: { ...report, page: { ...page, next: null, matched: 1 }, findings: [finding(30)] } };
+  });
+  h.render(); await h.settle();
+  const click = (label: string) => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === label)!;
+    (button.props.onClick as () => void)();
+  };
+  click("Candidates");
+  assert.equal(requests[0]!.candidates, true);
+  assert.ok(findElement(h.render(), e => e.props.children === "Job 29"));
+  click("Next");
+  h.render(); await h.settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests.at(-1)!.after, "30:cursor");
+  const rule = findElement(h.render(), e => e.props["aria-label"] === "All rules")!;
+  (rule.props.onChange as (event: unknown) => void)({ target: { value: "CD006" } });
+  h.render(); await h.settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests.at(-1)!.after, undefined);
+  assert.ok(findElement(h.render(), e => e.props.children === "Job 30"));
+  resolveLate({ ...workspace, candidates: report });
+  await h.settle();
+  assert.ok(!findElement(h.render(), e => e.props.children === "Job 29"));
+  assert.ok(findElement(h.render(), e => e.props.children === "Job 30"));
 });

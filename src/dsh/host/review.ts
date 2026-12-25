@@ -1,9 +1,10 @@
+import { CandidateReader } from "./candidates.ts";
+import { defaultFilter, type CandidateFilter } from "../../shared/candidates.ts";
 import { diagnoseWorkspace } from "./diagnose.ts";
 import { retries } from "../../core/rules/cd010.ts";
 import { adviceRows, costAdvice } from "../../core/analysis/cost-advice.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
-import { prioritize } from "../../core/analysis/priorities.ts";
-import { reviewPage, validPage, type ReviewSection } from "./review-page.ts";
+import { reviewPage, validPage, validFilter, type ReviewSection } from "./review-page.ts";
 import { MAX_PHASE_SAMPLES, selectionMatchesIds } from "../../core/analysis/change-samples.ts";
 import { collectChangeEffect } from "../../adapters/github/change-effect.ts";
 import { measureWorkspaceChange, workspaceSamples } from "../../core/analysis/workspace-measurement.ts";
@@ -12,7 +13,6 @@ import { join } from "node:path";
 import { registerBrowserReview } from "./browser.ts";
 import type { Context } from "@deepseek-ai/cordis";
 import type { EngineSettings } from "../../core/config/plugin-settings.ts";
-import type { AnalysisReport } from "../../core/contracts/schema.ts";
 import { reportMode } from "../../core/analysis/report.ts";
 import { PatchStore, StoreCorruptionError, type StoredPlan } from "../../core/patch/store.ts";
 import { approvePlan } from "../../core/patch/approval.ts";
@@ -23,10 +23,8 @@ import { findingTarget } from "../../core/patch/target.ts";
 import { prepareWorkspacePlan, savePreparedPlan } from "../../core/patch/workspace-plan.ts";
 import { cd005Recommendations } from "../../core/rules/cd005.ts";
 import { defaultStateDir } from "../../core/state/paths.ts";
-import { localizedFinding } from "../../core/report/localize.ts";
-import { resolveRequestedLocale } from "../../shared/i18n/host.ts";
 import type { SavedMeasurement } from "../../core/analysis/saved-measurement.ts";
-import { currentFindingReports, findingLifecycle, findingReview, latestEvaluations, recordFindingReview, workflowSourceReader } from "../../core/review/findings.ts";
+import { currentFindingReports, findingLifecycle, latestEvaluations, recordFindingReview, workflowSourceReader } from "../../core/review/findings.ts";
 import { usageScope } from "../../core/billing/usage-cache.ts";
 import { reviewRuleQuality } from "../../core/review/quality.ts";
 import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../core/review/store.ts";
@@ -51,6 +49,7 @@ interface ReviewRequest {
   dashboard?: boolean;
   reliability?: boolean;
   compact?: boolean;
+  candidates?: true | CandidateFilter;
   section?: ReviewSection;
   after?: string;
   verdict?: ReviewVerdict;
@@ -103,10 +102,10 @@ function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
   if (record.action === "diagnose" && typeof record.sessionId === "string" && record.sessionId.length > 0
-    && record.sessionId.length <= 256 && Object.keys(record).every(key => key === "action" || key === "sessionId")) {
-    return { action: "diagnose", sessionId: record.sessionId, compact: true, costs: true };
+    && record.sessionId.length <= 256 && Object.keys(record).every(key => key === "action" || key === "sessionId" || (key === "candidates" && record.candidates === true))) {
+    return { action: "diagnose", sessionId: record.sessionId, compact: true, costs: true, ...(record.candidates === true ? { candidates: true } : {}) };
   }
-  if (Object.keys(record).some((key) => !["action", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "candidates", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
@@ -115,6 +114,11 @@ function requestOf(value: unknown): ReviewRequest {
     if (record.action !== "load" || record.compact !== true || !validPage(record.section, record.after, record.id)) {
       throw new Error("INVALID_REQUEST");
     }
+  }
+  if (record.section === "candidates") {
+    if (!validFilter(record.candidates)) throw new Error("INVALID_REQUEST");
+  } else if (record.candidates !== undefined && (record.compact !== true || record.section !== undefined || record.candidates !== true)) {
+    throw new Error("INVALID_REQUEST");
   }
   if (record.action !== "load" && typeof record.id !== "string") throw new Error("INVALID_REQUEST");
   if ((record.action === "prepare" || record.action === "evaluate")
@@ -139,24 +143,9 @@ function requestOf(value: unknown): ReviewRequest {
   return record as unknown as ReviewRequest;
 }
 
-function browserReport(report: Pick<AnalysisReport, "reportId" | "generatedAt" | "coverage" | "metrics" | "findings"> | null,
-  mode: "static" | "history" | "quality", latest: ReturnType<typeof latestEvaluations>, now: Date,
-  readSource: ReturnType<typeof workflowSourceReader>, links: ReturnType<typeof findingLifecycle>) {
-  if (report === null) return null;
-  const locale = resolveRequestedLocale(null, process.env);
-  return { mode, reportId: report.reportId, generatedAt: report.generatedAt,
-    coverage: report.coverage, metrics: report.metrics, findings: prioritize(report).map(({ finding, priority }) => {
-      const localized = localizedFinding(finding, locale);
-      const target = isPatchRule(finding.ruleId) ? findingTarget(finding) : null;
-      const reviewed = findingReview(finding, latest, now, readSource);
-      return { ...reviewed, priority, lifecycle: links.get(finding.fingerprint) ?? null, id: finding.findingId, ruleId: finding.ruleId, workflowPath: finding.workflowPath,
-        title: localized.title, renderedText: localized.text, target,
-        canPrepare: mode !== "quality" && target !== null && finding.patchability !== "blocked" && (mode === "history" || finding.ruleId === "CD006") };
-    }) };
-}
-
 export class ReviewService {
   private reader?: PatchStore;
+  private candidates = new CandidateReader();
   private readonly rootForSession: (id: string) => string;
   private readonly settings: () => ReviewSettings;
   private readonly collect: typeof collectChangeEffect;
@@ -204,7 +193,10 @@ export class ReviewService {
     const stateDir = settings.engine.stateDir || defaultStateDir();
     // No mkdir, chmod or index repair during read-only rendering.
     // One reader retains disposable directory-stamped catalogs across refreshes.
-    if (this.reader?.root !== stateDir) this.reader = new PatchStore(stateDir);
+    if (this.reader?.root !== stateDir) {
+      this.reader = new PatchStore(stateDir);
+      this.candidates = new CandidateReader();
+    }
     const reader = this.reader;
     const diagnosis = request.action === "diagnose"
       ? await diagnoseWorkspace(root, stateDir, settings.engine, settings.billingUsage === true, signal, false) : null;
@@ -212,7 +204,11 @@ export class ReviewService {
     const hasBindings = existsSync(join(stateDir, "bindings"));
     if (request.action === "load" || request.action === "diagnose") {
       const binding = hasBindings ? reader.reports.findReportBindingByRoot(root) : null;
-      const { compact, section, after } = request;
+      const { compact } = request;
+      const paging = request.section === "candidates";
+      const section = paging ? undefined : request.section;
+      const after = paging ? undefined : request.after;
+      const filter = request.candidates === true ? defaultFilter : request.candidates;
       const snapshot = binding && section === undefined && (request.quality || request.reliability || request.costs || settings.billingUsage)
         ? reader.reports.readReviewSnapshot(binding.bindingId, request.reliability === true) : null;
       const reports = binding === null || section !== undefined ? [] : currentFindingReports(reader, binding.bindingId, snapshot?.evidence.report);
@@ -251,6 +247,13 @@ export class ReviewService {
       const links: ReturnType<typeof findingLifecycle> = !binding || !needsLinks ? new Map()
         : indexed?.rows ?? findingLifecycle(reader, binding.bindingId, plans, changes, id => measurements.get(id)?.measuredAt ?? null);
       const [primary, secondary] = reports;
+      if (paging) {
+        const selected = [...reports, quality?.view].find(item => item?.reportId === request.id);
+        if (!selected) throw new Error("REPORT_CHANGED");
+        const mode = selected === quality?.view ? "quality" : selected === secondary ? "static" : primary ? reportMode(primary) : "static";
+        return { root, bindingId: binding?.bindingId, reviewError,
+          candidates: this.candidates.read(selected, mode, latest, now, readSource, links, filter, request.after) };
+      }
       const preview = !binding && !section && compact && !diagnosis
         ? await diagnoseWorkspace(root, stateDir, settings.engine, false, signal, true) : null;
       const evidence = (settings.billingUsage || request.costs) && binding && primary && reportMode(primary) === "history"
@@ -278,9 +281,9 @@ export class ReviewService {
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,
           verdict:latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" })) } : {}),
         ...(progress ? { dashboard: progress.counts, tasks: progress.tasks.slice(0, 50) } : {}),
-        report: browserReport(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links),
-        staticReport: browserReport(secondary ?? null, "static", latest, now, readSource, links),
-        qualityReport: browserReport(quality?.view ?? null, "quality", latest, now, readSource, links),
+        report: this.candidates.read(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links, filter),
+        staticReport: this.candidates.read(secondary ?? null, "static", latest, now, readSource, links, filter),
+        qualityReport: this.candidates.read(quality?.view ?? null, "quality", latest, now, readSource, links, filter),
         qualityRules: quality?.rules ?? [], reviewError,
         ...(compact ? { pages: {
           plans: planPage.next, changes: changePage.next, history: historyPage.next,

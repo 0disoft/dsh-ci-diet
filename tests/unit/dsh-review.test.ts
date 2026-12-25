@@ -703,3 +703,52 @@ test("review reads one generation per combined request and keeps plain loads rep
   assert.equal(snapshot?.latest?.requestedTo, newer);
   assert.equal(snapshot?.evidence.history.requestedTo, history.requestedTo);
 });
+
+test("candidate pages filter the full report and invalidate cursors after query or review changes", async t => {
+  const f = fixture(t);
+  writeFileSync(f.file, "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        n: [1,2,3,4,5,6]\n");
+  const { report } = runStaticScan({ workspaceRoot: f.root });
+  const sample = report.findings[0]!;
+  const findings = Array.from({ length: 65 }, (_, i) => {
+    const key = i.toString(16).padStart(24, "0");
+    return { ...sample, findingId: "f_" + key, fingerprint: "sha256:" + key.padEnd(64, "0") };
+  });
+  f.store.saveReport({ ...report, bindingId: f.binding.bindingId, findings });
+  const full = await f.call("load", { compact: true });
+  assert.ok("report" in full && full.report);
+  assert.equal(full.report.findings.length, 65);
+  const first = await f.call("load", { compact: true, candidates: true });
+  assert.ok("report" in first && first.report && "page" in first.report);
+  assert.equal(first.report.findings.length, 30);
+  assert.equal(first.report.page.total, 65);
+  const after = first.report.page.next;
+  const query = { rule: "", workflow: "", state: "", search: "" };
+  const filter = { goal: "cost", showHidden: false, query };
+  const base = { compact: true, section: "candidates", id: report.reportId, candidates: filter };
+  async function page(overrides: object) {
+    const result = await f.call("load", { ...base, ...overrides });
+    assert.ok("candidates" in result && result.candidates && "page" in result.candidates);
+    return result.candidates;
+  }
+  const second = await page({ after });
+  const last = await page({ after: second.page.next });
+  assert.equal(last.page.next, null);
+  assert.deepEqual([...first.report.findings, ...second.findings, ...last.findings], full.report.findings);
+  assert.deepEqual((await page({ after: last.page.previous })).findings, second.findings);
+  const end = last.findings.at(-1)!;
+  const search = await page({ after, candidates: { ...filter, query: { ...query, search: end.id.toUpperCase() } } });
+  assert.deepEqual(search.findings, [end]);
+  assert.equal(search.page.matched, 1);
+  assert.equal((await page({ after, candidates: { ...filter, goal: "storage" } })).page.offset, 0);
+  await f.call("evaluate", { reportId: report.reportId, id: end.id, reason: "OnlyLast", verdict: "deferred", suppressDays: 1 });
+  const updated = await page({ after });
+  assert.equal(updated.page.offset, 0);
+  assert.equal(updated.page.hidden, 1);
+  assert.equal(updated.page.matched, 64);
+  const hidden = await page({ candidates: { ...filter, showHidden: true, query: { ...query, state: "deferred", search: "onlylast" } } });
+  assert.equal(hidden.findings[0]?.id, end.id);
+  assert.equal(hidden.findings.length, 1);
+  await assert.rejects(f.call("load", { ...base, after: "1:bad" }), /INVALID_REQUEST/);
+  await assert.rejects(f.call("load", { ...base, candidates: { ...filter, goal: "bogus" } }), /INVALID_REQUEST/);
+  await assert.rejects(f.call("load", { ...base, id: "r_other" }), /REPORT_CHANGED/);
+});

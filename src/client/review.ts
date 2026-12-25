@@ -1,8 +1,10 @@
+import { candidateControls, suppressionStatus, useCandidates } from "./review-candidates.ts";
+import type { CandidatePage } from "../shared/candidates.ts";
 import { usageLine, isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
-import { GOALS, parseGoal, tier, type Goal } from "../shared/goals.ts";
+import { GOALS, parseGoal, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overviewSections } from "./review-report.ts";
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
-import { emptyQuery, filtered, navigation, priorityRows, type Priority, type Screen } from "./review-navigation.ts";
+import { emptyQuery, navigation, priorityRows, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
 import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
 /** DSH report and approval page for CI Diet.
@@ -96,6 +98,7 @@ export interface ReviewFinding {
 }
 
 export interface ReviewReport {
+  readonly page?: CandidatePage;
   readonly mode: "static" | "history" | "quality";
   readonly reportId: string;
   readonly generatedAt: string;
@@ -298,6 +301,7 @@ function normalizeReport(value: unknown): ReviewReport | null {
         }];
       })
     : [];
+  const page = value.page;
   const rawMetrics = isRecord(value.metrics) ? value.metrics : {};
   const metrics: Record<string, ReviewMetric | null> = {};
   for (const key of METRIC_KEYS) metrics[key] = normalizeMetric(rawMetrics[key]);
@@ -306,6 +310,13 @@ function normalizeReport(value: unknown): ReviewReport | null {
     reportId: textOf(value.reportId),
     generatedAt: textOf(value.generatedAt),
     findings,
+    ...(isRecord(page) && isRecord(page.options) ? { page: {
+      total: Number(page.total), hidden: Number(page.hidden), offset: Number(page.offset),
+      ranked: Number(page.ranked), matched: Number(page.matched), priced: page.priced === true,
+      top: textOf(page.top) || null, expires: typeof page.expires === "number" ? page.expires : null,
+      next: textOf(page.next) || null, previous: textOf(page.previous) || null,
+      options: { rule: stringsOf(page.options.rule), workflow: stringsOf(page.options.workflow), state: stringsOf(page.options.state) },
+    } } : {}),
     coverage: normalizeCoverage(value.coverage),
     metrics,
   };
@@ -509,11 +520,6 @@ function reviewLinks(links: FindingLinks | null, t: Translate, open: (section: "
       measuredAt === null ? null : [" · ", React.createElement("a", { key: "effect", href: "#ci-diet-effect-" + changeId, onClick: () => open("change", changeId) }, t("measure.title"))])));
 }
 
-function suppressionStatus(finding: ReviewFinding): ReviewFinding["suppression"] {
-  const expiresAt = finding.decision?.expiresAt;
-  return finding.suppression === "active" && expiresAt != null && Date.parse(expiresAt) <= Date.now() ? "expired" : finding.suppression;
-}
-
 function decisionSummary(decision: FindingDecision, t: Translate): string {
   return t("review." + decision.verdict) + " · " + decision.reason + " · " + decision.at +
     (decision.expiresAt === null ? "" : " · " + t("review.expires", { at: decision.expiresAt }));
@@ -590,8 +596,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setRefreshing(true);
     try {
       const response = await ctx.connection.rpc.call("/api", "ci-diet-review", diagnose
-        ? { action: "diagnose", sessionId: currentSession }
-        : { action: "load", compact: true,
+        ? { action: "diagnose", sessionId: currentSession, candidates: true }
+        : { action: "load", compact: true, candidates: true,
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
         ...(costs ? { costs } : {}),
@@ -782,6 +788,12 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   }
 
   const visibleData = data !== null && loadedSessionId === sessionId ? data : null;
+  const report = !visibleData || screen === "approvals" || screen === "results" ? null
+    : screen === "candidates" && showQuality && visibleData.qualityReport ? visibleData.qualityReport
+    : showStatic && visibleData.staticReport ? visibleData.staticReport : visibleData.report;
+  const view = useCandidates(ctx, sessionId, visibleData, report, {
+    goal, showHidden: screen === "candidates" && showHidden, query: screen === "candidates" ? query : emptyQuery,
+  }, normalizeReport, t);
   if (sessionId === undefined) {
     bodyChildren.push(React.createElement("div", { key: "no-session" }, notice(t("page.noSessionTitle"), t("page.noSessionBody"))));
   } else if (visibleData === null && (phase === "loading" || data !== null)) {
@@ -810,8 +822,6 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     } else {
       const locale = t("currency.locale");
       const currency = displayCurrency(locale, review.displayCurrency);
-      const report = active === "candidates" && showQuality && review.qualityReport !== null ? review.qualityReport
-        : showStatic && review.staticReport !== null ? review.staticReport : review.report;
       const modeSwitch = report === null
         ? null
         : review.staticReport === null || report.mode === "quality"
@@ -828,13 +838,9 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         // Core purpose: run analysis/sync, switch report source, and jump straight to candidates.
         const d = review.diagnosis;
         const priceVersion = showStatic && review.staticReport ? review.staticPriceVersion : review.priceVersion;
-        const rankedTop = report
-          ? [...report.findings].sort((a, b) => tier(goal, b.ruleId, b.priority) - tier(goal, a.ruleId, a.priority))
-            .find((f) => suppressionStatus(f) !== "active" && f.priority?.score != null)
-          : undefined;
-        const visibleCount = report ? report.findings.filter((f) => suppressionStatus(f) !== "active").length : 0;
-        const parts = report
-          ? overviewSections(report, visibleCount, rankedTop?.title, () => navigate("candidates"), t, currency, review.networkEnabled,
+        const parts = report && view
+          ? overviewSections(report, view.total - view.hidden, view.pending || view.error ? undefined : view.top,
+              () => navigate("candidates"), t, currency, review.networkEnabled,
               report === review.report ? review.monthlyUsage : undefined)
           : null;
 
@@ -920,18 +926,15 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             React.createElement("ul", { className: "ci-diet-review-reasons" }, rule.details.map((detail, index) =>
               React.createElement("li", { key: index }, detail)))))));
 
-        if (report === null) {
+        if (!report || !view) {
           bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
         } else {
-          if (currency !== "USD" && report.findings.some(f => f.priority?.modeledMicroUsd != null)) {
+          if (currency !== "USD" && view.priced) {
             bodyChildren.push(React.createElement("p", { key: "currency", className: "ci-diet-field-help" },
               rateNote(currency, locale)));
           }
-          const ranked = [...report.findings].sort((a, b) => tier(goal, b.ruleId, b.priority) - tier(goal, a.ruleId, a.priority));
-          const candidates = filtered(showHidden ? ranked : ranked.filter(f => suppressionStatus(f) !== "active"),
-            f => ({ rule: f.ruleId, workflow: f.workflowPath, state: f.decision?.verdict ?? f.priority?.patchability ?? "unreviewed",
-              search: [f.title, f.id, f.renderedText, f.target?.jobKey, f.decision?.reason].join(" ") }), query, setQuery, t);
-          const hiddenCount = report.findings.filter((finding) => suppressionStatus(finding) === "active").length;
+          const candidates = { visible: view.visible, controls: candidateControls(view, query, setQuery, t),
+            unavailable: view.pending || !!view.error };
           const renderFinding = (finding: ReviewFinding, index: number) => React.createElement(
             "article",
             { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
@@ -988,8 +991,8 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
                 ? React.createElement("code", { className: "ci-diet-next-action" }, "ci-diet sync --network")
                 : React.createElement("p", { className: "ci-diet-field-help" }, "ci-diet report --focus retries"),
               ...(review.retries ?? []).map((row, i) => React.createElement("p", { key: i, className: "ci-diet-group-desc ci-diet-review-wrap" }, row)))
-            : candidateGroups(candidates, hiddenCount, showHidden, () => setShowHidden(!showHidden),
-                report.findings.length, renderFinding, t),
+            : candidateGroups(candidates, view.hidden, showHidden, () => setShowHidden(!showHidden),
+                view.total, renderFinding, t),
           ));
         }
 

@@ -168,7 +168,7 @@ export function overviewSections(
   return { lead, metrics, coverage };
 }
 
-export function candidateGroups(candidates: { controls: unknown; visible: ReviewFinding[] }, hiddenCount: number,
+export function candidateGroups(candidates: { controls: unknown; visible: readonly ReviewFinding[]; unavailable: boolean }, hiddenCount: number,
   showHidden: boolean, toggle: () => void, total: number, render: (finding: ReviewFinding, index: number) => unknown, t: Translate) {
   const ranked = candidates.visible.filter(f => f.priority?.score != null);
   const other = candidates.visible.filter(f => f.priority?.score == null);
@@ -176,7 +176,7 @@ export function candidateGroups(candidates: { controls: unknown; visible: Review
     candidates.controls,
     hiddenCount === 0 ? null : React.createElement("button", { type: "button", className: "ci-diet-discard",
       onClick: toggle, "aria-pressed": showHidden }, t("review.showHidden", { count: hiddenCount })),
-    candidates.visible.length === 0 ? React.createElement("p", { className: "ci-diet-group-desc" }, t(total ? "view.empty" : "findings.empty")) : null,
+    !candidates.unavailable && candidates.visible.length === 0 ? React.createElement("p", { className: "ci-diet-group-desc" }, t(total ? "view.empty" : "findings.empty")) : null,
     ranked.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.ranked")) : null,
     ranked.map(render),
     other.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.other")) : null,

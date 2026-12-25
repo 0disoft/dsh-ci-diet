@@ -45,9 +45,14 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     runs.add(run);
     occurrences.set(group(row), runs);
   }
+  const levels = new Map<Finding["ruleId"], ReturnType<typeof composeCoverage>["level"]>();
   return report.findings.map(finding => {
     const { ruleId, evidenceLevel, patchability, blockers, standaloneRunnerSeconds: metric } = finding;
-    const level = composeCoverage(report.coverage, ruleId).level;
+    let level = levels.get(ruleId);
+    if (level === undefined) {
+      level = composeCoverage(report.coverage, ruleId).level;
+      levels.set(ruleId, level);
+    }
     const seconds = metric.status === "known" && metric.value !== null ? Number(metric.value) : null;
     const runs = ruleId === "CD002" ? (finding.evidenceRefs.filter(ref => ref.startsWith("run:")).length || null)
       : occurrences.get(group(finding))?.size ?? null;

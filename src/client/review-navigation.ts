@@ -1,11 +1,11 @@
+import { facets, type Facets, type Query } from "../shared/candidates.ts";
+export { emptyQuery } from "../shared/candidates.ts";
 import { convertedUsd, type Currency } from "../shared/currency.ts";
 import * as React from "react";
 
 const screens = ["overview", "candidates", "approvals", "results"] as const;
 export type Screen = typeof screens[number];
 type Translate = (key: string) => string;
-export const emptyQuery = { rule: "", state: "", workflow: "", search: "" };
-type Query = typeof emptyQuery;
 
 export function navigation(screen: Screen, select: (view: Screen) => void, t: Translate) {
   return React.createElement("nav", { key: "screens", className: "ci-diet-tabs", "aria-label": t("page.title") },
@@ -19,21 +19,25 @@ export function filtered<T>(items: readonly T[], fields: (item: T) => Query, que
   const visible = rows.filter(({ values }) => (!query.rule || query.rule === values.rule)
     && (!query.workflow || query.workflow === values.workflow) && (!query.state || query.state === values.state)
     && (!search || Object.values(values).join(" ").toLowerCase().includes(search))).map(row => row.item);
+  const status = t("view.loaded") + " · " + visible.length + " / " + rows.length;
+  return { visible, controls: filterControls(facets(rows.map(row => row.values)), query, update, t, status) };
+}
+
+export function filterControls(optionsByKey: Facets, query: Query, update: (next: Query) => void, t: Translate, status: string) {
   const props = (key: keyof Query) => ({
     key, className: "ci-diet-input", value: query[key], "aria-label": t("view." + key),
     onChange: (event: { target: { value: string } }) => update({ ...query, [key]: event.target.value }),
   });
-  const controls = React.createElement("div", { className: "ci-diet-filters", key: "filters" },
+  return React.createElement("div", { className: "ci-diet-filters", key: "filters" },
     React.createElement("input", { ...props("search"), type: "search", placeholder: t("view.search") }),
     (["rule", "workflow", "state"] as const).map(key => {
-      const options = [...new Set(rows.map(row => row.values[key]).filter(Boolean))].sort();
+      const options = optionsByKey[key];
       if (!options.length && !query[key]) return null;
       return React.createElement("select", props(key), React.createElement("option", { value: "" }, t("view." + key)),
         options.map(value => React.createElement("option", { key: value, value }, value)));
     }),
     React.createElement("span", { className: "ci-diet-inline-meta", role: "status" },
-      t("view.loaded") + " · " + visible.length + " / " + rows.length));
-  return { visible, controls };
+      status));
 }
 
 export interface Priority {
