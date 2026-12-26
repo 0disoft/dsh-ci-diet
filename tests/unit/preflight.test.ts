@@ -27,6 +27,18 @@ test("git -C uses the subcommand for preceding checks without changing the next 
   assert.equal(previewDeployment("git -C app status && git -C app push --dry-run"), false);
 });
 
+test("empty quoted arguments retain their positions in deployment checks and previews", () => {
+  const cwd = resolve("repo");
+  for (const command of ["git -C '' push", 'git -C "" push origin main', "git pu''sh"]) {
+    assert.deepEqual(deploymentDirectories(command, cwd), [cwd], command);
+    assert.equal(previewDeployment(command), true, command);
+  }
+  for (const command of ["git '' push", 'npm "" publish', "cd '' && git push", "git -C '' push --dry-run"]) {
+    assert.deepEqual(deploymentDirectories(command, cwd), [], command);
+    assert.equal(previewDeployment(command), false, command);
+  }
+});
+
 function harness(root: string) {
   let enabled = true;
   let blocking = true;
