@@ -3,7 +3,17 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
-## 0.55.0 - Unreleased
+## 0.55.0 - 2026-12-26
+
+### Harness review and portfolio tools
+
+- Bring candidate evidence, decisions and change controls together. Show
+  measurement exclusions inline and group metrics that share a missing
+  data source. Keep measured zeroes visible.
+- Include actionable drafts and expired approvals in the dashboard.
+  Skip unnecessary YAML parsing when checking unchanged workflows.
+- Preserve restricted POSIX permissions when replacing reports. Discard
+  late GitHub responses when a comparison is cancelled.
 
 - Keep the overview shortcut aligned with the selected report. Label
   unscored findings for review and clear obsolete suggested run IDs.
@@ -11,14 +21,13 @@ Keep a Changelog, and the project uses semantic versioning.
   and show localized reasons for excluded runs and repositories.
 - Hold completed checkouts with changed origins during failed-only resume
   while preserving their original collection records.
-
 - Review a linked portfolio from the Harness overview using local evidence.
   Compare adjacent periods and see why repositories were excluded.
 - Preview the collection queue, reuse decisions and request caps offline
   with `portfolio --preview`. Limit a resume to failed and partial jobs with
   `--failed-only`.
 
-## 0.54.0 - Unreleased
+### Follow-up tasks and measurements
 
 - Open a finding, approval or applied change from the progress dashboard.
   Browse follow-up tasks in pages of 50 and see why a comparison is on hold.
@@ -26,7 +35,9 @@ Keep a Changelog, and the project uses semantic versioning.
   Flag new timing samples and observed slowdowns separately. Opening a task
   uses local evidence only. Collection still requires an explicit measurement.
 
-## 0.53.0 - Unreleased
+### Cost estimates
+
+- Convert signed CSV adjustments and large totals in the selected currency.
 
 - Distinguish observed time, list-price savings, allowance-based estimates
   and reported usage. Explain missing data and partially entered account
@@ -35,7 +46,7 @@ Keep a Changelog, and the project uses semantic versioning.
   and automatic advice when billing usage is enabled. Show the source,
   date range and freshness without adding billing requests.
 
-## 0.52.0 - Unreleased
+### Candidate search
 
 - Browse large candidate reports in pages of 30. Search, filters and counts
   cover the entire report. Changing the goal, filters or review decisions
@@ -43,7 +54,10 @@ Keep a Changelog, and the project uses semantic versioning.
 - Reuse candidate ordering, search text and per-rule coverage calculations
   across the overview and review list.
 
-## 0.51.0 - Unreleased
+### Deployment checks
+
+- Handle Git directory options, empty quoted arguments and comments in
+  deployment checks and previews.
 
 - Use the current network permission and report source to recommend the next
   action in Harness and the CLI. Explain how to opt in to history sync.
