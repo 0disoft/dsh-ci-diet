@@ -5,7 +5,7 @@ import { findingReview, workflowSourceReader } from "./findings.ts";
 import type { Goal } from "../../shared/goals.ts";
 import { MIN_TIMINGS, timingReadiness } from "../analysis/measurement-confidence.ts";
 import { DEFAULT_CONFIG } from "../data/default-config.ts";
-import { compatiblePatchVersions } from "../patch/eligibility.ts";
+import { storedPlanRulesAllowed } from "../patch/eligibility.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { inspectChanges, type auditChanges } from "../analysis/regression.ts";
 import { sampleIndex, suggestChangeSamples, isVerifiedTimingSample, type VerifiedSelection } from "../analysis/change-samples.ts";
@@ -102,11 +102,12 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
       command: "ci-diet review list --goal " + goal, rule: finding.ruleId }];
   }));
   const used = new Set(store.changesForBinding(id).filter(row => row.state !== "NOT_APPLIED").map(row => row.planId));
-  const approvals = store.plansForBinding(id).flatMap(({ plan, meta }) => {
+  const approvals = store.plansForBinding(id).flatMap(stored => {
+    const { plan, meta } = stored;
     const { payload } = plan;
-    if (used.has(plan.planId) || payload.blockers.length || payload.ruleIds.some(rule => !apply.allowedRules.includes(rule))
+    if (used.has(plan.planId) || payload.blockers.length
       || !(Date.parse(payload.expiresAt) > now.getTime()) || plan.provenance !== "observed"
-      || !meta.coverageWriteAllowed || !compatiblePatchVersions(payload.ruleIds, meta.patchVersions)) return [];
+      || !meta.coverageWriteAllowed || !storedPlanRulesAllowed(stored, apply.allowedRules)) return [];
     if (plan.status.state === "approved") {
       const nonce = store.readNonce(plan.planId);
       if (!nonce || nonce.planDigest !== plan.planDigest || nonce.nonceId !== plan.status.approvalNonceId

@@ -1,3 +1,4 @@
+import type { StoredPlan } from "./store.ts";
 import type { Attestation, Coverage, Finding, PolicySnapshot } from "../contracts/schema.ts";
 import type { CoverageLevel } from "../model/domain.ts";
 import type { HistoryBundle } from "../history/model.ts";
@@ -14,6 +15,12 @@ export type PatchRule = (typeof PATCH_RULES)[number];
 // Plans predating per-rule metadata all used the initial patch algorithm.
 export function compatiblePatchVersions(ids: readonly PatchRule[], versions?: Readonly<Record<string, string>>) {
   return ids.every(id => (versions === undefined ? "0.1.0" : versions?.[id]) === RULE_METADATA[id].patch.version);
+}
+
+export function storedPlanRulesAllowed({ plan, meta }: StoredPlan, allowedRules?: readonly PatchRule[]): boolean {
+  const ids = plan.payload.ruleIds;
+  return (allowedRules === undefined || ids.every(id => allowedRules.includes(id)))
+    && compatiblePatchVersions(ids, meta.patchVersions);
 }
 
 export function policyKindForRule(rule: PatchRule): PolicySnapshot["kind"] | null {
