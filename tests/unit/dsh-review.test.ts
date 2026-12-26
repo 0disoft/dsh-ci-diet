@@ -550,6 +550,7 @@ test("DSH 0.3 review accepts the authenticated desktop owner without a browser p
 });
 
 test("review only shows saved GitHub usage for the opted-in profile", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 19, 1) });
   const { root, store, binding, engine } = fixture(t);
   const summary = { status: "available" as const, month: "2026-12", collectedAt: "2026-12-19T00:00:00Z",
     minutes: "50", grossUsd: "2", discountUsd: "1", netUsd: "1" };

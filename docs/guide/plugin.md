@@ -152,6 +152,17 @@ snapshot when enabled. Turning the option off hides the summary and stops
 future reads. It does not erase existing snapshots or legacy history.
 Version 0.47 reports with embedded usage remain readable.
 
+The review and `simulate --auto --billing-usage` select the latest local
+repository snapshot for the current UTC month. Older snapshots are marked
+as stale after six hours. When fresh totals are missing, a saved
+`billing reconcile` import can supply the net USD amount for its stated
+date range and supported runner types. The owner, repository and month
+must match. Imports without stable IDs require the exact linked report.
+Imports without model evidence, enterprise totals and inconsistent amounts
+are excluded. The displayed CSV save time is the local file timestamp.
+CSV amounts never replace account minutes or contribute to the API discount
+comparison. A sync still checks GitHub when the API cache expires.
+
 Successful results, including empty results, are reused for less than six
 hours and only within the same UTC month. The next enabled sync refreshes
 expired data. Permission failures and unavailable results are retried on the

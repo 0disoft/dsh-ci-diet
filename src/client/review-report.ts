@@ -1,6 +1,6 @@
-import type { MonthlyUsage } from "../shared/monthly-usage.ts";
-import { convertedUsd, rateNote, type Currency } from "../shared/currency.ts";
-import { RUNNER_COST } from "../shared/runner-cost.ts";
+import { usageLine, type CsvUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
+import { convertedUsageUsd, convertedUsd, rateNote, type Currency } from "../shared/currency.ts";
+import { costPresentation } from "../shared/runner-cost.ts";
 import { nextAction } from "../shared/next-action.ts";
 import * as React from "react";
 import type { ReviewFinding, ReviewMetric, ReviewReport } from "./review.ts";
@@ -28,9 +28,6 @@ const COVERAGE_KEYS = [
 ] as const;
 
 function metricValue(metric: ReviewMetric | null | undefined, key: string, t: Translate): string {
-  if (key === "estimatedMarginalUsd" && metric?.status === "unknown" && metric.reason === "BILLING_ESTIMATE_UNCONFIGURED") {
-    return t("metric.allowanceUnknown");
-  }
   if (metric === undefined || metric === null || metric.status !== "known" || metric.value === null) {
     return t("metric.noValue");
   }
@@ -54,11 +51,10 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
   return "status.unavailable";
 }
 
-function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency): unknown {
+function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency, note?: string): unknown {
   const statusKey = metricStatusKey(metric);
   const local = metricKey.endsWith("Usd") && metric?.status === "known"
     ? convertedUsd(String(metric.value), currency, t("currency.locale")) : "";
-  const category = Object.entries(RUNNER_COST).find(([, basis]) => basis === metric?.basis)?.[0];
   return React.createElement(
     "tr",
     { key: metricKey },
@@ -76,10 +72,9 @@ function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t
         "div",
         { className: "ci-diet-metric-note" },
         React.createElement("span", { className: "ci-diet-review-status status-" + (metric?.status ?? "unknown") }, t(statusKey)),
-        React.createElement("span", null, t("metric.basis") + ": " + (category ? t("cost." + category) : metric?.basis || t("metric.none"))),
-        category || metric?.reason === "BILLING_ESTIMATE_UNCONFIGURED"
-          ? null
-          : React.createElement("span", null, t("metric.reason") + ": " + (metric?.reason || t("metric.none"))),
+        React.createElement("span", null, note ? t(note) : metric?.basis || metric?.reason || t("metric.none")),
+        !note && metric?.reason && metric.basis && !metricKey.endsWith("Usd")
+          ? React.createElement("span", null, t("metric.reason") + ": " + metric.reason) : null,
       ),
     ),
   );
@@ -93,8 +88,12 @@ export function overviewSections(
   t: Translate,
   currency: Currency,
   network: boolean,
-  usage?: MonthlyUsage,
+  monthly?: MonthlyUsage,
+  imported?: CsvUsage,
 ) {
+  const { notes, usage, csv, stale } = costPresentation(report.metrics, monthly, imported, new Date());
+  const locale = t("currency.locale");
+  const convertedCsv = csv ? convertedUsageUsd(csv.netUsd, currency, locale) : "";
   const gaps = COVERAGE_KEYS
     .map((key) => ({ key, dimension: report.coverage[key] }))
     .filter((entry) => entry.dimension.status !== "complete");
@@ -102,7 +101,7 @@ export function overviewSections(
     ? [...SUMMARY_METRICS, ...METRIC_KEYS.filter((key) => !SUMMARY_METRICS.includes(key))]
     : [...METRIC_KEYS];
   const hasConverted = currency !== "USD"
-    && (usage?.status === "available" || METRIC_KEYS.some((key) => key.endsWith("Usd") && report.metrics[key]?.status === "known"));
+    && (convertedCsv !== "" || usage?.status === "available" || METRIC_KEYS.some((key) => key.endsWith("Usd") && report.metrics[key]?.status === "known"));
 
   const lead = React.createElement(
     "div",
@@ -136,8 +135,13 @@ export function overviewSections(
           React.createElement("th", { scope: "col" }, t("metric.basis")),
         ),
       ),
-      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency))),
+      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key]))),
     ),
+    usage ? React.createElement("p", { className: "ci-diet-group-desc" },
+      ["GitHub API", stale ? t("cost.stale") : "", usageLine(usage, locale, currency)].filter(Boolean).join(" · ")) : null,
+    csv ? React.createElement("p", { className: "ci-diet-group-desc" },
+      [t("cost.csv"), csv.from + " – " + csv.to + " UTC", csv.netUsd + " USD", convertedCsv,
+        t("cost.saved") + " " + csv.savedAt.slice(0, 16).replace("T", " ") + " UTC"].filter(Boolean).join(" · ")) : null,
   );
 
   const coverage = React.createElement(

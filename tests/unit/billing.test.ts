@@ -1,7 +1,12 @@
+import { repositoryCosts } from "../../src/core/billing/evidence.ts";
+import { usageScope } from "../../src/core/billing/usage-cache.ts";
+import { ReviewService } from "../../src/dsh/host/review.ts";
+import { engineSettingsOf, defaultPluginSettings } from "../../src/core/config/plugin-settings.ts";
+import { costAdvice } from "../../src/core/analysis/cost-advice.ts";
 import { billingBreakdown } from "../../src/core/analysis/impact.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -249,4 +254,58 @@ test("a job ending at UTC midnight consumes minutes only on the preceding day", 
   ]);
   const crossing = compare("2026-10-19T23:58:00.001Z");
   assert.deepEqual(crossing.map(b => b.reason), ["MODEL_JOB_CROSSES_UTC_DAY", "MODEL_JOB_CROSSES_UTC_DAY"]);
+});
+
+test("opted-in cost evidence selects only a matching repository and UTC period and never adds CSV to API totals", async t => {
+  const root = mkdtempSync(join(tmpdir(), "diet-cost-evidence-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = PatchStore.open(join(root, "state"));
+  const saved = model(root);
+  const evidence = { ...saved, history: { ...saved.history, repositoryOwnerType: "Organization" as const, repositoryOwnerId: "42" } };
+  const now = new Date("2026-10-22T09:00:00Z");
+  const input = readGithubUsage(Buffer.from([header, row(), row({ repository: "acme/other" })].join("\n")));
+  const save = (to: string) => {
+    const result = reconcileGithubUsage(input, { ...scope, to }, evidence);
+    store.billing.save(result);
+    const at = new Date("2026-10-22T07:00:00Z");
+    utimesSync(join(store.root, "billing", result.reconciliationId + ".json"), at, at);
+  };
+  save("2026-10-21");
+  save("2026-10-20");
+  const read = (date = now) => repositoryCosts(store.billing, evidence, date, true);
+  assert.deepEqual(repositoryCosts(store.billing, evidence, now, false), {});
+  assert.deepEqual(read(), { csvUsage: { from: scope.from, to: scope.to, savedAt: "2026-10-22T07:00:00.000Z", netUsd: "0.006" } });
+  assert.deepEqual(read(new Date("2026-11-01T00:00:00Z")), {});
+  assert.deepEqual(read(new Date("2026-10-22T06:00:00Z")), {});
+  for (const mismatch of [{ repositoryOwnerId: "43" }, { repositoryId: "2" }, { repositoryOwnerType: "User" as const }]) {
+    assert.deepEqual(repositoryCosts(store.billing, { ...evidence, history: { ...evidence.history, ...mismatch } }, now, true), {});
+  }
+  store.saveHistorySnapshot(evidence.binding, evidence.history, evidence.report);
+  t.mock.timers.enable({ apis: ["Date"], now: now.getTime() });
+  const engine = engineSettingsOf({ ...defaultPluginSettings(), stateDir: store.root });
+  for (const enabled of [false, true]) {
+    const service = new ReviewService(() => root, () => ({ engine, localApplyEnabled: false, billingUsage: enabled }));
+    const result = await service.execute({ sessionId: "s", action: "load", costs: true }, "browser", new AbortController().signal);
+    const advice = costAdvice(store, evidence, now, 524288, enabled);
+    const expected = enabled ? read().csvUsage : undefined;
+    assert.deepEqual("csvUsage" in result ? result.csvUsage : undefined, expected);
+    assert.deepEqual(advice.csvUsage, expected);
+    assert.equal(advice.discountShare, null);
+    assert.equal("monthlyUsage" in result, false);
+  }
+  const permission = { status: "permission" as const, month: "2026-10", collectedAt: now.toISOString() };
+  const scopeKey = usageScope(evidence.history)!;
+  const signal = new AbortController().signal;
+  await store.billing.usage.collect(scopeKey, now, signal, async () => permission);
+  assert.deepEqual(read().monthlyUsage, permission);
+  assert.equal(read().csvUsage?.netUsd, "0.006");
+  const api = { month: "2026-10", collectedAt: now.toISOString(), status: "available" as const,
+    minutes: "20", grossUsd: "2", discountUsd: "1", netUsd: "1" };
+  await store.billing.usage.collect(scopeKey, now, signal, async () => api);
+  assert.deepEqual(read(), { monthlyUsage: api });
+  assert.deepEqual(repositoryCosts(store.billing, evidence, now, false), {});
+  const newer = { ...api, collectedAt: "2026-10-22T09:01:00Z", netUsd: "0" };
+  const withSnapshot = { ...evidence, history: { ...evidence.history, monthlyUsage: newer } };
+  assert.deepEqual(repositoryCosts(store.billing, withSnapshot, now, true), { monthlyUsage: api });
+  assert.deepEqual(repositoryCosts(store.billing, withSnapshot, new Date(newer.collectedAt), true), { monthlyUsage: newer });
 });

@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { digestOf } from "../../shared/cdj1.ts";
-import { isMonthlyUsage, type MonthlyUsage } from "../../shared/monthly-usage.ts";
+import { freshUsage, isMonthlyUsage, type MonthlyUsage } from "../../shared/monthly-usage.ts";
 import type { HistoryBundle } from "../history/model.ts";
 
-export const USAGE_TTL_MS = 6 * 60 * 60 * 1000;
+export { USAGE_TTL_MS } from "../../shared/monthly-usage.ts";
 
 export interface UsageScope {
   ownerType: "User" | "Organization";
@@ -63,8 +63,7 @@ export class UsageCache {
     const month = now.toISOString().slice(0, 7);
     const cached = this.read(scope, month);
     if (!force && cached && (cached.status === "available" || cached.status === "empty")) {
-      const age = now.getTime() - Date.parse(cached.collectedAt);
-      if (age >= 0 && age < USAGE_TTL_MS) return cached;
+      if (freshUsage(cached, now)) return cached;
     }
     const key = keyOf(scope, month);
     const id = resolve(this.io.root, key);

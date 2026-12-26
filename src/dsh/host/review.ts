@@ -25,7 +25,7 @@ import { cd005Recommendations } from "../../core/rules/cd005.ts";
 import { defaultStateDir } from "../../core/state/paths.ts";
 import type { SavedMeasurement } from "../../core/analysis/saved-measurement.ts";
 import { currentFindingReports, findingLifecycle, latestEvaluations, recordFindingReview, workflowSourceReader } from "../../core/review/findings.ts";
-import { usageScope } from "../../core/billing/usage-cache.ts";
+import { repositoryCosts } from "../../core/billing/evidence.ts";
 import { reviewRuleQuality } from "../../core/review/quality.ts";
 import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../core/review/store.ts";
 
@@ -259,12 +259,7 @@ export class ReviewService {
       const evidence = (settings.billingUsage || request.costs) && binding && primary && reportMode(primary) === "history"
         ? snapshot?.evidence ?? reader.readHistoryEvidence(binding.bindingId) : null;
       const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
-      const scope = history && usageScope(history);
-      const month = now.toISOString().slice(0, 7);
-      const monthlyUsage = !settings.billingUsage ? undefined : (scope && reader.billing.usage.read(scope, month))
-        ?? (scope && history && history.requestedTo.slice(0, 7) !== month
-          ? reader.billing.usage.read(scope, history.requestedTo.slice(0, 7)) : null)
-        ?? history?.monthlyUsage;
+      const costs = history && evidence ? repositoryCosts(reader.billing, evidence, now, settings.billingUsage === true) : {};
       const retryHistory = request.reliability && binding ? snapshot?.latest ?? reader.readLatestHistory(binding.bindingId) : null;
       const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
@@ -273,9 +268,9 @@ export class ReviewService {
         priceVersion: primary?.pricingSnapshot.pricingSnapshotId ?? null,
         staticPriceVersion: secondary?.pricingSnapshot.pricingSnapshotId ?? null,
         billingUsage: settings.billingUsage === true,
-        ...(monthlyUsage ? { monthlyUsage } : {}),
+        ...costs,
         ...(request.costs && (!diagnosis || diagnosis.status === "synced" || diagnosis.status === "partial") ? { costs: history && evidence ? adviceRows(costAdvice(reader, evidence, now,
-          settings.engine.config.storage.workflowMaxBytes, settings.billingUsage === true)) : [{ key: "sync", text: "" }] } : {}),
+          settings.engine.config.storage.workflowMaxBytes, settings.billingUsage === true, costs)) : [{ key: "sync", text: "" }] } : {}),
         displayCurrency: settings.displayCurrency ?? "auto",
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,

@@ -500,6 +500,7 @@ test("account setup saves without a switch and clearing or resetting returns to 
   assert.equal(input("billingIncludedMinutes").props.value, "");
   assert.ok(JSON.stringify(render()).includes("billing.auto"));
   type("billingIncludedMinutes", "0");
+  assert.ok(JSON.stringify(render()).includes("billing.partial"));
   assert.ok(JSON.stringify(render()).includes("billing.auto"));
   type("billingAccountMinutesUsed", "0");
   assert.ok(JSON.stringify(render()).includes("billing.ready"));
@@ -1199,4 +1200,19 @@ test("candidate controls page through the report and ignore late results after a
   await h.settle();
   assert.ok(!findElement(h.render(), e => e.props.children === "Job 29"));
   assert.ok(findElement(h.render(), e => e.props.children === "Job 30"));
+});
+
+test("review labels imported usage by range and keeps allowance estimates separate", async () => {
+  const h = reviewHarness(async () => ({ root: "/workspace", bindingId: "b", billingUsage: true,
+    csvUsage: { from: "2026-10-01", to: "2026-10-15", netUsd: "1.0704", savedAt: "2026-10-16T12:34:00Z" },
+    report: { mode: "history", reportId: "report", findings: [], metrics: {
+      estimatedMarginalUsd: { status: "unknown", value: null, basis: "allowance_unknown", reason: "BILLING_ESTIMATE_UNCONFIGURED" },
+      actualBilledUsd: { status: "unknown", value: null, basis: "billing_not_queried", reason: "BILLING_NOT_QUERIED" },
+    } }, plans: [], changes: [] }), REVIEW_DICTIONARIES.ko);
+  h.render(); await h.settle();
+  const text = JSON.stringify(h.render());
+  assert.match(text, /CSV .*2026-10-01 – 2026-10-15 UTC .*1.0704 USD .*KRW.*2026-10-16 12:34 UTC/);
+  assert.ok(text.includes(REVIEW_DICTIONARIES.ko["metric.allowanceUnknown"]));
+  assert.ok(text.includes(REVIEW_DICTIONARIES.ko["cost.noInvoice"]));
+  assert.doesNotMatch(text, /BILLING_NOT_QUERIED|allowance_unknown|0\.000000 USD/);
 });

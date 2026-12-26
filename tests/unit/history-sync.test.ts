@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { PatchStore } from "../../src/core/patch/store.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLocalBinding } from "../../src/core/scan/binding.ts";
@@ -1250,7 +1254,9 @@ test("sync preserves cost evidence and only standard public jobs qualify as free
   assert.equal(metrics([]).estimatedMarginalUsd.status, "unknown");
 });
 
-test("billing is opt-in and does not replace history metrics or break sync on denial", async () => {
+test("billing is opt-in and does not replace history metrics or break sync on denial", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "diet-billing-sync-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const transport = fakeTransport();
   const original = transport.get.bind(transport);
   let calls = 0;
@@ -1262,7 +1268,7 @@ test("billing is opt-in and does not replace history metrics or break sync on de
       { product: "Actions", unitType: "minutes", grossQuantity: 600, grossAmount: 5, discountAmount: 2, netAmount: 3 },
     ] });
   };
-  const options = { owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD005"] as const };
+  const options = { usageCache: PatchStore.open(dir).billing.usage, owner: "o", repo: "r", config: config(), now: NOW, transport, enabledRules: ["CD005"] as const };
   const normal = await syncRepositoryHistory(options);
   assert.equal(calls, 0);
   assert.equal(normal.history.monthlyUsage, undefined);
@@ -1278,4 +1284,8 @@ test("billing is opt-in and does not replace history metrics or break sync on de
   assert.equal(report.metrics.actualBilledUsd.status, "unknown");
   assert.equal(report.metrics.estimatedMarginalUsd.value, "0.000000");
   assert.equal(calls, 2);
+  const cached = await syncRepositoryHistory({ ...options, billingUsage: true });
+  assert.deepEqual(cached.monthlyUsage, synced.monthlyUsage);
+  assert.equal((await syncRepositoryHistory(options)).monthlyUsage, undefined);
+  assert.equal(calls, 2, "no extra billing requests on cache hit or after opt-out");
 });

@@ -34,3 +34,27 @@ const labels = {
   "es": { title: "Runners de GitHub Actions del repositorio (UTC)", gross: "Bruto", discount: "Descuento", net: "Importe neto", permission: "Verifica el permiso de lectura de facturación de GitHub", empty: "Sin datos de uso de runners", unavailable: "Consumo no disponible" },
   "fr": { title: "Runners GitHub Actions du dépôt (UTC)", gross: "Brut", discount: "Remise", net: "Montant net", permission: "Vérifiez les droits de lecture de la facturation GitHub", empty: "Aucune utilisation signalée", unavailable: "Utilisation indisponible" },
 } as const;
+
+export const USAGE_TTL_MS = 6 * 60 * 60 * 1000;
+
+export function freshUsage(usage: MonthlyUsage, now: Date): boolean {
+  const age = now.getTime() - Date.parse(usage.collectedAt);
+  return usage.month === now.toISOString().slice(0, 7) && age >= 0 && age < USAGE_TTL_MS;
+}
+
+/** A CSV range may cover only part of a month and only supported runner SKUs. */
+export interface CsvUsage {
+  from: string;
+  to: string;
+  savedAt: string;
+  netUsd: string;
+}
+
+export function isCsvUsage(value: unknown): value is CsvUsage {
+  return !!value && typeof value === "object"
+    && "from" in value && typeof value.from === "string" && /^\d{4}-\d\d-\d\d$/.test(value.from)
+    && "to" in value && typeof value.to === "string" && /^\d{4}-\d\d-\d\d$/.test(value.to)
+    && value.to >= value.from && value.to.slice(0, 7) === value.from.slice(0, 7)
+    && "savedAt" in value && typeof value.savedAt === "string" && Number.isFinite(Date.parse(value.savedAt))
+    && "netUsd" in value && typeof value.netUsd === "string" && /^-?\d{1,35}(?:\.\d{1,18})?$/.test(value.netUsd);
+}

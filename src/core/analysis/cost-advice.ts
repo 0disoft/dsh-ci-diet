@@ -1,3 +1,5 @@
+import { repositoryCosts, type RepositoryCosts } from "../billing/evidence.ts";
+import { freshUsage } from "../../shared/monthly-usage.ts";
 import { usageScope } from "../billing/usage-cache.ts";
 import type { PatchStore } from "../patch/store.ts";
 import type { HistoryEvidence } from "../report/store.ts";
@@ -41,20 +43,20 @@ export function combinedSavings(report: Model, excluded = new Set<string>()) {
   };
 }
 
-function discounts(store: PatchStore, evidence: HistoryEvidence, now: Date) {
+function discounts(store: PatchStore, evidence: HistoryEvidence, now: Date, b: RepositoryCosts["monthlyUsage"]) {
   const scope = usageScope(evidence.history);
   if (!scope) return null;
   const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const pair = [previous, now].map(date => store.billing.usage.read(scope, date.toISOString().slice(0, 7)));
-  const [a, b] = pair;
-  if (a?.status !== "available" || b?.status !== "available" || !Number(a.grossUsd) || !Number(b.grossUsd)
-    || Date.parse(b.collectedAt) > now.getTime()) return null;
+  if (b?.status !== "available" || !freshUsage(b, now) || !Number(b.grossUsd)) return null;
+  const a = store.billing.usage.read(scope, previous.toISOString().slice(0, 7));
+  if (a?.status !== "available" || !Number(a.grossUsd)) return null;
   const before = Number(a.discountUsd) / Number(a.grossUsd);
   const after = Number(b.discountUsd) / Number(b.grossUsd);
   return { beforeAt: a.collectedAt, afterAt: b.collectedAt, before, after, percentagePoints: (after - before) * 100 };
 }
 
-export function costAdvice(store: PatchStore, evidence: HistoryEvidence, now: Date, workflowLimit: number, billing: boolean) {
+export function costAdvice(store: PatchStore, evidence: HistoryEvidence, now: Date, workflowLimit: number, billing: boolean,
+  costs = repositoryCosts(store.billing, evidence, now, billing)) {
   const { history, report, binding } = evidence;
   const latest = latestEvaluations(store.reviews.list(binding.bindingId));
   const source = workflowSourceReader(binding, workflowLimit);
@@ -68,7 +70,8 @@ export function costAdvice(store: PatchStore, evidence: HistoryEvidence, now: Da
       || (a.reductionSeconds ?? 0) - (b.reductionSeconds ?? 0));
   return {
     schemaVersion: 1, reportId: report.reportId, model: "List-price scenarios only. Only combined includes overlapping intervals once. Other observations are non-additive.",
-    drivers, discountShare: billing ? discounts(store, evidence, now) : null,
+    ...(billing ? costs : {}),
+    drivers, discountShare: billing ? discounts(store, evidence, now, costs.monthlyUsage) : null,
     combined: combinedSavings(report, hidden),
     retry: { partial: retry.partial, unverifiedSeconds: retry.unverifiedSeconds,
       candidates: retry.rows.filter(r => r.retrySeconds > 0).map(r => ({

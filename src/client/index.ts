@@ -198,7 +198,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
 
   const changedKeys = new Set([...Object.keys(draft), ...resets]);
   const valueOf = (key: string) => draft[key] !== undefined ? draft[key] : snapshot.value?.[key];
-  const billingReady = ["billingIncludedMinutes", "billingAccountMinutesUsed"].every((key) => {
+  const billingValues = ["billingIncludedMinutes", "billingAccountMinutesUsed"].filter((key) => {
     if (resets.includes(key)) return false;
     const raw = valueOf(key);
     return (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== ""))
@@ -297,7 +297,8 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
       group === "billing" ? React.createElement("p", { className: "ci-diet-notice ci-diet-tonal", role: "status" }, t("billing.auto"),
-        billingReady ? React.createElement("span", { className: "ci-diet-ready" }, t("billing.ready")) : null) : null,
+        billingValues.length ? React.createElement("span", { className: "ci-diet-ready" },
+          t(billingValues.length === 2 ? "billing.ready" : "billing.partial")) : null) : null,
       group === "billing" ? billingPrimaryRows.flatMap((row, i) =>
         i === currencyRowIndex && note
           ? [row, React.createElement("p", { key: "rate-note", className: "ci-diet-settings-rate-note" }, note)]

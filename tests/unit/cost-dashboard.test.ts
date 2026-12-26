@@ -1,3 +1,4 @@
+import { costPresentation } from "../../src/shared/runner-cost.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { execFileSync } from "node:child_process";
@@ -133,4 +134,31 @@ test("diagnosis distinguishes a failed Git lookup from a missing GitHub origin a
   assert.equal(result.diagnosis?.status, "gitUnavailable");
   assert.ok("report" in result && result.report?.mode === "static");
   assert.equal(existsSync(join(stateDir, "reports")), true);
+});
+
+test("cost presentation preserves observed work, overlapping intervals, manual zero and unknown allowance", () => {
+  const now = new Date("2026-10-20T06:00:00Z");
+  const usage = { status: "available" as const, month: "2026-10", collectedAt: "2026-10-20T00:00:00Z",
+    minutes: "900", grossUsd: "10", discountUsd: "5", netUsd: "5" };
+  const jobs = [{ jobId: "j", durationMillis: 120000, sku: knownString("actions_linux", "fixture"),
+    removals: [{ findingId: "a", startMillis: 0, endMillis: 90000 }, { findingId: "b", startMillis: 30000, endMillis: 120000 }] }];
+  const metrics = (category: "free" | "mixed" | "standard", accountMinutesUsed?: number) =>
+    computeReportMetrics(jobs, { pricingSnapshot: snapshot, category, unavailableReason: "none",
+      billing: accountMinutesUsed === undefined ? null : { includedMinutes: 0, accountMinutesUsed } }).metrics;
+  const report = metrics("standard");
+  const view = costPresentation(report, usage, undefined, now);
+  assert.equal(view.stale, true);
+  assert.equal(costPresentation(report, usage, undefined, new Date(+now - 1)).stale, false);
+  assert.equal(view.notes.estimatedMarginalUsd, "cost.standard");
+  assert.equal(report.observedRunnerSeconds.value, 120);
+  assert.equal(report.candidateRemovableSeconds.value, 120);
+  assert.equal(report.listPriceUsd.value, "0.016000");
+  assert.equal(report.estimatedMarginalUsd.value, null);
+  assert.equal(report.actualBilledUsd.value, null);
+  assert.equal(metrics("standard", 0).estimatedMarginalUsd.value, "0.000000");
+  assert.equal(metrics("standard", 2).estimatedMarginalUsd.value, "0.016000");
+  assert.equal(costPresentation(metrics("mixed", 2), usage, undefined, now).notes.estimatedMarginalUsd, "cost.mixed");
+  assert.equal(metrics("mixed", 2).estimatedMarginalUsd.value, null);
+  assert.equal(metrics("free", 2).estimatedMarginalUsd.value, "0.000000");
+  assert.equal(costPresentation(metrics("free"), usage, undefined, now).notes.estimatedMarginalUsd, "cost.free");
 });

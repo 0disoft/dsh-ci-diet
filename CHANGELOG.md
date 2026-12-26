@@ -3,6 +3,15 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.53.0 - Unreleased
+
+- Distinguish observed time, list-price savings, allowance-based estimates
+  and reported usage. Explain missing data and partially entered account
+  minutes without treating unknown amounts as zero.
+- Reuse matching repository usage and model-linked CSV summaries in review
+  and automatic advice when billing usage is enabled. Show the source,
+  date range and freshness without adding billing requests.
+
 ## 0.52.0 - Unreleased
 
 - Browse large candidate reports in pages of 30. Search, filters and counts

@@ -1,3 +1,4 @@
+import { usageScope as repositoryScope } from "./usage-cache.ts";
 import { historyIdentity, matchesHistoryIdentity } from "../analysis/report-id.ts";
 import { digestOf } from "../../shared/cdj1.ts";
 import { loadPricingSnapshot } from "../data/index.ts";
@@ -242,6 +243,7 @@ export function reconcileGithubUsage(usage: GithubUsage, scope: BillingScope, ev
       model: modeledRow === undefined ? null : displayModel(modeledRow, model?.rates.get(sku)),
       reportedMinusModeledMinutes: comparable ? usageDecimal(source!.quantity - wholeMinutes(modeledRow!.baselineMinutes)) : null };
   });
+  const identity = model?.history.repositoryOwnerId ? repositoryScope(model.history) : null;
   const result = {
     schemaVersion: 1 as const, engineVersion: ENGINE_VERSION,
     scope: { ...scope, dateTimezone: "UTC" as const },
@@ -254,6 +256,7 @@ export function reconcileGithubUsage(usage: GithubUsage, scope: BillingScope, ev
       amountMismatchLines,
     },
     model: model === null ? null : {
+      ...(identity ? { repositoryScopeId: digestOf(identity) } : {}),
       reportId: model.report.reportId, historyWindow: { from: model.history.requestedFrom, to: model.history.requestedTo },
       pricingSnapshotId: model.report.pricingSnapshot.pricingSnapshotId, pricingSnapshotHash: model.report.pricingSnapshot.contentHash,
       scopeBasis: "jobs from runs selected by creation time" as const,

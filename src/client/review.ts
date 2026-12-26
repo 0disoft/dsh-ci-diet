@@ -1,6 +1,6 @@
 import { candidateControls, suppressionStatus, useCandidates } from "./review-candidates.ts";
 import type { CandidatePage } from "../shared/candidates.ts";
-import { usageLine, isMonthlyUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
+import { isCsvUsage, isMonthlyUsage, type CsvUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, type Goal } from "../shared/goals.ts";
 import { METRIC_KEYS, candidateGroups, overviewSections } from "./review-report.ts";
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
@@ -163,6 +163,7 @@ export interface ReviewData {
   readonly staticPriceVersion: string;
   readonly billingUsage: boolean;
   readonly monthlyUsage?: MonthlyUsage;
+  readonly csvUsage?: CsvUsage;
   readonly displayCurrency: CurrencyChoice;
   readonly report: ReviewReport | null;
   readonly staticReport: ReviewReport | null;
@@ -378,6 +379,7 @@ function normalizeReview(value: unknown): ReviewData | null {
     } : undefined,
     staticPriceVersion: textOf(value.staticPriceVersion),
     repository: textOf(value.repository), priceVersion: textOf(value.priceVersion), billingUsage: value.billingUsage === true,
+    csvUsage: isCsvUsage(value.csvUsage) ? value.csvUsage : undefined,
     monthlyUsage: isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
     displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
     report: normalizeReport(value.report),
@@ -841,7 +843,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const parts = report && view
           ? overviewSections(report, view.total - view.hidden, view.pending || view.error ? undefined : view.top,
               () => navigate("candidates"), t, currency, review.networkEnabled,
-              report === review.report ? review.monthlyUsage : undefined)
+              report === review.report ? review.monthlyUsage : undefined, report === review.report ? review.csvUsage : undefined)
           : null;
 
         bodyChildren.push(React.createElement("section", { key: "overview-lead", className: "ci-diet-overview-lead" },
@@ -856,13 +858,9 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           parts?.lead ?? null));
 
         // Supporting 1: unified metrics table plus monthly actual usage kept visually distinct.
-        const showUsage = review.monthlyUsage && !showStatic;
-        if (parts || showUsage) {
-          bodyChildren.push(React.createElement("div", { key: "metrics-band", className: "ci-diet-stack-md" },
-            parts?.metrics ?? null,
-            showUsage ? React.createElement("p", { key: "monthly-usage", className: "ci-diet-notice ci-diet-tonal" },
-              usageLine(review.monthlyUsage!, locale, currency)) : null));
-        }
+        if (parts) bodyChildren.push(React.createElement("div", {
+          key: "metrics-band", className: "ci-diet-stack-md",
+        }, parts.metrics));
 
         // Supporting 2: coverage gaps and single consolidated context metadata grid.
         if (report === null && !review.diagnosis) {

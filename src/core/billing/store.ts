@@ -1,6 +1,8 @@
-import { UsageCache } from "./usage-cache.ts";
+import { digestOf } from "../../shared/cdj1.ts";
+import { isCsvUsage, type CsvUsage } from "../../shared/monthly-usage.ts";
+import { UsageCache, type UsageScope } from "./usage-cache.ts";
 import type { reconcilePortfolio } from "./portfolio.ts";
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { StoreCorruptionError } from "../support/store-files.ts";
 import { billingReconciliationId, type BillingReconciliation } from "./reconcile.ts";
@@ -51,6 +53,44 @@ export class BillingStore {
       // Report an invalid record without printing any billing fields.
     }
     throw new StoreCorruptionError(path, "billing reconciliation content mismatch");
+  }
+
+  /** Only model-linked repository reconciliations can establish repository identity.
+   * Legacy imports without IDs remain usable for the exact source report only. */
+  latestCsv(scope: UsageScope, reportId: string, now: Date): CsvUsage | undefined {
+    if (!scope.repository) return;
+    const scopeId = digestOf(scope);
+    const today = now.toISOString().slice(0, 10);
+    const month = today.slice(0, 7);
+    const directory = join(this.io.root, "billing");
+    let files: string[];
+    try {
+      if (!lstatSync(directory).isDirectory()) return;
+      files = readdirSync(directory);
+    } catch { return; }
+    let latest: CsvUsage | undefined;
+    for (const file of files.sort()) {
+      if (!/^billing_[a-f0-9]{64}\.json$/.test(file)) continue;
+      try {
+        const id = file.slice(0, -5);
+        const savedAt = lstatSync(this.path(id)).mtime;
+        if (savedAt > now || savedAt.toISOString().slice(0, 7) !== month) continue;
+        const row = this.read(id);
+        if (!row || !("buckets" in row) || !row.model) continue;
+        const { source, scope: range, model } = row;
+        if (source.kind !== "github-metered-usage-csv" || source.currency !== "USD" || range.dateTimezone !== "UTC"
+          || range.account.kind !== scope.ownerType.toLowerCase() || range.account.name !== scope.owner
+          || range.repository !== scope.repository.name || range.from.slice(0, 7) !== month || range.to > today
+          || !source.inScope.rows || source.amountMismatchLines.length) continue;
+        if (model.repositoryScopeId ? model.repositoryScopeId !== scopeId : model.reportId !== reportId) continue;
+        const candidate = { from: range.from, to: range.to, savedAt: savedAt.toISOString(), netUsd: source.inScope.netUsd };
+        if (isCsvUsage(candidate) && (!latest || candidate.to > latest.to
+          || (candidate.to === latest.to && candidate.savedAt > latest.savedAt))) latest = candidate;
+      } catch {
+        // Invalid optional imports are never a basis for automatic estimates.
+      }
+    }
+    return latest;
   }
 
   save(record: BillingRecord): BillingRecord {
