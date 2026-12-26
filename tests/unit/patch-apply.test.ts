@@ -619,6 +619,38 @@ for (const missingFile of ["manifest.json", "before.yml"] as const) {
   });
 }
 
+for (const damaged of ["before.yml", "manifest.json"] as const) {
+  test("revert refuses mismatched " + damaged + " and restores the original only after repair", async t => {
+    const f = setup();
+    t.after(() => rmSync(f.root, { recursive: true, force: true }));
+    const planId = f.plan.planId;
+    approvePlan({ store: f.store, planId, confirmation: approvalConfirmation(f.plan),
+      subjectId: "tester", channel: "human-cli", now: f.now });
+    const applied = await applyPlan({ store: f.store, planId, now: f.now, subjectId: "tester" });
+    assert.equal(applied.state, "applied");
+    assert.ok(applied.change);
+    const { changeId } = applied.change;
+    const patched = readFileSync(f.file);
+    const path = join(f.store.root, "backups", changeId, damaged);
+    const original = readFileSync(path);
+    const backup = f.store.readBackup(changeId);
+    assert.ok(backup);
+    writeFileSync(path, damaged === "before.yml" ? f.text.replace("npm test", "npm lint")
+      : JSON.stringify({ ...backup.manifest, beforeHash: backup.manifest.afterHash }));
+
+    const result = await revertChange({ store: f.store, changeId, now: f.now });
+    assert.deepEqual(result, { state: "RECOVERY_REQUIRED", reason: "BACKUP_HASH_MISMATCH" });
+    assert.deepEqual(readFileSync(f.file), patched);
+    const reopened = PatchStore.open(f.store.root);
+    assert.equal(reopened.readChange(changeId)?.state, "RECOVERY_REQUIRED");
+    writeFileSync(path, original);
+    const retry = await revertChange({ store: reopened, changeId, now: f.now });
+    assert.equal(retry.state, "REVERTED");
+    assert.equal(reopened.readChange(changeId)?.state, "REVERTED");
+    assert.deepEqual(readFileSync(f.file), Buffer.from(f.text));
+  });
+}
+
 test("revert leaves the target untouched when the restore journal cannot be written", async (t) => {
   const f = setup();
   approvePlan({ store: f.store, planId: f.plan.planId, confirmation: approvalConfirmation(f.plan),
