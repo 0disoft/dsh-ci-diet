@@ -344,6 +344,7 @@ export class GhTransport {
       let waited = 0;
       try {
         const { response, bytes } = await this.dispatch(rendered, cached?.etag ?? null, sample);
+        throwIfAborted(this.signal);
         if (response.notified304 && cached !== undefined) {
           this.remember(rendered, cached.response, cached.bytes);
           return { ...cached.response, status: 304 };

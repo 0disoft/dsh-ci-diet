@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { compareRuns } from "../../src/core/analysis/run-comparison.ts";
@@ -142,6 +142,28 @@ test("collector uses read-only attempt-specific jobs and fails closed for incomp
   for (const options of [{ failed: true }, { partial: true }, { changedAttempt: true }, { missingTime: true }]) {
     await assert.rejects(collectRunObservation("owner/repo", 1, { runner: api(options).runner }));
   }
+});
+
+test("compare discards a successful final response when the caller cancels before delivery", async t => {
+  const root = mkdtempSync(join(tmpdir(), "ci-diet-compare-cancel-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const mock = api();
+  const controller = new AbortController();
+  let stdout = "", stderr = "";
+  const status = await compareCommand(["--repo", "owner/repo", "--before-run", "1", "--after-run", "2",
+    "--network", "--out", "comparison.json"], {
+    cwd: root, env: {}, clock: systemClock, signal: controller.signal,
+    stdout: { write: value => { stdout += value; } }, stderr: { write: value => { stderr += value; } },
+  }, async args => {
+    const result = await mock.runner(args);
+    if (mock.calls.length === 6) controller.abort(new Error("cancelled during final response"));
+    return result;
+  });
+  assert.equal(mock.calls.length, 6);
+  assert.equal(status, 130);
+  assert.match(stderr, /cancelled during final response/);
+  assert.equal(stdout, "");
+  assert.equal(existsSync(join(root, "comparison.json")), false);
 });
 
 test("compare CLI requires opt-in, writes standalone HTML and preserves an existing output file", async (t) => {

@@ -47,6 +47,7 @@ export async function compareCommand(argv: readonly string[], context: CliContex
       const options = { signal: deadline.signal, ...(runner === undefined ? {} : { runner }) };
       const left = await collectRunObservation(repo, Number(before), options);
       const right = await collectRunObservation(repo, Number(after), options);
+      deadline.signal.throwIfAborted();
       const report = compareRuns(left, right);
       const output = format === "html" ? renderRunComparison(report, resolveRequestedLocale(lang, context.env)) : JSON.stringify(report, null, 2) + "\n";
       writeNewOutput(context, cwd, out, output);

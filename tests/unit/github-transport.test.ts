@@ -457,6 +457,19 @@ describe("gh transport", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("rejects a late successful response after cancellation and settles the request once", async () => {
+    const controller = new AbortController();
+    const reason = new Error("sync cancelled");
+    const ledger = budget();
+    const transport = new GhTransport({ budget: ledger, signal: controller.signal, runner: async () => {
+      controller.abort(reason);
+      return { exitCode: 0, stderr: "", stdout: httpResponse(200, { id: 42 }) };
+    } });
+    await assert.rejects(transport.get({ path: "/repos/owner/repo" }, "discovery"), error => error === reason);
+    assert.equal(ledger.used, 1);
+    assert.equal(ledger.snapshot().inFlight, 0);
+  });
+
   it("stops a retry pause when the signal aborts", async () => {
     const { runner, calls } = runnerFrom(httpResponse(429, null, { "retry-after": "600" }), httpResponse(200, { ok: true }));
     const controller = new AbortController();
