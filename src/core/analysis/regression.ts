@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import type { AppliedChange, ByteEdit } from "../contracts/schema.ts";
 import { allowedPaths } from "../patch/semantic.ts";
+import { sourceHashOf } from "../patch/plan.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { createLocalBinding } from "../scan/binding.ts";
 import { StoreCorruptionError } from "../support/store-files.ts";
@@ -124,7 +125,7 @@ export function* inspectChanges(store: PatchStore, bindingId: string, root: stri
     const file = files.workflows.find(row => row.path === change.workflowPath);
     if (!file) return files.skipped.some(row => row.path === change.workflowPath || row.path === ".github/workflows")
       ? "unknown" : "removed";
-    if (!hashes.has(file.path)) hashes.set(file.path, parseWorkflow(file.path, file.text).sha256);
+    if (!hashes.has(file.path)) hashes.set(file.path, sourceHashOf(file.text));
     if (hashes.get(file.path) === change.after.hash) return "maintained";
     let backup, plan;
     try {
@@ -135,7 +136,7 @@ export function* inspectChanges(store: PatchStore, bindingId: string, root: stri
       throw error;
     }
     if (!backup || !plan || plan.planDigest !== change.planDigest
-      || parseWorkflow(file.path, backup.afterText).sha256 !== change.after.hash) return "unknown";
+      || sourceHashOf(backup.afterText) !== change.after.hash) return "unknown";
     return targetState(backup.afterText, file.text, plan.payload.edits);
   }
   for (const change of selected) {
