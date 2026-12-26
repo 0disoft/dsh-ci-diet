@@ -24,10 +24,10 @@ export function convertedUsd(usd: string, currency: Currency, locale: string): s
   return convertedUsageUsd(usd, currency, locale);
 }
 
-/** Monthly usage can retain up to 18 decimals. Round only after conversion. */
+/** CSV totals can be signed and contain 35 integer digits and 18 decimals. Round only after conversion. */
 export function convertedUsageUsd(usd: string, currency: Currency, locale: string): string {
-  if (currency === "USD" || !/^\d{1,18}(?:\.\d{1,18})?$/.test(usd)) return "";
-  const [whole, fraction = ""] = usd.split(".");
+  if (currency === "USD" || !/^-?\d{1,35}(?:\.\d{1,18})?$/.test(usd)) return "";
+  const [whole, fraction = ""] = usd.replace(/^-/, "").split(".");
   const amountUnits = BigInt(whole + fraction);
   const digits = currency === "KRW" || currency === "JPY" ? 0 : 2;
   const divisor = 10n ** BigInt(fraction.length) * BigInt(rates.USD);
@@ -36,10 +36,14 @@ export function convertedUsageUsd(usd: string, currency: Currency, locale: strin
   const tiny = units === 0n && amountUnits > 0n;
   const scale = 10n ** BigInt(digits);
   const displayed = tiny ? 1n : units;
-  const amount = format.formatToParts(displayed / scale)
+  const negative = usd.startsWith("-") && amountUnits !== 0n;
+  const integer = displayed / scale;
+  // Negative zero preserves the locale's sign placement for sub-unit amounts.
+  const signed = negative ? (integer === 0n ? -0 : -integer) : integer;
+  const amount = format.formatToParts(signed)
     .map(part => part.type === "fraction" ? String(displayed % scale).padStart(digits, "0") : part.value)
     .join("");
-  return (tiny ? "< " : "≈ ") + amount;
+  return (tiny ? (negative ? "> " : "< ") : "≈ ") + amount;
 }
 
 export function rateNote(currency: Currency, locale: string): string {
