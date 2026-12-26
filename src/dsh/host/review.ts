@@ -273,7 +273,8 @@ export class ReviewService {
       const history = evidence && evidence.report.reportId === primary?.reportId ? evidence.history : null;
       const costs = history && evidence ? repositoryCosts(reader.billing, evidence, now, settings.billingUsage === true) : {};
       const retryHistory = request.reliability && binding ? snapshot?.latest ?? reader.readLatestHistory(binding.bindingId) : null;
-      const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes) : null;
+      const progress = request.dashboard && binding ? dashboard(reader, binding, settings.engine.config.storage.workflowMaxBytes,
+        undefined, "cost", now, settings.engine.config.apply) : null;
       return { root, bindingId: binding?.bindingId ?? null, localApplyEnabled: settings.localApplyEnabled, networkEnabled: settings.engine.networkEnabled,
         ...(diagnosis || preview ? { diagnosis: diagnosis ?? preview } : {}),
         repository: binding?.repositoryFullName ?? null,

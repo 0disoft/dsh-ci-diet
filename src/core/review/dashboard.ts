@@ -4,6 +4,7 @@ import { prioritize } from "../analysis/priorities.ts";
 import { findingReview, workflowSourceReader } from "./findings.ts";
 import type { Goal } from "../../shared/goals.ts";
 import { MIN_TIMINGS, timingReadiness } from "../analysis/measurement-confidence.ts";
+import { DEFAULT_CONFIG } from "../data/default-config.ts";
 import { compatiblePatchVersions } from "../patch/eligibility.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { inspectChanges, type auditChanges } from "../analysis/regression.ts";
@@ -47,7 +48,7 @@ export function measurementTask(previous: ChangeEffect | undefined, proposal: Ve
   return result(degraded ? "review" : "monitor", "UNCHANGED");
 }
 
-export function dashboard(store: PatchStore, binding: RepositoryBinding, maxBytes: number, reconciliation?: string, goal: Goal = "cost", now = new Date()) {
+export function dashboard(store: PatchStore, binding: RepositoryBinding, maxBytes: number, reconciliation?: string, goal: Goal = "cost", now = new Date(), apply = DEFAULT_CONFIG.apply) {
   const id = binding.bindingId;
   const reports = currentFindingReports(store, id);
   const findings = new Set(reports.flatMap(r => r.findings.map(f => f.fingerprint)));
@@ -103,10 +104,15 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
   const used = new Set(store.changesForBinding(id).filter(row => row.state !== "NOT_APPLIED").map(row => row.planId));
   const approvals = store.plansForBinding(id).flatMap(({ plan, meta }) => {
     const { payload } = plan;
-    if (plan.status.state === "approved" || used.has(plan.planId) || payload.blockers.length
+    if (used.has(plan.planId) || payload.blockers.length || payload.ruleIds.some(rule => !apply.allowedRules.includes(rule))
       || !(Date.parse(payload.expiresAt) > now.getTime()) || plan.provenance !== "observed"
-      || !meta.coverageWriteAllowed || !compatiblePatchVersions(payload.ruleIds, meta.patchVersions)
-      || read(payload.workflowPath)?.hash !== payload.sourceHash) return [];
+      || !meta.coverageWriteAllowed || !compatiblePatchVersions(payload.ruleIds, meta.patchVersions)) return [];
+    if (plan.status.state === "approved") {
+      const nonce = store.readNonce(plan.planId);
+      if (!nonce || nonce.planDigest !== plan.planDigest || nonce.nonceId !== plan.status.approvalNonceId
+        || now.getTime() < Date.parse(nonce.createdAt) + apply.approvalTtlSeconds * 1000) return [];
+    }
+    if (read(payload.workflowPath)?.hash !== payload.sourceHash) return [];
     return [{ stage: "approvals", id: plan.planId, file: payload.workflowPath, command: "ci-diet plans" }];
   });
   const tasks = ["review","remeasure","ready","collect"].flatMap(stage => changes.filter(row => row.stage === stage)

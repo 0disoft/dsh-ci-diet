@@ -81,12 +81,12 @@ export function reviewCommand(argv: readonly string[], context: CliContext): num
     if (action === "next") {
       const limit = Number(options.get("--limit") ?? 5);
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("LIMIT_1_TO_100");
-      const tasks = dashboard(store, binding, config.storage.workflowMaxBytes, undefined, goal, now).tasks.slice(0, limit);
+      const tasks = dashboard(store, binding, config.storage.workflowMaxBytes, undefined, goal, now, config.apply).tasks.slice(0, limit);
       output({ goal, tasks }, tasks.length ? tasks.map(t => printable([t.stage, t.id, t.file, "reason" in t && t.reason, "degraded" in t && t.degraded && "Recent slowdown", t.command].filter(Boolean).join(" · "))) : ["No pending actions."]);
       return 0;
     }
     if (action === "dashboard") {
-      const report = dashboard(store, binding, config.storage.workflowMaxBytes, options.get("--reconciliation"), goal, now);
+      const report = dashboard(store, binding, config.storage.workflowMaxBytes, options.get("--reconciliation"), goal, now, config.apply);
       output(report, [Object.entries(report.counts).map(([k,v]) => k + " " + v).join(" · "),
         ...(report.billing ? ["Matched net usage USD " + report.billing.matchedNetUsd] : []),
         ...report.changes.map(row => printable([row.changeId, row.file, row.outcome, row.stage, row.readinessReason, row.degraded && "Recent slowdown", row.command].filter(Boolean).join(" · ")))]);

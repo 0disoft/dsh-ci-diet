@@ -85,6 +85,28 @@ test("dashboard lists an actionable draft until its workflow changes or a review
   await check(0);
 });
 
+test("dashboard requests renewed approval exactly at expiry and stops at plan expiry", async t => {
+  const f = fixture(t);
+  const approve = () => f.call("approve", { id: f.plan.planId, confirmation: f.plan.planDigest.slice(-12) });
+  const pending = async (expected: number) => {
+    const view = await f.call("load", { dashboard: true });
+    assert.ok("dashboard" in view && view.dashboard && view.tasks);
+    assert.equal(view.dashboard.approvals, expected);
+    assert.deepEqual(view.tasks.filter(task => task.stage === "approvals").map(task => task.id),
+      expected ? [f.plan.planId] : []);
+  };
+  await approve();
+  const expires = Date.parse(f.store.readNonce(f.plan.planId)!.createdAt) + f.engine.config.apply.approvalTtlSeconds * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: expires - 1 });
+  await pending(0);
+  t.mock.timers.tick(1);
+  await pending(1);
+  await approve();
+  await pending(0);
+  t.mock.timers.setTime(Date.parse(f.plan.payload.expiresAt));
+  await pending(0);
+});
+
 test("review approves as human-ui, applies once, and restores original bytes", async (t) => {
   const f = fixture(t);
   const initial = await f.call("load") as { plans: { sourceValid: boolean; diff: unknown[] }[] };
