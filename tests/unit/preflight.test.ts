@@ -17,6 +17,16 @@ test("preflight recognizes literal deployment commands and resolves explicit dir
   for (const command of ["echo 'git push'", "git commit -m 'npm publish'", "git push --dry-run", "git push --help", "git --git-dir x push", "bash -c 'git push'", "node deploy.js", "cat <<EOF\ngit push\nEOF", "echo $(git push)", "cd missing; git push", "git checkout other && git push", "npm run build && git push"]) assert.deepEqual(deploymentDirectories(command, cwd), [], command);
 });
 
+test("git -C uses the subcommand for preceding checks without changing the next command's directory", () => {
+  const cwd = resolve("repo");
+  const command = "git -C app status && git -C app push";
+  assert.deepEqual(deploymentDirectories(command, cwd), [join(cwd, "app")]);
+  assert.equal(previewDeployment(command), true);
+  assert.deepEqual(deploymentDirectories("git -C app diff && git push", cwd), [cwd]);
+  assert.deepEqual(deploymentDirectories("git -C app checkout other && git -C app push", cwd), []);
+  assert.equal(previewDeployment("git -C app status && git -C app push --dry-run"), false);
+});
+
 function harness(root: string) {
   let enabled = true;
   let blocking = true;

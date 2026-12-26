@@ -54,7 +54,7 @@ export function matchDeployment(command: string, cwd: string, resolve: (base: st
     // A preceding arbitrary command could change directory or replace the workflow.
     // Do not pretend that an inspection before that command covers its output.
     if (!publish && head !== "git") return [];
-    if (head === "git" && !publish && !["status", "diff", "log", "add", "commit"].includes(verb ?? "")) return [];
+    if (head === "git" && !publish && !["status", "diff", "log", "add", "commit"].includes(args[1] ?? "")) return [];
   }
   return roots.size <= 4 ? [...roots] : [];
 }
