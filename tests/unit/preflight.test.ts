@@ -39,6 +39,16 @@ test("empty quoted arguments retain their positions in deployment checks and pre
   }
 });
 
+test("a trailing shell comment preserves the command boundary after cd", () => {
+  const cwd = resolve("repo");
+  for (const command of ["cd missing\ngit push", "cd missing # comment\ngit push", "cd app #\r\nnpm publish"]) {
+    assert.deepEqual(deploymentDirectories(command, cwd), [], command);
+    assert.equal(previewDeployment(command), false, command);
+  }
+  assert.deepEqual(deploymentDirectories("cd 'app #1' && git push # deploy", cwd), [join(cwd, "app #1")]);
+  assert.deepEqual(deploymentDirectories("git status # check\ngit push", cwd), [cwd]);
+});
+
 function harness(root: string) {
   let enabled = true;
   let blocking = true;

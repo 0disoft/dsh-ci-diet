@@ -15,7 +15,12 @@ function commands(source: string): string[][] | null {
       word = (word ?? "") + ch; continue;
     }
     if (ch === "'" || ch === '"') { word ??= ""; quote = ch; continue; }
-    if (ch === "#" && word === null) { while (i < source.length && source[i] !== "\n") i += 1; flush(); continue; }
+    if (ch === "#" && word === null) {
+      const newline = source.indexOf("\n", i);
+      if (newline === -1) break;
+      i = newline - 1;
+      continue;
+    }
     if (/[$`\\<>|(){}]/.test(ch)) return null;
     if (ch === "&") { if (source[++i] !== "&") return null; flush(); continue; }
     if (ch === ";" || ch === "\n") { if (words[0] === "cd") return null; flush(); continue; }
