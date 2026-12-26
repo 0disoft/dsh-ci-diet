@@ -77,7 +77,10 @@ export function createRuntime(context: CliContext) {
     const temporaryDirectory = mkdtempSync(join(directory, ".ci-diet-output-"));
     const temporary = join(temporaryDirectory, "output");
     try {
-      writeFileSync(temporary, content, { encoding: "utf8", flag: "wx" });
+      const previous = process.platform === "win32" ? undefined : lstatSync(absolute, { throwIfNoEntry: false });
+      // Rename publishes the temporary file's permissions. Never copy executable or special bits.
+      const mode = previous?.isFile() ? previous.mode & 0o666 : 0o666;
+      writeFileSync(temporary, content, { encoding: "utf8", flag: "wx", mode });
       renameSync(temporary, absolute);
     } finally {
       rmSync(temporaryDirectory, { recursive: true, force: true });
