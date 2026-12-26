@@ -209,12 +209,7 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
               edit: (phase, text) => setSelections((current) => ({ ...current, [change.changeId]: { before: current[change.changeId]?.before ?? "",
                 after: current[change.changeId]?.after ?? "", [phase]: text } })),
               suggest: () => { void perform("suggest", change.changeId); },
-              measure: (beforeRuns, afterRuns) => {
-                const ids = [...beforeRuns, ...afterRuns];
-                const proposed = suggestion?.state === "ready" && beforeRuns.length === suggestion.before.length
-                  ? [...suggestion.before, ...suggestion.after] : [];
-                const proposalId = ids.length === proposed.length && ids.every((id, index) => id === proposed[index]!.id)
-                  ? suggestion?.verified?.proposalId : undefined;
+              measure: (beforeRuns, afterRuns, proposalId) => {
                 void perform("measure", change.changeId, undefined, { beforeRuns, afterRuns, proposalId });
               } })),
             React.createElement(

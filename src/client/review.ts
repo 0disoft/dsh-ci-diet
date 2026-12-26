@@ -6,7 +6,7 @@ import { METRIC_KEYS, candidateGroups, overviewSections } from "./review-report.
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
 import { emptyQuery, navigation, priorityRows, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
-import { isSampleSuggestion, type SampleSuggestion } from "./measurement.ts";
+import { isSampleSuggestion, matchingProposal, selectedRunIds, type SampleSuggestion } from "./measurement.ts";
 /** DSH report and approval page for CI Diet.
  *
  * This surface only presents host results and asks for intent. The host owns
@@ -142,14 +142,28 @@ interface LoadOptions {
   focus?: { section: "plan" | "change"; id: string };
   quality?: boolean;
   dashboard?: boolean;
+  taskCursor?: string;
   reliability?: boolean;
   costs?: boolean;
   diagnose?: boolean;
 }
 
+interface DashboardTask {
+  stage: string;
+  id: string;
+  file: string;
+  command: string;
+  reportId: string;
+  reason: string;
+  timingsPerPhase: number | null;
+  degraded: boolean;
+  outcome: string;
+}
+
 export interface ReviewData {
   readonly retries?: readonly string[];
-  readonly tasks?: readonly string[];
+  readonly tasks?: readonly DashboardTask[];
+  readonly taskPage?: { next: string; previous: string; offset: number; total: number };
   readonly costs?: readonly { key: string; text: string; microUsd: number | null }[];
   readonly dashboard?: Record<string, unknown>;
   readonly pages: Pages | null;
@@ -388,10 +402,15 @@ function normalizeReview(value: unknown): ReviewData | null {
     retries: Array.isArray(value.retries) ? value.retries.flatMap(r => isRecord(r)
       ? [[r.path,r.job,String(r.seconds)+"s",String(r.recoveries)+" ↻",r.verdict].join(" · ")] : []) : undefined,
     tasks: Array.isArray(value.tasks) ? value.tasks.flatMap(task => isRecord(task)
-      ? [[task.stage,task.file,task.id,task.command].map(v => textOf(v)).join(" · ")] : []) : [],
+      ? [{ stage: textOf(task.stage), id: textOf(task.id), file: textOf(task.file), command: textOf(task.command),
+        reportId: textOf(task.reportId), reason: textOf(task.reason), outcome: textOf(task.outcome),
+        timingsPerPhase: typeof task.timingsPerPhase === "number" ? task.timingsPerPhase : null,
+        degraded: task.degraded === true }] : []) : [],
     costs: Array.isArray(value.costs) ? value.costs.flatMap(row =>
       isRecord(row) && typeof row.key === "string" && typeof row.text === "string"
         ? [{ key: row.key, text: row.text, microUsd: typeof row.microUsd === "number" && Number.isSafeInteger(row.microUsd) ? row.microUsd : null }] : []) : undefined,
+    taskPage: isRecord(value.taskPage) ? { next: textOf(value.taskPage.next), previous: textOf(value.taskPage.previous),
+      offset: Number(value.taskPage.offset), total: Number(value.taskPage.total) } : undefined,
     dashboard: isRecord(value.dashboard) ? value.dashboard : undefined,
     qualityRules: normalizeQuality(value.qualityRules),
     reviewError: typeof value.reviewError === "string" ? value.reviewError : null,
@@ -603,7 +622,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         sessionId: currentSession,
         ...(quality ? { quality } : {}),
         ...(costs ? { costs } : {}),
-        ...(dashboard ? { dashboard } : {}),
+        ...(dashboard ? { dashboard, ...(options.taskCursor ? { taskCursor: options.taskCursor } : {}) } : {}),
         ...(reliability ? { reliability } : {}),
       });
       if (generationRef.current !== generation) return;
@@ -680,14 +699,17 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     };
   }, [sessionId]);
 
-  async function fetchSection(current: ReviewData, section: Section, id?: string): Promise<void> {
+  async function fetchSection(current: ReviewData, section: Section, id?: string) {
     if (busy || refreshing || !sessionId || !current.pages) return;
     const generation = generationRef.current;
     setBusy(true);
     setError(null);
     try {
       const updated = await requestSection(sessionId, current, section, id);
-      if (generationRef.current === generation) setData(updated);
+      if (generationRef.current === generation) {
+        setData(updated);
+        return updated;
+      }
     } catch (cause) {
       if (generationRef.current === generation) setError(cause instanceof Error ? cause.message : t("page.loadFailed"));
     } finally {
@@ -815,6 +837,26 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
       if (review.pages) void fetchSection(review, section, id);
     };
     const active = screen ?? (review.report ? "overview" : review.plans.length ? "approvals" : review.changes.length ? "results" : "overview");
+    async function openTask(item: DashboardTask) {
+      if (busy || refreshing || !item.id) return;
+      const candidate = item.stage === "candidates";
+      const plan = item.stage === "approvals";
+      navigate(candidate ? "candidates" : plan ? "approvals" : "results");
+      setQuery({ ...emptyQuery, search: item.id });
+      if (candidate) {
+        setGoal("cost");
+        setShowQuality(false);
+        setShowStatic(review.staticReport?.reportId === item.reportId);
+        return;
+      }
+      const detail = review.pages ? await fetchSection(review, plan ? "plan" : "change", item.id) : review;
+      const draft = selections[item.id];
+      const edited = draft && !matchingProposal(suggestions[item.id], selectedRunIds(draft.before), selectedRunIds(draft.after));
+      if (!plan && (item.stage === "ready" || item.stage === "remeasure") && !edited
+        && detail?.changes.some(change => change.changeId === item.id && change.state === "APPLIED")) {
+        await perform("suggest", item.id);
+      }
+    }
     headerNav = navigation(active, navigate, t);
     const journal = { review, query, setQuery, t, busy: busy || refreshing, more, requestButton, perform };
     if (active === "approvals") {
@@ -902,10 +944,28 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
                 ? React.createElement("div", { className: "ci-diet-meta" },
                     Object.entries(review.dashboard).map(([key, value]) => metaRow(t("dashboard." + key), String(value), key)))
                 : null,
-              (review.tasks ?? []).length > 0
-                ? React.createElement("div", { className: "ci-diet-stack-sm" },
-                    (review.tasks ?? []).map((item, i) => React.createElement("p", { key: i, className: "ci-diet-field-help ci-diet-review-wrap" }, item)))
-                : null)));
+              (review.tasks ?? []).map(item => React.createElement("div", {
+                key: item.stage + item.id, className: "ci-diet-stack-sm ci-diet-review-wrap" },
+                React.createElement("button", { type: "button", className: "ci-diet-discard", disabled: busy || refreshing,
+                  style: { height: "auto", minHeight: "36px", maxWidth: "100%", overflowWrap: "anywhere", textAlign: "left" },
+                  onClick: () => void openTask(item) }, t("dashboard." + item.stage) + " · " + item.file),
+                React.createElement("span", { className: "ci-diet-field-help" }, [
+                  item.degraded ? t("dashboard.drift") : "", item.outcome === "slower" ? t("dashboard.slower") : "",
+                  item.reason ? t("measure.hold." + item.reason) : "",
+                  item.timingsPerPhase === null ? "" : t("measure.timingSamples") + " ≥ " + item.timingsPerPhase,
+                  item.id,
+                ].filter(Boolean).join(" · ")),
+                React.createElement("code", { className: "ci-diet-next-action" }, item.command))),
+              review.taskPage && (review.taskPage.previous || review.taskPage.next)
+                ? React.createElement("div", { className: "ci-diet-action-row" },
+                    React.createElement("span", { className: "ci-diet-field-help" },
+                      (review.taskPage.offset + 1) + "–" + (review.taskPage.offset + (review.tasks?.length ?? 0)) + " / " + review.taskPage.total),
+                    ...(["previous", "next"] as const).map(direction => {
+                      const taskCursor = review.taskPage?.[direction];
+                      return React.createElement("button", { type: "button", key: direction, className: "ci-diet-discard",
+                        disabled: !taskCursor || busy || refreshing, onClick: () => taskCursor &&
+                          void load(sessionId, generationRef.current, { dashboard: true, taskCursor }) }, t("view." + direction));
+                    })) : null)));
         }
       } else {
         if (review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle", className: "ci-diet-stack-sm" },

@@ -157,12 +157,14 @@ try {
   const progress = await review("load", { compact: true, dashboard: true });
   assert.equal(progress.dashboard.applied, 1);
   assert.equal(progress.dashboard.collect, 1);
+  assert.equal(progress.tasks.find(task => task.id === id)?.reason, "TRANSITION_REQUIRED");
   assert.equal(detail.changes[0]?.state, "APPLIED");
   assert.equal(detail.changes[0]?.measurement, null);
   assert.equal((await review("revert", { id, confirmation: id })).state, "REVERTED");
   assert.equal(readFileSync(workflow, "utf8"), source);
   assert.equal((await review("load")).changes.find(({ changeId }) => changeId === id)?.state, "REVERTED");
 
+  assert.equal((await review("load", { compact: true, dashboard: true })).tasks.some(task => task.id === id), false);
   const diagnosis = await review("diagnose");
   assert.equal(diagnosis.diagnosis.status, "local");
   assert.equal(diagnosis.diagnosis.workflows, 1);

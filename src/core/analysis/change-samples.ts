@@ -36,6 +36,7 @@ export interface ChangeSampleSuggestion {
   readonly after: readonly SuggestedRun[];
   readonly excluded: readonly { readonly id: string; readonly phase: SamplePhase | null; readonly reason: string }[];
   readonly excludedCount: number;
+  readonly duplicateTimingPhases?: readonly SamplePhase[];
   readonly scope: SampleScope | null;
   readonly historyThrough: string | null;
   readonly verified: VerifiedSelection | null;
@@ -177,11 +178,17 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
       new Set(right.filter(isVerifiedTimingSample).map(r => r.headSha)).size);
     if (score > best) { selected = cohort; best = score; before = left; after = right; }
   }
+  // Keep the reason even when the list of individual exclusions is truncated.
+  const duplicates = new Set<SamplePhase>();
   for (const cohort of cohorts.values()) {
     for (const [phase, chosen] of [["before", before], ["after", after]] as const) {
       const ids = new Set(chosen.map(({ id }) => id));
       for (const run of cohort[phase]) if (cohort !== selected || !ids.has(run.id)) {
-        exclude(String(run.id), phase, cohort === selected ? (chosen.some(r => r.headSha === run.headSha) ? "DUPLICATE_COMMIT" : "SAMPLE_LIMIT")
+        const duplicate = cohort === selected && chosen.some(r => r.headSha === run.headSha);
+        if (duplicate && isVerifiedTimingSample(run) && chosen.some(r => isVerifiedTimingSample(r) && r.headSha === run.headSha)) {
+          duplicates.add(phase);
+        }
+        exclude(String(run.id), phase, cohort === selected ? (duplicate ? "DUPLICATE_COMMIT" : "SAMPLE_LIMIT")
           : selected === undefined ? "NO_MATCHING_SUCCESSFUL_COHORT" : "DIFFERENT_RUN_OR_JOB_SCOPE");
       }
     }
@@ -189,6 +196,7 @@ export function suggestChangeSamples(change: AppliedChange, history: HistoryBund
   if (selected === undefined) return { ...empty, state: "no-comparable-samples", excluded, excludedCount };
   const facts = { before, after, transition: selected.transition, jobDigest: selected.jobDigest };
   return { state: "ready", before, after, excluded, excludedCount, scope: selected.transition.scope, historyThrough: history.requestedTo,
+    ...(duplicates.size ? { duplicateTimingPhases: [...duplicates] } : {}),
     verified: { ...facts, proposalId: sampleProposalId(facts) } };
 }
 

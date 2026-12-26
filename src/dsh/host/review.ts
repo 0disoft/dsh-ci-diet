@@ -4,7 +4,7 @@ import { diagnoseWorkspace } from "./diagnose.ts";
 import { retries } from "../../core/rules/cd010.ts";
 import { adviceRows, costAdvice } from "../../core/analysis/cost-advice.ts";
 import { dashboard } from "../../core/review/dashboard.ts";
-import { reviewPage, validPage, validFilter, type ReviewSection } from "./review-page.ts";
+import { reviewPage, validPage, validFilter, taskPage, validTaskCursor, type ReviewSection } from "./review-page.ts";
 import { MAX_PHASE_SAMPLES, selectionMatchesIds } from "../../core/analysis/change-samples.ts";
 import { collectChangeEffect } from "../../adapters/github/change-effect.ts";
 import { measureWorkspaceChange, workspaceSamples } from "../../core/analysis/workspace-measurement.ts";
@@ -47,6 +47,7 @@ interface ReviewRequest {
   quality?: boolean;
   costs?: boolean;
   dashboard?: boolean;
+  taskCursor?: string;
   reliability?: boolean;
   compact?: boolean;
   candidates?: true | CandidateFilter;
@@ -63,8 +64,8 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
   const phase = (value: SavedMeasurement["effect"]["before"]) => {
     const { runs, timingRunIds, ...metrics } = value;
     const timed = new Set(timingRunIds);
-    return { ...metrics, runs: runs.map(({ id, observation }) => ({
-      id, observation: observation === null || !timed.has(id) ? null : {
+    return { ...metrics, runs: runs.map(({ id, attempt, observation }) => ({
+      id, attempt, observation: observation === null || !timed.has(id) ? null : {
         jobs: observation.jobs.map(({ seconds }) => ({ seconds })),
       },
     })) };
@@ -86,7 +87,7 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
     baselineJobCount: scenario.baselineCriticalJobs.length, scenarioJobCount: scenario.scenarioCriticalJobs.length,
   };
   return { measuredAt: saved.measuredAt, effect: {
-    changeId: effect.changeId, comparable: effect.comparable, comparisonStatus: effect.comparisonStatus,
+    changeId: effect.changeId, selection: effect.selection, comparable: effect.comparable, comparisonStatus: effect.comparisonStatus,
     transition: effect.verified?.transition ?? null,
     observedReductionSeconds: effect.observedReductionSeconds,
     observedMedianReductionSeconds: effect.observedMedianReductionSeconds,
@@ -105,7 +106,7 @@ function requestOf(value: unknown): ReviewRequest {
     && record.sessionId.length <= 256 && Object.keys(record).every(key => key === "action" || key === "sessionId" || (key === "candidates" && record.candidates === true))) {
     return { action: "diagnose", sessionId: record.sessionId, compact: true, costs: true, ...(record.candidates === true ? { candidates: true } : {}) };
   }
-  if (Object.keys(record).some((key) => !["action", "candidates", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
+  if (Object.keys(record).some((key) => !["action", "candidates", "compact", "section", "after", "sessionId", "id", "confirmation", "beforeRuns", "afterRuns", "expectedAttempts", "proposalId", "reportId", "ciOnly", "replaceSafe", "consumerMinDays", "quality", "costs", "dashboard", "taskCursor", "reliability", "verdict", "reason", "suppressDays"].includes(key))) throw new Error("INVALID_REQUEST");
   if (typeof record.action !== "string" || !["load", "prepare", "approve", "apply", "revert", "measure", "suggest", "evaluate"].includes(record.action)
     || typeof record.sessionId !== "string" || record.sessionId.length === 0 || record.sessionId.length > 256
     || (record.id !== undefined && (typeof record.id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.id)))
@@ -125,6 +126,7 @@ function requestOf(value: unknown): ReviewRequest {
     && (typeof record.reportId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(record.reportId))) throw new Error("INVALID_REQUEST");
   if (record.reliability !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.reliability !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.costs !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.costs !== "boolean")) throw new Error("INVALID_REQUEST");
+  if (record.taskCursor !== undefined && (record.dashboard !== true || !validTaskCursor(record.taskCursor))) throw new Error("INVALID_REQUEST");
   if (record.dashboard !== undefined && (record.action !== "load" || record.section !== undefined || typeof record.dashboard !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.quality !== undefined && (record.action !== "load" || typeof record.quality !== "boolean")) throw new Error("INVALID_REQUEST");
   if (record.action === "evaluate" && (!REVIEW_VERDICTS.some((verdict) => verdict === record.verdict)
@@ -275,7 +277,7 @@ export class ReviewService {
         ...(retryHistory ? { retries: retries(retryHistory).rows.slice(0,100).map(row => ({
           job:row.job, path:row.workflowPath, seconds:row.retrySeconds, recoveries:row.recoveredRuns.length,
           verdict:latest.get(row.fingerprint)?.evaluation.verdict ?? "unreviewed" })) } : {}),
-        ...(progress ? { dashboard: progress.counts, tasks: progress.tasks.slice(0, 50) } : {}),
+        ...(progress ? { dashboard: progress.counts, ...taskPage(progress.tasks, request.taskCursor) } : {}),
         report: this.candidates.read(primary ?? null, primary === undefined ? "static" : reportMode(primary), latest, now, readSource, links, filter),
         staticReport: this.candidates.read(secondary ?? null, "static", latest, now, readSource, links, filter),
         qualityReport: this.candidates.read(quality?.view ?? null, "quality", latest, now, readSource, links, filter),

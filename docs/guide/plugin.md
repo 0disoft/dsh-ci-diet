@@ -1028,7 +1028,14 @@ result. The advice export is separate from manual forecast files.
   saved reconciliation for this repository and current history report.
   Net usage is distinct from measured time and modeled savings. In DSH,
   choose **Refresh progress** on the overview to load counts on demand.
-  A sample suggestion requires verification before measuring. Weekly and
+  Follow-up tasks are paged in groups of 50. Open a task to inspect its
+  finding, plan or result. Ready tasks use local history to suggest runs.
+  Compare added and removed runs with the last saved selection before
+  explicitly requesting measurement. Manual selections require review.
+  A changed proposal ID alone does not trigger a remeasurement recommendation.
+  Each phase needs at least seven successful first attempts on distinct
+  commits. A recent slowdown is an observation and does not establish cause.
+  Weekly and
   monthly digests include follow-up commands for the corresponding checkout.
 
 ### Review queues and reliability

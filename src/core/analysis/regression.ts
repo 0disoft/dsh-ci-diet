@@ -102,8 +102,14 @@ export function timingDrift(effect: ChangeEffect) {
 
 export function auditChanges(store: PatchStore, bindingId: string, root: string, maxBytes: number, checkBinding = false,
   impactWindow?: { from: number; through: number }) {
+  return Array.from(inspectChanges(store, bindingId, root, maxBytes, checkBinding, impactWindow), item => item.audit);
+}
+
+/** Stream the source and measurement alongside each audit without retaining all job data. */
+export function* inspectChanges(store: PatchStore, bindingId: string, root: string, maxBytes: number, checkBinding = false,
+  impactWindow?: { from: number; through: number }) {
   const changes = store.changesForBinding(bindingId).filter(change => change.state === "APPLIED");
-  if (!changes.length) return [];
+  if (!changes.length) return;
   if (checkBinding && createLocalBinding(root, changes[0]!.updatedAt).binding.bindingId !== bindingId) {
     throw new Error("CHECKOUT_BINDING_CHANGED");
   }
@@ -111,7 +117,7 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
     const applied = Date.parse(change.updatedAt);
     return applied >= impactWindow.from && applied <= impactWindow.through;
   });
-  if (!selected.length) return [];
+  if (!selected.length) return;
   const files = discoverWorkflows(root, { maxBytes });
   const hashes = new Map<string, string>();
   function inspect(change: AppliedChange): State {
@@ -132,7 +138,7 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
       || parseWorkflow(file.path, backup.afterText).sha256 !== change.after.hash) return "unknown";
     return targetState(backup.afterText, file.text, plan.payload.edits);
   }
-  return selected.map(change => {
+  for (const change of selected) {
     const state = inspect(change);
     const measurement = store.readMeasurement(change.changeId, change);
     const timing = measurement ? timingDrift(measurement.effect) : null;
@@ -140,10 +146,11 @@ export function auditChanges(store: PatchStore, bindingId: string, root: string,
     const interval = confidence?.medianReductionInterval;
     const outcome = interval == null ? "insufficient" : interval.lowerSeconds > 0 ? "improved"
       : interval.upperSeconds < 0 ? "slower" : "inconclusive";
-    return { outcome, confidenceReason: confidence?.reason ?? null, changeId: change.changeId, file: change.workflowPath, appliedAt: change.updatedAt, state,
+    const audit = { outcome, confidenceReason: confidence?.reason ?? null, changeId: change.changeId, file: change.workflowPath, appliedAt: change.updatedAt, state,
       measuredAt: measurement?.measuredAt ?? null, timing,
       review: outcome === "slower" || state === "removed" || state === "modified" || timing?.degraded === true,
       ...(impactWindow ? { observedMedianSeconds: measurement?.effect.comparisonStatus === "verified-transition"
         ? measurement.effect.observedMedianReductionSeconds : null } : {}) };
-  });
+    yield { audit, change, measurement };
+  }
 }

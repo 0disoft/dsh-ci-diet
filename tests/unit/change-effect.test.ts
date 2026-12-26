@@ -1,3 +1,4 @@
+import { measurementTask } from "../../src/core/review/dashboard.ts";
 import { compareForecast, type Forecast } from "../../src/core/analysis/impact.ts";
 import { timingTopologyKey } from "../../src/core/analysis/critical-work.ts";
 import { timingDrift } from "../../src/core/analysis/regression.ts";
@@ -431,6 +432,9 @@ test("suggestion uses verified history, preserves exclusions and rechecks attemp
     coverage: { history: complete, workflowDefinitions: complete, changedFiles: complete, protectionRules: complete, retentionPolicy: complete },
   };
   assert.equal(suggestChangeSamples(localChange, null).state, "history-required");
+  const repeated = suggestChangeSamples(localChange, { ...history, runs: [...history.runs, sample(9, after)] });
+  assert.deepEqual(repeated.duplicateTimingPhases, ["after"]);
+  assert.equal(repeated.after.filter(run => run.attempt === 1).length, 1);
   const report = buildHistoryReport({ binding, workflows: [after], history, config: DEFAULT_CONFIG, generatedAt: now }).report;
   store.saveHistorySnapshot(binding, history, report);
   store.saveChange(localChange);
@@ -625,6 +629,18 @@ test("median confidence uses independent run counts, retains outliers and withho
         firstAfter: { id: "101", createdAt: after[0]!.createdAt } } };
     return measureChangeEffect(change, before, after, "recommended", { ...selection, proposalId: sampleProposalId(selection) });
   };
+  const six = compute(6), baseline = compute(7), more = compute(8);
+  assert.ok(baseline.verified);
+  assert.equal(measurementTask(undefined, six.verified, false).stage, "collect");
+  assert.equal(measurementTask(undefined, compute(7, true).verified, false).readinessReason, "DISTINCT_COMMITS_REQUIRED");
+  assert.equal(measurementTask(undefined, baseline.verified, false).stage, "ready");
+  assert.equal(measurementTask(six, baseline.verified, false).stage, "remeasure");
+  assert.equal(measurementTask(baseline, { ...baseline.verified, proposalId: "sha256:" + "a".repeat(64) }, false).stage, "monitor");
+  assert.equal(measurementTask({ ...baseline, selection: "manual" }, more.verified, false).readinessReason, "MANUAL");
+  assert.equal(measurementTask(baseline, baseline.verified, true).stage, "review");
+  assert.equal(measurementTask(baseline, more.verified, true).stage, "remeasure");
+  assert.equal(measurementTask(more, baseline.verified, false).readinessReason, "OLDER_HISTORY");
+  assert.equal(measurementTask(baseline, { ...baseline.verified, jobDigest: "changed" }, false).readinessReason, "SCOPE_CHANGED");
   assert.equal(compute(6).confidence.reason, "SEVEN_TIMINGS_PER_PHASE_REQUIRED");
   assert.equal(compute(7, true).confidence.reason, "DISTINCT_COMMITS_REQUIRED");
   assert.equal(timingDrift(compute(6)), null);

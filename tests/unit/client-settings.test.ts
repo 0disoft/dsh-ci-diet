@@ -724,6 +724,33 @@ test("review displays observed spans, the modeled bottleneck switch and matched 
   }
 });
 
+test("dashboard links to the selected change and prefills suggested runs without measuring", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const h = reviewHarness(async payload => {
+    calls.push(payload);
+    if (payload.action === "suggest") return {
+      state: "ready", verified: { proposalId: "sha256:" + "b".repeat(64), transition: {
+        lastBefore: { createdAt: "2026-10-24T23:50:00Z" }, firstAfter: { createdAt: "2026-10-25T00:02:00Z" },
+        historyThrough: "2026-10-25T00:30:00Z",
+      } }, before: [{ id: 10, attempt: 1, conclusion: "success" }], after: [{ id: 20, attempt: 1, conclusion: "success" }],
+      excluded: [], excludedCount: 0, scope: { branch: "main", event: "push", pullRequest: null }, historyThrough: null,
+    };
+    return { root: "/repo", bindingId: "b_one", networkEnabled: true, report: null, plans: [],
+      pages: { planCount: 0, changeCount: 1, historyCount: 0 },
+      dashboard: { remeasure: 1 }, tasks: [{ stage: "remeasure", id: "c_task", file: "ci.yml", reason: "NEW_SAMPLES" }],
+      changes: payload.section === "change" ? [{ changeId: "c_task", workflowPath: "ci.yml", state: "APPLIED", measurement: null }] : [] };
+  });
+  h.render(); await h.settle();
+  const link = findElement(h.render(), e => e.type === "button" && e.props.children === "Remeasure · ci.yml");
+  assert.ok(link);
+  (link.props.onClick as () => void)(); await h.settle();
+  assert.deepEqual(calls.map(p => [p.action, p.section, p.id]), [
+    ["load", undefined, undefined], ["load", "change", "c_task"], ["suggest", undefined, "c_task"],
+  ]);
+  assert.ok(findElement(h.render(), e => e.type === "input" && e.props.value === "20"));
+  assert.ok(findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.action"] && !e.props.disabled));
+});
+
 test("review measurement shows signed samples and only collects explicitly selected runs", async () => {
   const calls: Record<string, unknown>[] = [];
   let blocked = false;
@@ -769,6 +796,8 @@ test("review measurement shows signed samples and only collects explicitly selec
   const suggest = findElement(h.render(), (e) => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.suggest"])!;
   (suggest.props.onClick as () => void)(); await h.settle();
   assert.ok(JSON.stringify(h.render()).includes("Candidates filled in"));
+  assert.ok(JSON.stringify(h.render()).includes("Added vs saved #20 (attempt 2)"));
+  assert.ok(JSON.stringify(h.render()).includes("Removed vs saved #2 (attempt 1)"));
   assert.equal(calls.filter((p) => p.action === "measure").length, 1);
   (measureButton().props.onClick as () => void)(); await h.settle();
   const guided = calls.filter((p) => p.action === "measure")[1]!;

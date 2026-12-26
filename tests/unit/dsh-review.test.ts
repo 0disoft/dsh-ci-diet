@@ -79,8 +79,19 @@ test("review approves as human-ui, applies once, and restores original bytes", a
   assert.match(readFileSync(f.file, "utf8"), /concurrency/);
   await assert.rejects(f.call("apply", { id: f.plan.planId }), /SOURCE_HASH_MISMATCH|PLAN_ALREADY_USED/);
   const changeId = applied.change.changeId;
+  const progress = await f.call("load", { compact: true, dashboard: true });
+  assert.ok("tasks" in progress && progress.tasks);
+  const task = progress.tasks.find(item => item.id === changeId);
+  assert.ok(task && "reason" in task);
+  assert.equal(task.stage, "collect");
+  assert.equal(task.reason, "TRANSITION_REQUIRED");
+  assert.equal(f.store.readChange(changeId)?.state, "APPLIED");
   await assert.rejects(f.call("revert", { id: changeId }), /CONFIRMATION_REQUIRED/);
   assert.equal((await f.call("revert", { id: changeId, confirmation: changeId }) as { state: string }).state, "REVERTED");
+  const reverted = await f.call("load", { compact: true, dashboard: true });
+  assert.ok("tasks" in reverted && reverted.tasks);
+  assert.equal(reverted.tasks.some(item => item.id === changeId), false);
+  await assert.rejects(f.call("suggest", { id: changeId }), /CHANGE_NOT_APPLIED/);
   assert.equal(readFileSync(f.file, "utf8"), SOURCE);
 });
 
@@ -364,7 +375,7 @@ test("review sends only chart data while preserving full measurement evidence in
   for (const phase of ["before", "after"] as const) {
     for (const key of ["selectedRuns", "successes", "failures", "otherConclusions", "successRate", "rerunRate",
       "rerunAttempts", "meanSuccessfulRunnerSeconds"] as const) assert.equal(measurement.effect[phase][key], effect[phase][key]);
-    assert.deepEqual(measurement.effect[phase].runs, effect[phase].runs.map(({ id, observation }) => ({ id, observation: observation === null ? null
+    assert.deepEqual(measurement.effect[phase].runs, effect[phase].runs.map(({ id, attempt, observation }) => ({ id, attempt, observation: observation === null ? null
       : { jobs: observation.jobs.map(({ seconds }) => ({ seconds })) } })));
   }
   assert.equal(readFileSync(cache, "utf8"), original, "loading must not rewrite or shrink saved evidence");
@@ -372,7 +383,7 @@ test("review sends only chart data while preserving full measurement evidence in
   const failed = { ...after[9]!, conclusion: "failure", observation: null };
   f.store.saveMeasurement(measureChangeEffect(change, before, [...after.slice(0, -1), failed]), new Date());
   const mixed = await f.call("load") as typeof view;
-  assert.deepEqual(mixed.changes[0]!.measurement!.effect.after.runs.at(-1), { id: failed.id, observation: null });
+  assert.deepEqual(mixed.changes[0]!.measurement!.effect.after.runs.at(-1), { id: failed.id, attempt: failed.attempt, observation: null });
   assert.equal(mixed.changes[0]!.measurement!.effect.after.successRate, 0.9);
 });
 
@@ -715,6 +726,22 @@ test("candidate pages filter the full report and invalidate cursors after query 
     return { ...sample, findingId: "f_" + key, fingerprint: "sha256:" + key.padEnd(64, "0") };
   });
   f.store.saveReport({ ...report, bindingId: f.binding.bindingId, findings });
+  const dashboard = { compact: true, dashboard: true };
+  const start = await f.call("load", dashboard);
+  assert.ok("tasks" in start && start.tasks && start.taskPage?.next);
+  assert.equal(start.tasks.length, 50);
+  const rest = await f.call("load", { ...dashboard, taskCursor: start.taskPage.next });
+  assert.ok("tasks" in rest && rest.tasks && rest.taskPage?.previous);
+  assert.equal(rest.taskPage.offset, 50);
+  assert.equal(rest.taskPage.next, null);
+  const all = [...start.tasks, ...rest.tasks];
+  assert.equal(new Set(all.map(item => item.id)).size, start.taskPage.total);
+  assert.deepEqual(new Set(all.filter(item => item.stage === "candidates").map(item => item.id)), new Set(findings.map(item => item.findingId)));
+  const back = await f.call("load", { ...dashboard, taskCursor: rest.taskPage.previous });
+  assert.ok("tasks" in back);
+  assert.deepEqual(back.tasks, start.tasks);
+  assert.equal(f.store.readNonce(f.plan.planId), null);
+  await assert.rejects(f.call("load", { ...dashboard, taskCursor: "invalid" }), /INVALID_REQUEST/);
   const full = await f.call("load", { compact: true });
   assert.ok("report" in full && full.report);
   assert.equal(full.report.findings.length, 65);
@@ -745,6 +772,10 @@ test("candidate pages filter the full report and invalidate cursors after query 
   const updated = await page({ after });
   assert.equal(updated.page.offset, 0);
   assert.equal(updated.page.hidden, 1);
+  const reset = await f.call("load", { ...dashboard, taskCursor: start.taskPage.next });
+  assert.ok("taskPage" in reset && reset.taskPage);
+  assert.equal(reset.taskPage.offset, 0);
+  assert.equal(reset.taskPage.total, start.taskPage.total - 1);
   assert.equal(updated.page.matched, 64);
   const hidden = await page({ candidates: { ...filter, showHidden: true, query: { ...query, state: "deferred", search: "onlylast" } } });
   assert.equal(hidden.findings[0]?.id, end.id);

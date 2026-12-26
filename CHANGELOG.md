@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.54.0 - Unreleased
+
+- Open a finding, approval or applied change from the progress dashboard.
+  Browse follow-up tasks in pages of 50 and see why a comparison is on hold.
+- Compare recommended run IDs and attempts against the saved selection.
+  Flag new timing samples and observed slowdowns separately. Opening a task
+  uses local evidence only. Collection still requires an explicit measurement.
+
 ## 0.53.0 - Unreleased
 
 - Distinguish observed time, list-price savings, allowance-based estimates

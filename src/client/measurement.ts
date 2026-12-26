@@ -65,11 +65,11 @@ interface Confidence {
 interface SampleSummary {
   selectedRuns: number; timingSamples: number; reliabilitySamples: number; successes: number; medianSuccessfulRunnerSeconds: number | null; meanSuccessfulRunnerSeconds: number | null; successRate: number | null; rerunRate: number | null;
   observedExecutionSpan?: { samples: number; medianSeconds: number | null };
-  runs: { id: number; observation: { jobs: { seconds: number }[] } | null }[];
+  runs: { id: number; attempt?: number; observation: { jobs: { seconds: number }[] } | null }[];
 }
 interface SavedMeasurement {
   measuredAt: string;
-  effect: { changeId: string; comparable: boolean; comparisonStatus: "verified-transition" | "exploratory" | "blocked";
+  effect: { selection?: "manual" | "recommended"; changeId: string; comparable: boolean; comparisonStatus: "verified-transition" | "exploratory" | "blocked";
     transition: TransitionDisplay | null; observedReductionSeconds: number | null; observedMedianReductionSeconds: number | null;
     confidence?: Confidence;
     criticalPathScenario?: Scenario;
@@ -79,6 +79,7 @@ interface SavedMeasurement {
 function validMeasurement(value: unknown, id: string): value is SavedMeasurement {
   try {
     const saved = value as SavedMeasurement, e = saved.effect;
+    if (e.selection !== undefined && e.selection !== "manual" && e.selection !== "recommended") return false;
     const finite = (n: unknown) => typeof n === "number" && Number.isFinite(n);
     const cacheSummary = (row: CacheMedians) => Number.isSafeInteger(row.samples)
       && row.samples >= 0 && [row.medianSetupSeconds, row.medianInstallSeconds, row.medianCacheSeconds, row.medianTotalSeconds]
@@ -130,6 +131,7 @@ function validMeasurement(value: unknown, id: string): value is SavedMeasurement
         && [s.meanSuccessfulRunnerSeconds, s.medianSuccessfulRunnerSeconds, s.successRate, s.rerunRate].every((n) => n === null || finite(n))
         && (s.observedExecutionSpan === undefined || component(s.observedExecutionSpan.samples, s.observedExecutionSpan.medianSeconds, s.successes))
         && Array.isArray(s.runs) && s.runs.length <= MAX_PHASE_SAMPLES && s.runs.every((r) => Number.isSafeInteger(r.id) && r.id > 0
+          && (r.attempt === undefined || (Number.isSafeInteger(r.attempt) && r.attempt > 0))
           && (r.observation === null || (Array.isArray(r.observation.jobs) && r.observation.jobs.length <= 1000
             && r.observation.jobs.every((j) => finite(j.seconds) && j.seconds >= 0)))));
   } catch { return false; }
@@ -240,10 +242,17 @@ function transitionView(transition: TransitionDisplay, t: Translate, key: string
     React.createElement("p", { className: "ci-diet-field-help" }, t("measure.historyThrough") + " " + transition.historyThrough));
 }
 
+export function matchingProposal(suggestion: SampleSuggestion | undefined, before: number[] | null, after: number[] | null) {
+  if (suggestion?.state !== "ready" || !before || !after) return undefined;
+  const matches = (ids: number[], runs: SuggestedRun[]) =>
+    ids.length === runs.length && ids.every((id, index) => id === runs[index]!.id);
+  return matches(before, suggestion.before) && matches(after, suggestion.after) ? suggestion.verified?.proposalId : undefined;
+}
+
 /** Sample order is user-selected, never presented as a causal time series. */
 export function measurementView(props: {
   id: string; state: string; measurement: unknown; suggestion?: SampleSuggestion; before: string; after: string; busy: boolean; networkEnabled: boolean;
-  t: Translate; edit(phase: Phase, text: string): void; suggest(): void; measure(before: number[], after: number[]): void;
+  t: Translate; edit(phase: Phase, text: string): void; suggest(): void; measure(before: number[], after: number[], proposalId?: string): void;
 }): unknown {
   const { t } = props, h = React.createElement;
   const before = selectedRunIds(props.before), after = selectedRunIds(props.after);
@@ -253,9 +262,21 @@ export function measurementView(props: {
       "aria-label": t("measure." + phase) + " " + props.id, placeholder: "100,101", className: "ci-diet-input",
       onChange: (event: { target: { value: string } }) => props.edit(phase, event.target.value) })));
   const suggestion = props.suggestion;
+  const proposalId = matchingProposal(suggestion, before, after);
   const proposed = suggestion === undefined ? null : h("div", { role: "status" },
     h("p", { className: "ci-diet-group-desc" }, t("measure.suggestion." + suggestion.state)
       + (suggestion.historyThrough === null ? "" : " · " + suggestion.historyThrough)),
+    saved && suggestion.state === "ready" ? (["before", "after"] as const).map(phase => {
+      const label = (run: { id: number; attempt?: number }) => "#" + run.id + " (" + t("measure.attempt") + " " + (run.attempt ?? 1) + ")";
+      const previous = saved.effect[phase].runs.map(label), current = suggestion[phase].map(label);
+      const added = current.filter(run => !previous.includes(run));
+      const removed = previous.filter(run => !current.includes(run));
+      return h("p", { key: "diff-" + phase, className: "ci-diet-group-desc" }, [
+        t("measure." + phase), added.length ? t("measure.added") + " " + added.join(", ") : "",
+        removed.length ? t("measure.removed") + " " + removed.join(", ") : "",
+        !added.length && !removed.length ? t("measure.hold.UNCHANGED") : "",
+      ].filter(Boolean).join(" · "));
+    }) : null,
     suggestion.verified === null ? null : transitionView(suggestion.verified.transition, t, "suggested-transition"),
     suggestion.scope === null ? null : h("p", { className: "ci-diet-group-desc" }, suggestion.scope.branch + " · "
       + suggestion.scope.event + (suggestion.scope.pullRequest === null ? "" : " · PR #" + suggestion.scope.pullRequest)),
@@ -270,6 +291,7 @@ export function measurementView(props: {
   if (saved === null) details.push(h("p", { key: "empty", className: "ci-diet-group-desc" }, t("measure.empty")));
   else {
     const effect = saved.effect;
+    if (effect.selection === "manual") details.push(h("p", { key: "manual" }, t("measure.hold.MANUAL")));
     details.push(h("p", { key: "at", className: "ci-diet-group-desc" },
       t("measure.comparison." + effect.comparisonStatus) + " · " + saved.measuredAt));
     if (effect.warnings.length) details.push(h("section", { key: "warnings" },
@@ -329,8 +351,9 @@ export function measurementView(props: {
     h("button", { type: "button", className: "ci-diet-discard", disabled: props.busy || props.state !== "APPLIED", onClick: props.suggest },
       t("measure.suggest")),
     proposed, h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...fields,
+    before && after && !proposalId ? h("p", { className: "ci-diet-group-desc" }, t("measure.hold.MANUAL")) : null,
     h("p", { className: "ci-diet-group-desc" }, t(props.networkEnabled ? "measure.network" : "measure.off")),
     h("button", { type: "button", className: "ci-diet-save", disabled: props.busy || !props.networkEnabled || props.state !== "APPLIED"
       || before === null || after === null || new Set([...(before ?? []), ...(after ?? [])]).size !== (before?.length ?? 0) + (after?.length ?? 0),
-      onClick: () => { if (before && after) props.measure(before, after); } }, t("measure.action")));
+      onClick: () => { if (before && after) props.measure(before, after, proposalId); } }, t("measure.action")));
 }
