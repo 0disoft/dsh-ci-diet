@@ -4,6 +4,7 @@ import { prioritize } from "../analysis/priorities.ts";
 import { findingReview, workflowSourceReader } from "./findings.ts";
 import type { Goal } from "../../shared/goals.ts";
 import { MIN_TIMINGS, timingReadiness } from "../analysis/measurement-confidence.ts";
+import { compatiblePatchVersions } from "../patch/eligibility.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { inspectChanges, type auditChanges } from "../analysis/regression.ts";
 import { sampleIndex, suggestChangeSamples, isVerifiedTimingSample, type VerifiedSelection } from "../analysis/change-samples.ts";
@@ -100,9 +101,14 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
       command: "ci-diet review list --goal " + goal, rule: finding.ruleId }];
   }));
   const used = new Set(store.changesForBinding(id).filter(row => row.state !== "NOT_APPLIED").map(row => row.planId));
-  const approvals = store.plansForBinding(id).flatMap(({plan}) =>
-    plan.status.state === "preview" && !used.has(plan.planId) && !plan.payload.blockers.length &&
-    Date.parse(plan.payload.expiresAt) > now.getTime() ? [{ stage: "approvals", id: plan.planId, file: plan.payload.workflowPath, command: "ci-diet plans" }] : []);
+  const approvals = store.plansForBinding(id).flatMap(({ plan, meta }) => {
+    const { payload } = plan;
+    if (plan.status.state === "approved" || used.has(plan.planId) || payload.blockers.length
+      || !(Date.parse(payload.expiresAt) > now.getTime()) || plan.provenance !== "observed"
+      || !meta.coverageWriteAllowed || !compatiblePatchVersions(payload.ruleIds, meta.patchVersions)
+      || read(payload.workflowPath)?.hash !== payload.sourceHash) return [];
+    return [{ stage: "approvals", id: plan.planId, file: payload.workflowPath, command: "ci-diet plans" }];
+  });
   const tasks = ["review","remeasure","ready","collect"].flatMap(stage => changes.filter(row => row.stage === stage)
     .map(row => ({ stage, id: row.changeId, file: row.file, command: row.command,
       reason: row.readinessReason, timingsPerPhase: row.timingsPerPhase, degraded: row.degraded,

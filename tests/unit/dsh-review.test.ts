@@ -66,6 +66,25 @@ function fixture(t: { after(fn: () => void): void }) {
   return { root, file, stateDir, store, binding, plan: built.plan, call, service, engine, disable: () => { enabled = false; } };
 }
 
+test("dashboard lists an actionable draft until its workflow changes or a reviewer approves it", async t => {
+  const f = fixture(t);
+  const check = async (expected: number) => {
+    const view = await f.call("load", { compact: true, dashboard: true });
+    assert.ok("dashboard" in view && view.dashboard && view.tasks);
+    assert.equal(view.dashboard.approvals, expected);
+    assert.deepEqual(view.tasks.filter(task => task.stage === "approvals").map(task => task.id),
+      expected ? [f.plan.planId] : []);
+  };
+  assert.equal(f.plan.status.state, "draft");
+  await check(1);
+  writeFileSync(f.file, SOURCE + "# changed\n");
+  await check(0);
+  writeFileSync(f.file, SOURCE);
+  await check(1);
+  await f.call("approve", { id: f.plan.planId, confirmation: f.plan.planDigest.slice(-12) });
+  await check(0);
+});
+
 test("review approves as human-ui, applies once, and restores original bytes", async (t) => {
   const f = fixture(t);
   const initial = await f.call("load") as { plans: { sourceValid: boolean; diff: unknown[] }[] };
