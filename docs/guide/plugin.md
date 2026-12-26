@@ -745,6 +745,30 @@ ci-diet portfolio --resume COLLECTION_ID --state-dir .ci-diet --network --requir
 ci-diet portfolio --collection COLLECTION_ID --state-dir .ci-diet --compare-previous --format json
 ```
 
+Use an offline preview before collecting or resuming.
+
+```sh
+ci-diet portfolio --preview --profile portfolio.json --state-dir .ci-diet
+ci-diet portfolio --preview --resume COLLECTION_ID --failed-only --request-limit 100 --state-dir .ci-diet --json
+ci-diet portfolio --network --resume COLLECTION_ID --failed-only --request-limit 100 --state-dir .ci-diet
+```
+
+Preview reads local Git metadata and retained evidence without creating a
+collection or contacting GitHub. It lists reuse, refresh and hold decisions,
+the UTC window, concurrency and dispatch ceiling. Alternate checkouts share
+one job and can serve as fallbacks. The actual budget share depends on
+earlier jobs. Use fixed bounds for a reproducible new collection. With
+`--failed-only`, only failed and partial jobs are retried. Pending jobs and
+lost completed snapshots require a normal resume. Restore a changed origin
+before retrying. Optional account usage shares the same overall limit.
+
+In **CI Diet Review → Overview → Portfolio review**, enter a saved collection
+ID from the same state directory. The current workspace must be a member.
+The view compares the prior adjacent window and ranks compatible repositories
+by the increase in observed runner seconds. New and recurring counts follow
+the digest rules. Missing or partial evidence appears separately with reasons.
+Opening the view never refreshes repositories or adds account totals.
+
 Profiles accept up to 200 local checkouts and at most eight concurrent
 repositories. Collection groups duplicate origins and schedules cheaper
 repositories first using previous dispatch counts from a resumed collection

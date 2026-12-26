@@ -26,6 +26,8 @@ export interface Options {
   readonly version: boolean;
   readonly repo: string | null;
   readonly billingOnly?: boolean;
+  readonly portfolioPreview?: boolean;
+  readonly portfolioFailedOnly?: boolean;
   readonly accountUsage?: boolean;
   readonly billingUsage?: boolean;
   readonly network: boolean;
@@ -88,6 +90,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let version = false;
   let repo: string | null = null;
   let billingOnly = false;
+  let portfolioPreview = false, portfolioFailedOnly = false;
   let accountUsage = false;
   let billingUsage = false;
   let network = false;
@@ -166,6 +169,10 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       if (arg === "--resume") portfolioResumeId = value;
       else portfolioCollectionId = value;
       index += 1;
+    } else if (arg === "--preview") {
+      portfolioPreview = true;
+    } else if (arg === "--failed-only") {
+      portfolioFailedOnly = true;
     } else if (arg === "--compare-previous") {
       portfolioComparePrevious = true;
     } else if (arg === "--request-limit") {
@@ -303,7 +310,10 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     }
   }
 
-  if (accountUsage && (command !== "portfolio" || !network || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
+  if ((portfolioPreview || portfolioFailedOnly) && (command !== "portfolio" ||
+    (portfolioFailedOnly && !portfolioResumeId) || (portfolioPreview && (network || contract || format === "html"
+      || portfolioComparePrevious || requireComplete)))) throw new UsageError("INCOMPATIBLE_PORTFOLIO_OPTIONS");
+  if (accountUsage && (command !== "portfolio" || (!network && !portfolioPreview) || contract !== null)) throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
   if (billingOnly && (command !== "sync" || !network || contract !== null || billingUsage || repo !== null || days !== null
     || rules !== null || reviewQuality || accountMinutesUsed !== null || includedMinutes !== null || format === "html")) {
     throw new UsageError("INCOMPATIBLE_COMMAND_OPTIONS");
@@ -335,7 +345,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     help,
     version,
     repo,
-    billingOnly, accountUsage, billingUsage,
+    billingOnly, accountUsage, billingUsage, portfolioPreview, portfolioFailedOnly,
     network,
     days,
     accountMinutesUsed,

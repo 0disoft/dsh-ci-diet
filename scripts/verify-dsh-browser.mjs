@@ -188,10 +188,29 @@ try {
   const match = await review("load", pageRequest);
   assert.deepEqual(match.candidates.findings.map(row => row.id), [lastId]);
 
+  // Seed a local pending collection in the isolated profile without GitHub access.
+  const installed = name => import(pathToFileURL(join(dshHome, "profiles/web/node_modules/dsh-ci-diet/dist/core", name + ".js")).href);
+  const { PatchStore } = await installed("patch/store");
+  const { portfolioProfile, collectionId } = await installed("portfolio/profile");
+  const { DEFAULT_CONFIG } = await installed("data/default-config");
+  const { defaultStateDir } = await installed("state/paths");
+  const profile = portfolioProfile({ paths: [workspace], config: DEFAULT_CONFIG });
+  const startedAt = new Date().toISOString();
+  const end = Date.parse(startedAt.slice(0, 10));
+  const window = { from: new Date(end - 7 * 86400000).toISOString(), to: new Date(end - 1000).toISOString() };
+  const linked = collectionId(profile, window);
+  PatchStore.open(defaultStateDir(env), DEFAULT_CONFIG.storage).portfolio.save({
+    version: 1, id: linked, profile, window, startedAt, rows: [{ checkout: workspace, state: "pending" }],
+  });
+  const portfolio = await review("portfolio", { id: linked });
+  assert.deepEqual(portfolio.portfolio.ranked, []);
+  assert.equal(portfolio.portfolio.excluded[0].reason, "COLLECTION_PENDING");
+  assert.ok(!JSON.stringify(portfolio).includes(workspace));
+
   const evidence = { pluginVersion, dshVersion, platform: process.platform, browser: browser.version(),
     archiveSha256: createHash("sha256").update(readFileSync(tarball)).digest("hex"),
     checks: ["native plugin install", "installed plugin icon", "native settings", "local deployment preview", "automatic costs and optional minutes", "profile currency in review", "optional monthly usage setting", "native review screen", "workspace diagnosis without GitHub", "browser owner finding evaluation and preview",
-      "candidate pagination and global search", "progress dashboard", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
+      "candidate pagination and global search", "progress dashboard", "linked offline portfolio", "compact review and on-demand details", "separate human approval", "local apply and byte-identical revert"] };
   const json = JSON.stringify(evidence, null, 2) + "\n";
   if (values.evidence) {
     const destination = resolve(values.evidence);

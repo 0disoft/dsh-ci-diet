@@ -1,4 +1,5 @@
-import { requestShare, schedule, nextPressure } from "./scheduling.ts";
+import { planCollection, type Observation } from "./plan.ts";
+import { requestShare, nextPressure } from "./scheduling.ts";
 import { emptyVerdicts } from "../review/quality-policy.ts";
 import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../review/portfolio-quality.ts";
 import { gitWorktreeRoot } from "../../adapters/git/local.ts";
@@ -18,7 +19,7 @@ import { collectWorkspaceHistory } from "../history/workspace-sync.ts";
 import { acquireStoreLock } from "../patch/locks.ts";
 import { PatchStore, StoreCorruptionError } from "../patch/store.ts";
 import { latestEvaluations } from "../review/findings.ts";
-import { createLocalBinding, lookupGithubRemote, type GithubRemote } from "../scan/binding.ts";
+import { createLocalBinding, lookupGithubRemote } from "../scan/binding.ts";
 import { discoverWorkflows } from "../scan/discover.ts";
 import { mapWithConcurrency } from "../support/concurrency.ts";
 import { parseWorkflow } from "../workflow/parse.ts";
@@ -26,6 +27,7 @@ import { collectionId, previousPortfolioWindow, type PortfolioProfile } from "./
 import type { PortfolioCollection, PortfolioRow } from "./store.ts";
 
 interface CollectionOptions {
+  readonly failedOnly?: boolean;
   readonly accountUsage?: boolean;
   readonly stateDir: string;
   readonly now: Date;
@@ -137,10 +139,12 @@ function failureCode(error: unknown): string {
   return "SYNC_FAILED";
 }
 
-export async function runPortfolioCollection(options: CollectionOptions & (
+type Launch = CollectionOptions & (
   | { readonly profile: PortfolioProfile; readonly window: HistoryWindow; readonly resumeId?: never }
   | { readonly resumeId: string; readonly profile?: never; readonly window?: never }
-)) {
+);
+function resolveLaunch(options: Launch) {
+  if (options.failedOnly && !options.resumeId) throw new Error("PORTFOLIO_RESUME_REQUIRED");
   const reader = new PatchStore(options.stateDir);
   const prior = options.resumeId === undefined ? null : reader.portfolio.read(options.resumeId);
   if (options.resumeId !== undefined && prior === null) throw new Error("PORTFOLIO_COLLECTION_NOT_FOUND");
@@ -148,67 +152,88 @@ export async function runPortfolioCollection(options: CollectionOptions & (
   const window = prior?.window ?? options.window!;
   if (!validCollectionWindow(window, options.now)) throw new Error("INVALID_HISTORY_COLLECTION_WINDOW");
   const id = prior?.id ?? collectionId(profile, window);
+  const initial: PortfolioCollection = { version: 1, id, profile, window, startedAt: options.now.toISOString(),
+    rows: profile.paths.map(checkout => ({ checkout, state: "pending" })) };
+  return { reader, initial };
+}
+
+function prepare(store: PortfolioReader & { reports: Pick<PatchStore["reports"], "historyGeneration"> },
+  collection: PortfolioCollection, options: Launch) {
+  const { profile, window } = collection;
+  const observations = collection.rows.map((row, index): Observation => {
+    options.signal?.throwIfAborted();
+    const expired = row.state === "complete" && !retained(store, row, window);
+    if (row.state === "complete" && !expired) return { row };
+    const unavailable = (error: string): Observation => options.failedOnly ? { row, reason: error } : ({
+      row: { checkout: row.checkout, repository: row.repository, state: "failed", error }, reason: error,
+    });
+    let root: string;
+    try { root = gitWorktreeRoot(profile.paths[index]!); }
+    catch { return unavailable("GIT_CHECKOUT_UNAVAILABLE"); }
+    const lookup = lookupGithubRemote(root, { signal: options.signal });
+    if (lookup.kind !== "github") return unavailable("GITHUB_ORIGIN_UNAVAILABLE");
+    const remote = lookup.remote;
+    if (row.repository && (row.repository.toLowerCase() !== remote.fullName.toLowerCase() || row.checkout !== root)) {
+      return unavailable("PORTFOLIO_CHECKOUT_SCOPE_CHANGED");
+    }
+    const base = { checkout: root, repository: remote.fullName };
+    const binding = createLocalBinding(root, collection.startedAt, { repositoryFullName: remote.fullName }).binding;
+    // Recover a publication interrupted before its journal checkpoint, even during a dry run.
+    try {
+      const candidate = store.reports.historyGeneration(binding.bindingId, generationId(collection, index));
+      if (candidate) {
+        const recovered: PortfolioRow = { ...base, state: "complete", bindingId: binding.bindingId, candidate };
+        const snapshot = retained(store, recovered, window);
+        if (snapshot && completeSnapshot(snapshot)) return { row: recovered };
+      }
+    } catch (error) { if (!(error instanceof StoreCorruptionError)) throw error; }
+    if (expired && options.failedOnly) return { row, reason: "SNAPSHOT_UNAVAILABLE" };
+    return { target: { index, root, remote }, row: expired ? { ...base, state: "pending" } : { ...row, ...base },
+      reason: expired ? "SNAPSHOT_UNAVAILABLE" : undefined };
+  });
+  // Use the previous fixed window only as a scheduling hint, never as evidence.
+  let previousWindow: PortfolioCollection | null = null;
+  try { previousWindow = store.portfolio.read(collectionId(profile, previousPortfolioWindow(window))); }
+  catch (error) { if (!(error instanceof StoreCorruptionError)) throw error; }
+  const estimates = new Map(previousWindow?.rows.flatMap(row =>
+    row.state === "complete" && row.repository && row.budget
+      ? [[row.repository.toLowerCase(), row.budget.dispatchAttempts] as const] : []));
+  return { ...planCollection(observations, estimates, options.failedOnly === true), estimates };
+}
+
+export function previewPortfolioCollection(options: Launch) {
+  const { reader, initial } = resolveLaunch(options);
+  const collection = reader.portfolio.read(initial.id) ?? initial;
+  const { counts, actions, queue } = prepare(reader, collection, options);
+  const { profile, window, id } = collection;
+  const requestLimit = new PortfolioRequestBudget(options.requestLimit ?? profile.totalMaxRequests).limit;
+  const perRepository = profile.config.history.maxRequests;
+  return { id, window, asOf: options.now.toISOString(), counts, requestLimit, perRepository,
+    accountUsage: options.accountUsage === true,
+    requestCeiling: Math.min(requestLimit, counts.refresh * perRepository + (options.accountUsage ? profile.paths.length : 0)),
+    repositoryConcurrency: profile.repositoryConcurrency, order: queue.map(item => item.group[0]!.index), actions };
+}
+
+export async function runPortfolioCollection(options: Launch) {
+  const { initial } = resolveLaunch(options);
+  const { id, profile, window } = initial;
   const writer: PortfolioWriter = PatchStore.open(options.stateDir, profile.config.storage);
   const lock = acquireStoreLock(writer, id, 0);
   try {
     const existing = writer.portfolio.read(id);
-    let collection: PortfolioCollection = existing ?? { version: 1, id, profile, window, startedAt: options.now.toISOString(),
-      rows: profile.paths.map((checkout) => ({ checkout, state: "pending" })) };
-    const rows = [...collection.rows];
+    let collection = existing ?? initial;
+    if (existing === null) writer.portfolio.checkpoint(collection);
+    options.onCollection?.(id);
+    const { rows, queue, counts, estimates } = prepare(writer, collection, options);
     const sharedBudget = new PortfolioRequestBudget(options.requestLimit ?? profile.totalMaxRequests);
-    let reused = 0;
+    const reused = counts.reuse;
     const save = () => {
       collection = { ...collection, rows: [...rows], lastAttempt: { requests: sharedBudget.snapshot(), reusedRepositories: reused } };
       writer.portfolio.checkpoint(collection);
     };
-    if (existing === null) save();
-    options.onCollection?.(id);
-
-    const groups = new Map<string, { root: string; index: number; remote: GithubRemote }[]>();
-    const completed = new Set<string>();
-    for (const [index, row] of rows.entries()) {
-      options.signal?.throwIfAborted();
-      if (row.state === "complete" && retained(writer, row, window) !== undefined) {
-        completed.add(row.repository!.toLowerCase());
-        reused++;
-        continue;
-      }
-      if (row.state === "complete") rows[index] = { checkout: row.checkout, repository: row.repository, state: "pending" };
-      const path = profile.paths[index]!;
-      let root: string;
-      try { root = gitWorktreeRoot(path); }
-      catch { rows[index] = { checkout: row.checkout, repository: row.repository, state: "failed", error: "GIT_CHECKOUT_UNAVAILABLE" }; continue; }
-      const lookup = lookupGithubRemote(root, { signal: options.signal });
-      if (lookup.kind !== "github") {
-        rows[index] = { checkout: root, repository: row.repository, state: "failed", error: "GITHUB_ORIGIN_UNAVAILABLE" };
-        continue;
-      }
-      const remote = lookup.remote;
-      const key = remote.fullName.toLowerCase();
-      if (row.repository !== undefined && (row.repository.toLowerCase() !== key || row.checkout !== root)) {
-        rows[index] = { checkout: row.checkout, repository: row.repository, state: "failed", error: "PORTFOLIO_CHECKOUT_SCOPE_CHANGED" };
-        continue;
-      }
-      const group = groups.get(key) ?? [];
-      group.push({ root, index, remote });
-      groups.set(key, group);
-      rows[index] = { ...rows[index]!, checkout: root, repository: remote.fullName };
-    }
     save();
-
-    // Use the previous fixed window only as a scheduling hint, never as evidence.
-    let previousWindow: PortfolioCollection | null = null;
-    try { previousWindow = writer.portfolio.read(collectionId(profile, previousPortfolioWindow(window))); }
-    catch (error) { if (!(error instanceof StoreCorruptionError)) throw error; }
-    const estimates = new Map(previousWindow?.rows.flatMap(row =>
-      row.state === "complete" && row.repository && row.budget
-        ? [[row.repository.toLowerCase(), row.budget.dispatchAttempts] as const] : []));
-    // Try smaller prior dispatch counts first. Keep saved row order stable.
-    const queue = schedule([...groups].map(([key, group]) => ({
-      key, group, previous: rows[group[0]!.index]!.budget?.dispatchAttempts ?? estimates.get(key) ?? 0,
-    })));
     let pressure = 0;
-    let pending = queue.filter(item => !completed.has(item.key)).length;
+    let pending = queue.length;
     const active = new Set<RequestBudget>();
     await mapWithConcurrency(queue, profile.repositoryConcurrency, async ({ key, group }) => {
       const duplicates = () => {
@@ -216,7 +241,6 @@ export async function runPortfolioCollection(options: CollectionOptions & (
           if (rows[index]!.state !== "complete") rows[index] = { checkout: root, repository: remote.fullName, state: "duplicate" };
         }
       };
-      if (completed.has(key)) { duplicates(); save(); return; }
       // Reserve only the unspent portion of active shares. Finished groups
       // return their surplus to the next admission, including after errors.
       const available = sharedBudget.remaining - [...active].reduce((sum, budget) => sum + budget.remaining, 0);
@@ -237,17 +261,6 @@ export async function runPortfolioCollection(options: CollectionOptions & (
         const base = { checkout: root, repository: remote.fullName };
         const binding = createLocalBinding(root, collection.startedAt, { repositoryFullName: remote.fullName }).binding;
         const fixedGeneration = generationId(collection, index);
-        let candidate;
-        try { candidate = writer.reports.historyGeneration(binding.bindingId, fixedGeneration); }
-        catch (error) { if (!(error instanceof StoreCorruptionError)) throw error; }
-        const recovered = candidate == null ? undefined : retained(writer, { ...base, state: "complete", bindingId: binding.bindingId, candidate }, window);
-        if (candidate != null && recovered !== undefined && completeSnapshot(recovered)) {
-          rows[index] = { ...base, bindingId: binding.bindingId, candidate, state: "complete" };
-          reused++;
-          duplicates();
-          save();
-          break;
-        }
         if (sharedBudget.remaining === 0 || spent >= share) break;
         const { config } = profile;
         const budget = new RequestBudget(config.history.quotas, share - spent, sharedBudget);

@@ -11,7 +11,7 @@ import { escapeHtml } from "./html.ts";
 
 type Period = ReturnType<typeof readPortfolioCollection>;
 
-export function buildDigest(store: PatchStore, period: "weekly" | "monthly", current: Period, previous: Period | null) {
+export function digestEvidence(store: PatchStore, current: Period, previous: Period | null) {
   const { profile, window } = current.collection;
   const prior = previousPortfolioWindow(window);
   const comparison = comparePortfolioPeriods(current.report, previous?.report ?? null, prior, collectionId(profile, prior));
@@ -64,6 +64,12 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
   const old = previous ? inventory(previous, "previous") : undefined;
   if (!old) gaps.push("PREVIOUS_COLLECTION_UNAVAILABLE");
   inventory(current, "current", old);
+  return { comparison, gaps, newFindings, recurring, retryWork };
+}
+
+export function buildDigest(store: PatchStore, period: "weekly" | "monthly", current: Period, previous: Period | null) {
+  const { profile, window } = current.collection;
+  const { comparison, gaps, newFindings, recurring, retryWork } = digestEvidence(store, current, previous);
   const changes = current.collection.rows.flatMap(row => {
     if (row.state === "duplicate" || !row.bindingId) return [];
     const repository = row.repository ?? row.checkout;

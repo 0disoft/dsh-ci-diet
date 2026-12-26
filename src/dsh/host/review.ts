@@ -1,3 +1,5 @@
+import { COLLECTION_ID } from "../../core/portfolio/profile.ts";
+import { portfolioReview } from "../../core/portfolio/review.ts";
 import { CandidateReader } from "./candidates.ts";
 import { defaultFilter, type CandidateFilter } from "../../shared/candidates.ts";
 import { diagnoseWorkspace } from "./diagnose.ts";
@@ -32,7 +34,7 @@ import { REVIEW_REASON_MAX, REVIEW_VERDICTS, type ReviewVerdict } from "../../co
 export { REVIEW_CHANNEL, REVIEW_ENDPOINT } from "./browser.ts";
 interface ReviewSettings { readonly billingUsage?: boolean; readonly displayCurrency?: import("../../shared/currency.ts").CurrencyChoice; readonly engine: EngineSettings; readonly localApplyEnabled: boolean }
 interface ReviewRequest {
-  action: "diagnose" | "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
+  action: "portfolio" | "diagnose" | "load" | "prepare" | "approve" | "apply" | "revert" | "measure" | "suggest" | "evaluate";
   sessionId: string;
   id?: string;
   reportId?: string;
@@ -102,6 +104,11 @@ function reviewMeasurement(saved: SavedMeasurement | null) {
 function requestOf(value: unknown): ReviewRequest {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
   const record = value as Record<string, unknown>;
+  if (record.action === "portfolio" && typeof record.sessionId === "string" && record.sessionId.length > 0
+    && record.sessionId.length <= 256 && typeof record.id === "string" && COLLECTION_ID.test(record.id)
+    && Object.keys(record).length === 3) {
+    return { action: "portfolio", sessionId: record.sessionId, id: record.id };
+  }
   if (record.action === "diagnose" && typeof record.sessionId === "string" && record.sessionId.length > 0
     && record.sessionId.length <= 256 && Object.keys(record).every(key => key === "action" || key === "sessionId" || (key === "candidates" && record.candidates === true))) {
     return { action: "diagnose", sessionId: record.sessionId, compact: true, costs: true, ...(record.candidates === true ? { candidates: true } : {}) };
@@ -200,6 +207,9 @@ export class ReviewService {
       this.candidates = new CandidateReader();
     }
     const reader = this.reader;
+    if (request.action === "portfolio") {
+      return { portfolio: portfolioReview(reader, request.id!, root, new Date()) };
+    }
     const diagnosis = request.action === "diagnose"
       ? await diagnoseWorkspace(root, stateDir, settings.engine, settings.billingUsage === true, signal, false) : null;
     signal.throwIfAborted();

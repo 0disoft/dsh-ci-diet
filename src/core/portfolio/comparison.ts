@@ -20,7 +20,7 @@ function delta<T extends number | string>(now: Metric<T>, before: Metric<T> | un
     change: reason === null ? difference(now.value!, before!.value!) : null, repositories: reason === null ? now.included : [], reason };
 }
 
-function differenceSeconds(a: number, b: number): number { return Number((a - b).toFixed(6)); }
+export function differenceSeconds(a: number, b: number): number { return Number((a - b).toFixed(6)); }
 
 function differenceUsd(a: string, b: string): string {
   const result = BigInt(a.replace(".", "")) - BigInt(b.replace(".", ""));

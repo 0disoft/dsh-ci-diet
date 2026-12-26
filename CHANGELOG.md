@@ -3,6 +3,14 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.55.0 - Unreleased
+
+- Review a linked portfolio from the Harness overview using local evidence.
+  Compare adjacent periods and see why repositories were excluded.
+- Preview the collection queue, reuse decisions and request caps offline
+  with `portfolio --preview`. Limit a resume to failed and partial jobs with
+  `--failed-only`.
+
 ## 0.54.0 - Unreleased
 
 - Open a finding, approval or applied change from the progress dashboard.

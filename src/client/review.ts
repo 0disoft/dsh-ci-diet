@@ -1,3 +1,4 @@
+import { usePortfolioReview } from "./review-portfolio.ts";
 import { candidateControls, suppressionStatus, useCandidates } from "./review-candidates.ts";
 import type { CandidatePage } from "../shared/candidates.ts";
 import { isCsvUsage, isMonthlyUsage, type CsvUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
@@ -570,6 +571,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   const { ctx } = props;
   const t = translateWith(REVIEW_DICTIONARIES.en, ctx.locale?.bind(REVIEW_NS));
   const sessionId = ctx.useSessionId();
+  const portfolio = usePortfolioReview(ctx, sessionId, t);
   const [phase, setPhase] = React.useState<"loading" | "ready" | "no-session" | "error">(
     sessionId === undefined ? "no-session" : "loading",
   );
@@ -967,6 +969,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
                           void load(sessionId, generationRef.current, { dashboard: true, taskCursor }) }, t("view." + direction));
                     })) : null)));
         }
+        bodyChildren.push(portfolio);
       } else {
         if (review.bindingId !== null) bodyChildren.push(React.createElement("div", { key: "quality-toggle", className: "ci-diet-stack-sm" },
           React.createElement("div", { className: "ci-diet-action-row" },

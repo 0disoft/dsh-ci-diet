@@ -724,6 +724,33 @@ test("review displays observed spans, the modeled bottleneck switch and matched 
   }
 });
 
+test("portfolio review requires an explicit collection and clears results on session change", async () => {
+  const id = "pc_" + "a".repeat(32);
+  const calls: Record<string, unknown>[] = [];
+  const window = { from: "2026-12-03T00:00:00Z", to: "2026-12-09T23:59:59Z" };
+  const h = reviewHarness(async payload => {
+    calls.push(payload);
+    if (payload.action === "portfolio") return { portfolio: { id, asOf: window.to, window, priorWindow: window,
+      ranked: [{ repository: "owner/one", deltaSeconds: 12, newFindings: 1, recurring: 0 }],
+      excluded: [{ repository: "owner/two", reason: "INCOMPLETE_HISTORY", previous: false }] } };
+    return { root: "/repo", bindingId: null, plans: [], changes: [], report: null };
+  });
+  h.render(); await h.settle();
+  const open = () => findElement(h.render(), e => e.type === "button" && e.props.children === "View collection")!;
+  assert.equal(open().props.disabled, true);
+  const input = findElement(h.render(), e => e.props["aria-label"] === "Collection ID")!;
+  (input.props.onChange as (event: unknown) => void)({ target: { value: id } });
+  assert.equal(open().props.disabled, false);
+  assert.equal(calls.length, 1);
+  await (open().props.onClick as () => Promise<void>)();
+  assert.equal(calls[1]?.action, "portfolio");
+  assert.equal(calls[1]?.id, id);
+  assert.match(JSON.stringify(h.render()), /owner\/one.*INCOMPLETE_HISTORY/);
+  h.session("session-two"); h.render(); await h.settle();
+  assert.doesNotMatch(JSON.stringify(h.render()), /owner\/one/);
+  assert.equal(calls.filter(c => c.action === "portfolio").length, 1);
+});
+
 test("dashboard links to the selected change and prefills suggested runs without measuring", async () => {
   const calls: Record<string, unknown>[] = [];
   const h = reviewHarness(async payload => {
