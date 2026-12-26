@@ -200,8 +200,8 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
             React.createElement(
               "div",
               { className: "ci-diet-stack-sm" },
-              React.createElement("h3", { className: "ci-diet-group-title ci-diet-review-wrap" }, change.changeId),
-              React.createElement("p", { className: "ci-diet-inline-meta" }, change.workflowPath + " · " + change.state),
+              React.createElement("h3", { className: "ci-diet-group-title ci-diet-review-wrap" }, change.workflowPath),
+              React.createElement("p", { className: "ci-diet-inline-meta" }, change.state + " · " + change.changeId),
             ),
             React.createElement("div", { id: "ci-diet-effect-" + change.changeId }, change.deferred ? requestButton("change", t("measure.title"), change.changeId) : measurementView({ id: change.changeId, state: change.state, measurement: change.measurement, suggestion,
               before: selections[change.changeId]?.before ?? "", after: selections[change.changeId]?.after ?? "",

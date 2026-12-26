@@ -34,7 +34,7 @@ export function filterControls(optionsByKey: Facets, query: Query, update: (next
       const options = optionsByKey[key];
       if (!options.length && !query[key]) return null;
       return React.createElement("select", props(key), React.createElement("option", { value: "" }, t("view." + key)),
-        options.map(value => React.createElement("option", { key: value, value }, value)));
+        options.map(value => React.createElement("option", { key: value, value }, key === "state" ? priorityLabel(value, t) : value)));
     }),
     React.createElement("span", { className: "ci-diet-inline-meta", role: "status" },
       status));
@@ -54,14 +54,20 @@ export interface Priority {
   blockers: string[];
 }
 
+const priorityValues = new Set(["static", "observed", "inferred", "full", "subset", "degrade", "skip", "standard", "elevated", "eligible", "review-only", "blocked"]);
+
+function priorityLabel(value: string, t: Translate): string {
+  return priorityValues.has(value) ? t("priority." + value) : value || "—";
+}
+
 export function priorityRows(p: Priority, t: Translate, currency: Currency = "USD"): [string, string][] {
   const rows: [string, string][] = [];
   if (p.score !== null) rows.push([t("view.score"), p.score.toFixed(1)]);
   rows.push([t("view.seconds"), String(p.seconds ?? "—")]);
   rows.push([t("view.runs"), String(p.runs ?? "—")]);
-  rows.push([t("view.evidence"), p.evidenceLevel + "/" + p.level]);
-  rows.push([t("view.risk"), p.risk]);
-  rows.push([t("view.patch"), p.patchability]);
+  rows.push([t("view.evidence"), priorityLabel(p.evidenceLevel, t) + " · " + priorityLabel(p.level, t)]);
+  rows.push([t("view.risk"), priorityLabel(p.risk, t)]);
+  rows.push([t("view.patch"), priorityLabel(p.patchability, t)]);
   if (p.modeledMicroUsd != null) {
     const usd = (p.modeledMicroUsd / 1e6).toFixed(6);
     const local = convertedUsd(usd, currency, t("currency.locale"));

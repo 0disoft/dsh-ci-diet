@@ -104,25 +104,33 @@ export function overviewSections(
   const hasConverted = currency !== "USD"
     && (convertedCsv !== "" || usage?.status === "available" || METRIC_KEYS.some((key) => key.endsWith("Usd") && report.metrics[key]?.status === "known"));
 
-  const lead = React.createElement(
-    "div",
-    { className: "ci-diet-stack-md", key: "report-lead" },
-    React.createElement(
-      "div",
-      { className: "ci-diet-action-row" },
-      React.createElement("button", { type: "button", className: "ci-diet-discard", onClick: onCandidates },
-        t("view.candidates") + " · " + count),
-      top ? React.createElement("span", { className: "ci-diet-group-desc" }, t(ranked ? "view.ranked" : "view.other") + " · " + top) : null,
-    ),
-    React.createElement("code", { className: "ci-diet-next-action" }, "→ " + nextAction({ coverage: report.coverage, mode: report.mode, network, findings: count })),
-  );
+  const h = React.createElement;
+  const lead = h("div", { className: "ci-diet-review-lead", key: "report-lead" },
+    top ? h("strong", null, t(ranked ? "view.ranked" : "view.other") + " · " + top) : null,
+    h("button", { type: "button", className: "ci-diet-discard", onClick: onCandidates },
+      t("view.candidates") + " · " + count));
+  const command = h("code", { className: "ci-diet-next-action" }, "→ " +
+    nextAction({ coverage: report.coverage, mode: report.mode, network, findings: count }));
 
+  // Group missing observations by cause, keeping every total and every distinct condition.
+  const missing = new Map<string, string[]>();
+  const available = orderedKeys.filter(key => {
+    const metric = report.metrics[key];
+    if (metric?.status !== "unknown") return true;
+    const reason = metric.reason === "NO_HISTORY" ? t("cost.needHistory")
+      : notes[key] ? t(notes[key]!) : [metric.basis, metric.reason].filter(Boolean).join(" · ");
+    if (!reason) return true;
+    const group = missing.get(reason) ?? [];
+    group.push(t("metric." + key));
+    missing.set(reason, group);
+    return false;
+  });
   const metrics = React.createElement(
     "section",
     { className: "ci-diet-group", key: "metrics" },
     React.createElement("h2", { className: "ci-diet-group-title" }, t("metrics.title")),
     hasConverted ? React.createElement("p", { className: "ci-diet-field-help" }, rateNote(currency, t("currency.locale"))) : null,
-    React.createElement(
+    available.length === 0 ? null : React.createElement(
       "table",
       { className: "ci-diet-comparison ci-diet-metrics-table" },
       React.createElement(
@@ -136,8 +144,12 @@ export function overviewSections(
           React.createElement("th", { scope: "col" }, t("metric.basis")),
         ),
       ),
-      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key], key === "estimatedMarginalUsd" ? allowance : undefined))),
+      React.createElement("tbody", null, available.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key], key === "estimatedMarginalUsd" ? allowance : undefined))),
     ),
+    missing.size ? h("dl", { className: "ci-diet-missing" }, ...[...missing].flatMap(([reason, names]) => [
+      h("dt", { key: "name-" + reason }, names.join(" · ")),
+      h("dd", { key: "reason-" + reason }, t("metric.unknown") + " · " + reason),
+    ])) : null,
     usage ? React.createElement("p", { className: "ci-diet-group-desc" },
       ["GitHub API", stale ? t("cost.stale") : "", usageLine(usage, locale, currency)].filter(Boolean).join(" · ")) : null,
     csv ? React.createElement("p", { className: "ci-diet-group-desc" },
@@ -145,32 +157,25 @@ export function overviewSections(
         t("cost.saved") + " " + csv.savedAt.slice(0, 16).replace("T", " ") + " UTC"].filter(Boolean).join(" · ")) : null,
   );
 
-  const coverage = React.createElement(
-    "div",
-    { className: "ci-diet-stack-sm", key: "coverage" },
-    React.createElement("h2", { className: "ci-diet-group-title" }, t("coverage.title")),
-    gaps.length === 0
-      ? React.createElement("p", { className: "ci-diet-group-desc" }, t("coverage.complete"))
-      : gaps.map(({ key, dimension }) => React.createElement(
-          "div",
-          { key, className: "ci-diet-review-gap" },
-          React.createElement(
-            "div",
-            { className: "ci-diet-review-gap-head" },
-            React.createElement("span", { className: "ci-diet-label" }, t("coverage." + key)),
-            React.createElement("span", { className: "ci-diet-review-status status-" + dimension.status }, t(coverageStatusKey(dimension.status))),
-          ),
-          dimension.reasons.length === 0
-            ? React.createElement("span", { className: "ci-diet-field-help" }, t("coverage.noReason"))
-            : React.createElement(
-                "ul",
-                { className: "ci-diet-review-reasons" },
-                dimension.reasons.map((reason, index) => React.createElement("li", { key: index }, reason)),
-              ),
-        )),
-  );
+  const gapGroups = new Map<string, { names: string[]; status: string; reasons: readonly string[] }>();
+  for (const { key, dimension } of gaps) {
+    const id = JSON.stringify([dimension.status, dimension.reasons]);
+    const group = gapGroups.get(id) ?? { names: [], status: dimension.status, reasons: dimension.reasons };
+    group.names.push(t("coverage." + key));
+    gapGroups.set(id, group);
+  }
+  const coverage = h("section", { className: "ci-diet-stack-sm", key: "coverage" },
+    h("h2", { className: "ci-diet-group-title" }, t("coverage.title")),
+    !gaps.length ? h("p", { className: "ci-diet-group-desc" }, t("coverage.complete")) : null,
+    ...[...gapGroups].map(([id, group]) => h("div", { key: id, className: "ci-diet-review-gap" },
+      h("div", { className: "ci-diet-review-gap-head" },
+        h("span", { className: "ci-diet-label" }, group.names.join(" · ")),
+        h("span", { className: "ci-diet-review-status status-" + group.status }, t(coverageStatusKey(group.status)))),
+      h("p", { className: "ci-diet-field-help", title: group.reasons.join(" · ") },
+        group.reasons.length ? group.reasons.map(reason => reason === "NETWORK_DISABLED" && report.mode === "static"
+          ? t("priority.offline") : reason).join(" · ") : t("coverage.noReason")))));
 
-  return { lead, metrics, coverage };
+  return { lead, metrics, coverage, command };
 }
 
 export function candidateGroups(candidates: { controls: unknown; visible: readonly ReviewFinding[]; unavailable: boolean }, hiddenCount: number,

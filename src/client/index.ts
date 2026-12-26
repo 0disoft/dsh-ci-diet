@@ -293,11 +293,12 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         className: "ci-diet-recommended", "data-ready": recommendedReady,
       }, t(recommendedReady ? "page.recommendedReady" : "page.recommendedPartial")) : null,
       group !== "general" ? React.createElement("div", { className: "ci-diet-group-head" },
-        React.createElement("h3", { className: "ci-diet-group-title" }, t("group." + group + ".title")),
+        t("group." + group + ".title") === t("tab." + group) ? null
+          : React.createElement("h3", { className: "ci-diet-group-title" }, t("group." + group + ".title")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("group." + group + ".desc")),
       ) : null,
-      group === "billing" ? React.createElement("p", { className: "ci-diet-notice ci-diet-tonal", role: "status" }, t("billing.auto"),
-        billingValues.length ? React.createElement("span", { className: "ci-diet-ready" },
+      group === "billing" ? React.createElement("p", { className: "ci-diet-notice ci-diet-billing-basis", role: "status" }, t("billing.auto"),
+        billingValues.length ? React.createElement("span", { className: "ci-diet-ready", "data-complete": billingValues.length === 2 },
           t(billingValues.length === 2 ? "billing.ready" : "billing.partial")) : null) : null,
       group === "billing" ? billingPrimaryRows.flatMap((row, i) =>
         i === currencyRowIndex && note
@@ -318,14 +319,14 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
     "div",
     { className: "ci-diet-page ci-diet-settings-page" },
     React.createElement("header", { className: "ci-diet-settings-header" },
-      React.createElement("h2", { className: "ci-diet-title" }, t("page.title")),
       React.createElement("div", { className: "ci-diet-heading-row" },
-        React.createElement("p", { className: "ci-diet-intro" }, t("page.intro")),
+        React.createElement("h2", { className: "ci-diet-title" }, t("page.title")),
         React.createElement("button", { type: "button", className: "ci-diet-help",
           "aria-expanded": showHelp, "aria-controls": "ci-diet-settings-help",
           onClick: () => setShowHelp((current) => !current),
         }, t("page.help")),
       ),
+      React.createElement("p", { className: "ci-diet-intro" }, t("page.intro")),
       React.createElement("div", { className: "ci-diet-tabs", role: "tablist", "aria-label": t("page.tabLabel") },
         ...SETTINGS_GROUPS.map((group, index) => {
           const count = SETTINGS_FIELDS.filter((field) => field.group === group && changedKeys.has(field.key)).length;

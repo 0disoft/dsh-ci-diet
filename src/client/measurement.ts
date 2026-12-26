@@ -283,9 +283,9 @@ export function measurementView(props: {
     ...(["before", "after"] as const).filter((phase) => suggestion[phase].length > 0).map((phase) =>
       h("p", { key: phase, className: "ci-diet-group-desc" }, t("measure." + phase) + " · "
         + suggestion[phase].map(({ id, conclusion, attempt }) => "#" + id + " (" + conclusion + ", " + t("measure.attempt") + " " + attempt + ")").join(", "))),
-    suggestion.excludedCount === 0 ? null : h("details", null,
-      h("summary", null, t("measure.excluded") + " (" + suggestion.excluded.length + "/" + suggestion.excludedCount + ")"),
-      h("ul", null, ...suggestion.excluded.map(({ id, phase, reason }, index) => h("li", { key: index },
+    suggestion.excludedCount === 0 ? null : h("section", { className: "ci-diet-stack-sm" },
+      h("h4", { className: "ci-diet-label" }, t("measure.excluded") + " (" + suggestion.excluded.length + "/" + suggestion.excludedCount + ")"),
+      h("ul", { className: "ci-diet-review-reasons" }, ...suggestion.excluded.map(({ id, phase, reason }, index) => h("li", { key: index },
         "#" + id + (phase === null ? "" : " · " + t("measure." + phase)) + " · " + t("measure.reason." + reason))))));
   const details: unknown[] = [];
   if (saved === null) details.push(h("p", { key: "empty", className: "ci-diet-group-desc" }, t("measure.empty")));

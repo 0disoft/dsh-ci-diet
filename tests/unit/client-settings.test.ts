@@ -535,6 +535,26 @@ test("review shows uncertain savings instead of a zero dollar estimate", async (
   assert.ok(tree.includes("62 s"));
   assert.equal(tree.includes("0.000000"), false);
 });
+
+test("overview explains a shared history gap once and keeps known zero durations visible", async () => {
+  const missing = { status: "unknown", value: null, basis: "static", reason: "NO_HISTORY" };
+  const h = reviewHarness(async () => ({ root: "/repo", bindingId: "b", report: {
+    mode: "static", reportId: "report_one", findings: [], metrics: {
+      observedRunnerSeconds: { status: "known", value: 0, basis: "observed", reason: null },
+      queueSeconds: missing, executionSpanSeconds: missing,
+    },
+  }, plans: [], changes: [] }));
+  h.render(); await h.settle();
+  const tree = h.render();
+  const list = findElement(tree, e => e.type === "dl" && e.props.className === "ci-diet-missing");
+  assert.ok(list);
+  const text = JSON.stringify(list.props.children, ["children", "props"]);
+  assert.ok(text.includes(REVIEW_DICTIONARIES.en["metric.queueSeconds"]));
+  assert.ok(text.includes(REVIEW_DICTIONARIES.en["metric.executionSpanSeconds"]));
+  assert.equal(text.split(REVIEW_DICTIONARIES.en["cost.needHistory"]).length, 2);
+  assert.ok(findElement(tree, e => e.props.className === "ci-diet-metric-val" && e.props.children === "0 s"));
+});
+
 test("the section styles follow the host theme instead of a local palette", () => {
   assert.match(CSS_TEXT, /\.ci-diet-body \{[^}]*flex: 1 1 auto[^}]*overflow-y: auto/);
   assert.match(CSS_TEXT, /\.ci-diet-actions \{[^}]*flex: 0 0 auto/);
