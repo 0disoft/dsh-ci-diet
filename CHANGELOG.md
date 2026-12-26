@@ -5,6 +5,13 @@ Keep a Changelog, and the project uses semantic versioning.
 
 ## 0.55.0 - Unreleased
 
+- Keep the overview shortcut aligned with the selected report. Label
+  unscored findings for review and clear obsolete suggested run IDs.
+- Respect billing opt-out on detail refresh, explain account allowances
+  and show localized reasons for excluded runs and repositories.
+- Hold completed checkouts with changed origins during failed-only resume
+  while preserving their original collection records.
+
 - Review a linked portfolio from the Harness overview using local evidence.
   Compare adjacent periods and see why repositories were excluded.
 - Preview the collection queue, reuse decisions and request caps offline

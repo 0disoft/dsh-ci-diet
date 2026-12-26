@@ -51,7 +51,7 @@ function coverageStatusKey(status: string): "status.complete" | "status.partial"
   return "status.unavailable";
 }
 
-function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency, note?: string): unknown {
+function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t: Translate, currency: Currency, note?: string, values?: Record<string, string>): unknown {
   const statusKey = metricStatusKey(metric);
   const local = metricKey.endsWith("Usd") && metric?.status === "known"
     ? convertedUsd(String(metric.value), currency, t("currency.locale")) : "";
@@ -72,7 +72,7 @@ function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t
         "div",
         { className: "ci-diet-metric-note" },
         React.createElement("span", { className: "ci-diet-review-status status-" + (metric?.status ?? "unknown") }, t(statusKey)),
-        React.createElement("span", null, note ? t(note) : metric?.basis || metric?.reason || t("metric.none")),
+        React.createElement("span", null, note ? t(note, values) : metric?.basis || metric?.reason || t("metric.none")),
         !note && metric?.reason && metric.basis && !metricKey.endsWith("Usd")
           ? React.createElement("span", null, t("metric.reason") + ": " + metric.reason) : null,
       ),
@@ -88,10 +88,11 @@ export function overviewSections(
   t: Translate,
   currency: Currency,
   network: boolean,
+  ranked: boolean,
   monthly?: MonthlyUsage,
   imported?: CsvUsage,
 ) {
-  const { notes, usage, csv, stale } = costPresentation(report.metrics, monthly, imported, new Date());
+  const { notes, allowance, usage, csv, stale } = costPresentation(report.metrics, monthly, imported, new Date());
   const locale = t("currency.locale");
   const convertedCsv = csv ? convertedUsageUsd(csv.netUsd, currency, locale) : "";
   const gaps = COVERAGE_KEYS
@@ -111,7 +112,7 @@ export function overviewSections(
       { className: "ci-diet-action-row" },
       React.createElement("button", { type: "button", className: "ci-diet-discard", onClick: onCandidates },
         t("view.candidates") + " · " + count),
-      top ? React.createElement("span", { className: "ci-diet-group-desc" }, t("view.ranked") + " · " + top) : null,
+      top ? React.createElement("span", { className: "ci-diet-group-desc" }, t(ranked ? "view.ranked" : "view.other") + " · " + top) : null,
     ),
     React.createElement("code", { className: "ci-diet-next-action" }, "→ " + nextAction({ coverage: report.coverage, mode: report.mode, network, findings: count })),
   );
@@ -135,7 +136,7 @@ export function overviewSections(
           React.createElement("th", { scope: "col" }, t("metric.basis")),
         ),
       ),
-      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key]))),
+      React.createElement("tbody", null, orderedKeys.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key], key === "estimatedMarginalUsd" ? allowance : undefined))),
     ),
     usage ? React.createElement("p", { className: "ci-diet-group-desc" },
       ["GitHub API", stale ? t("cost.stale") : "", usageLine(usage, locale, currency)].filter(Boolean).join(" · ")) : null,

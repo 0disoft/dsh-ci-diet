@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 24
       - name: Install CI Diet
-        run: npm install --prefix "$RUNNER_TEMP/diet" --ignore-scripts dsh-ci-diet@0.27.1
+        run: npm install --prefix "$RUNNER_TEMP/diet" --ignore-scripts dsh-ci-diet@0.50.2
       - name: Compare two closed windows
         env:
           GH_TOKEN: ${{ github.token }}

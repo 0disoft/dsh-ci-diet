@@ -11,12 +11,11 @@ import { currentFindingReports, latestEvaluations } from "./findings.ts";
 import type { RepositoryBinding } from "../contracts/schema.ts";
 
 type Audit = ReturnType<typeof auditChanges>[number];
-export function followUp(row: Audit, readiness?: "ready" | "collect") {
+export function followUp(row: Audit) {
   const measure = "ci-diet measure --change " + row.changeId;
   if (row.review || row.state !== "maintained") return { stage: "review", command: "ci-diet review history" };
   if (row.outcome === "improved") return { stage: "monitor", command: measure + " --saved" };
-  if (readiness === "collect") return { stage: "collect", command: "ci-diet sync --network" };
-  return { stage: readiness ?? "check-samples", command: measure + " --suggest" };
+  return { stage: "check-samples", command: measure + " --suggest" };
 }
 
 /** Compare actual timing samples, not proposal IDs which also change on a history refresh. */

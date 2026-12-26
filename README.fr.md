@@ -127,7 +127,7 @@ jobs:
 
 ## Commandes courantes
 
-Exécutez depuis le dépôt à analyser. Les commandes utilisent l’état local sauf si `--network` est indiqué. Consultez le [guide du plugin](docs/guide/plugin.md#local-optimization-review-in-v044) pour toutes les options.
+Exécutez depuis le dépôt à analyser. Les commandes utilisent l’état local sauf si `--network` est indiqué. Consultez le [guide du plugin](docs/guide/plugin.md#local-optimization-review) pour toutes les options.
 
 ```bash
 ci-diet analyze
@@ -143,6 +143,7 @@ ci-diet impact --period monthly
 | --- | --- |
 | Vérifier l’environnement | `ci-diet doctor` (hors ligne) ou `ci-diet doctor --network` (vérifie l’authentification `gh`) |
 | Contrôler une PR | `ci-diet pr-check --base origin/main --head HEAD` ([guide](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)) |
+| Prévisualiser la collecte hors ligne | `ci-diet portfolio --preview --profile portfolio.json` |
 | Comparer des dépôts | `ci-diet portfolio --profile portfolio.json --network` ([guide](docs/guide/plugin.md#comparing-multiple-repositories)) |
 | Générer un bilan hebdomadaire | `ci-diet digest --checkout . --period weekly --network` ([guide](docs/guide/plugin.md#scheduled-optimization-digests)) |
 | Examiner constats et qualité des règles | `ci-diet review list` pour enregistrer les verdicts, masquer des entrées, suivre l’historique des correctifs et vérifier la qualité ([guide](docs/guide/plugin.md#reviewing-findings-and-rule-quality)) |

@@ -127,7 +127,7 @@ jobs:
 
 ## 常用命令
 
-在要分析的仓库中运行。除非传入 `--network`，否则仅使用本地状态。完整选项请参阅[插件指南](docs/guide/plugin.md#local-optimization-review-in-v044)。
+在要分析的仓库中运行。除非传入 `--network`，否则仅使用本地状态。完整选项请参阅[插件指南](docs/guide/plugin.md#local-optimization-review)。
 
 ```bash
 ci-diet analyze
@@ -143,6 +143,7 @@ ci-diet impact --period monthly
 | --- | --- |
 | 检查环境 | `ci-diet doctor`（离线）或 `ci-diet doctor --network`（检查 `gh` 认证） |
 | 检查 PR 新增发现 | `ci-diet pr-check --base origin/main --head HEAD`（[指南](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)） |
+| 离线预览采集范围 | `ci-diet portfolio --preview --profile portfolio.json` |
 | 比较多个仓库 | `ci-diet portfolio --profile portfolio.json --network`（[指南](docs/guide/plugin.md#comparing-multiple-repositories)） |
 | 生成每周摘要 | `ci-diet digest --checkout . --period weekly --network`（[指南](docs/guide/plugin.md#scheduled-optimization-digests)） |
 | 审查发现与规则质量 | `ci-diet review list` 用于记录判定、隐藏条目、查看补丁历史和规则质量（[指南](docs/guide/plugin.md#reviewing-findings-and-rule-quality)） |

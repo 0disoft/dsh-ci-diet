@@ -753,8 +753,13 @@ test("portfolio review requires an explicit collection and clears results on ses
 
 test("dashboard links to the selected change and prefills suggested runs without measuring", async () => {
   const calls: Record<string, unknown>[] = [];
+  let available = true;
   const h = reviewHarness(async payload => {
     calls.push(payload);
+    if (payload.action === "suggest" && !available) return {
+      state: "no-comparable-samples", verified: null, before: [], after: [], scope: null, historyThrough: null,
+      excluded: [{ id: "21", phase: "after", reason: "DUPLICATE_COMMIT" }], excludedCount: 1,
+    };
     if (payload.action === "suggest") return {
       state: "ready", verified: { proposalId: "sha256:" + "b".repeat(64), transition: {
         lastBefore: { createdAt: "2026-10-24T23:50:00Z" }, firstAfter: { createdAt: "2026-10-25T00:02:00Z" },
@@ -776,6 +781,17 @@ test("dashboard links to the selected change and prefills suggested runs without
   ]);
   assert.ok(findElement(h.render(), e => e.type === "input" && e.props.value === "20"));
   assert.ok(findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.action"] && !e.props.disabled));
+  available = false;
+  const suggest = () => findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.suggest"])!;
+  (suggest().props.onClick as () => void)(); await h.settle();
+  assert.ok(!findElement(h.render(), e => e.type === "input" && e.props.value === "20"));
+  assert.ok(findElement(h.render(), e => e.type === "button" && e.props.children === REVIEW_DICTIONARIES.en["measure.action"] && !!e.props.disabled));
+  assert.match(JSON.stringify(h.render()), /Another run already represents this commit/);
+  const manual = findElement(h.render(), e => e.type === "input" && e.props["aria-label"] === "After c_task")!;
+  (manual.props.onChange as (event: unknown) => void)({ target: { value: "19" } });
+  (suggest().props.onClick as () => void)(); await h.settle();
+  assert.ok(findElement(h.render(), e => e.type === "input" && e.props.value === "19"));
+  assert.ok(!calls.some(call => call.action === "measure"));
 });
 
 test("review measurement shows signed samples and only collects explicitly selected runs", async () => {
@@ -1271,4 +1287,47 @@ test("review labels imported usage by range and keeps allowance estimates separa
   assert.ok(text.includes(REVIEW_DICTIONARIES.ko["metric.allowanceUnknown"]));
   assert.ok(text.includes(REVIEW_DICTIONARIES.ko["cost.noInvoice"]));
   assert.doesNotMatch(text, /BILLING_NOT_QUERIED|allowance_unknown|0\.000000 USD/);
+});
+
+test("the overview shortcut opens the displayed report after quality review", async () => {
+  const h = reviewHarness(async payload => ({
+    root: "/repo", bindingId: "b", plans: [], changes: [],
+    report: { mode: "static", reportId: "main-id", findings: [{ id: "f", ruleId: "CD006", title: "Review this workflow" }] },
+    qualityReport: payload.quality ? { mode: "quality", reportId: "quality-id", findings: [] } : null,
+  }));
+  h.render(); await h.settle();
+  const click = async (label: string) => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === label);
+    assert.ok(button, label);
+    (button.props.onClick as () => void)(); await h.settle();
+  };
+  const en = REVIEW_DICTIONARIES.en;
+  await click(en["view.candidates"]);
+  await click(en["review.quality"]);
+  await click(en["view.overview"]);
+  assert.match(JSON.stringify(h.render()), /Needs review · Review this workflow/);
+  await click(en["view.candidates"] + " · 1");
+  assert.match(JSON.stringify(h.render()), /Review this workflow/);
+  assert.doesNotMatch(JSON.stringify(h.render()), /quality-id/);
+});
+
+test("opening a detail respects withdrawn billing consent when returning to overview", async () => {
+  const h = reviewHarness(async payload => ({
+    root: "/repo", bindingId: "b", billingUsage: !payload.section,
+    pages: { planCount: 0, changeCount: 1, historyCount: 0 }, plans: [],
+    changes: payload.section ? [{ changeId: "c", state: "APPLIED", workflowPath: "ci.yml" }] : [],
+    dashboard: { collect: 1 }, tasks: [{ stage: "collect", id: "c", file: "ci.yml" }],
+    report: { mode: "history", reportId: "r", findings: [] },
+    csvUsage: { from: "2026-10-01", to: "2026-10-15", netUsd: "1.0704", savedAt: "2026-10-16T12:34:00Z" },
+    costs: [{ key: "discount", text: "private rebate" }],
+  }));
+  h.render(); await h.settle();
+  assert.match(JSON.stringify(h.render()), /1.0704 USD/);
+  const click = async (text: string) => {
+    const button = findElement(h.render(), e => e.type === "button" && e.props.children === text)!;
+    (button.props.onClick as () => void)(); await h.settle();
+  };
+  await click(REVIEW_DICTIONARIES.en["dashboard.collect"] + " · ci.yml");
+  await click(REVIEW_DICTIONARIES.en["view.overview"]);
+  assert.doesNotMatch(JSON.stringify(h.render()), /private rebate|1.0704 USD/);
 });

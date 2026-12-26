@@ -127,7 +127,7 @@ jobs:
 
 ## 자주 쓰는 명령
 
-분석할 저장소에서 실행합니다. `--network`를 넘기지 않으면 로컬 상태만 사용합니다. 전체 옵션은 [플러그인 안내](docs/guide/plugin.md#local-optimization-review-in-v044)를 참고하세요.
+분석할 저장소에서 실행합니다. `--network`를 넘기지 않으면 로컬 상태만 사용합니다. 전체 옵션은 [플러그인 안내](docs/guide/plugin.md#local-optimization-review)를 참고하세요.
 
 ```bash
 ci-diet analyze
@@ -143,6 +143,7 @@ ci-diet impact --period monthly
 | --- | --- |
 | 실행 환경 확인 | `ci-diet doctor` (오프라인) 또는 `ci-diet doctor --network` (`gh` 인증 확인) |
 | PR의 새 발견 사항 검사 | `ci-diet pr-check --base origin/main --head HEAD` ([안내](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)) |
+| 수집 범위와 요청 한도 사전 확인 | `ci-diet portfolio --preview --profile portfolio.json` |
 | 여러 저장소 비교 | `ci-diet portfolio --profile portfolio.json --network` ([안내](docs/guide/plugin.md#comparing-multiple-repositories)) |
 | 주간 요약 생성 | `ci-diet digest --checkout . --period weekly --network` ([안내](docs/guide/plugin.md#scheduled-optimization-digests)) |
 | 발견 사항·규칙 품질 검토 | `ci-diet review list`로 판정 기록, 임시 숨김, 패치 이력 및 규칙 품질 확인 ([안내](docs/guide/plugin.md#reviewing-findings-and-rule-quality)) |

@@ -21,7 +21,7 @@ function localIndex(report: ReviewReport, goal: CandidateFilter["goal"], showHid
     const text = [fields.rule, fields.workflow, fields.state, item.title, item.id, item.renderedText, item.target?.jobKey, item.decision?.reason].join(" ").toLowerCase();
     return { item, ...fields, text };
   });
-  return { rows, options: facets(rows), top: active.find(row => row.priority?.score != null)?.title,
+  return { rows, options: facets(rows), top: active[0]?.title, ranked: active.filter(row => row.priority?.score != null).length,
     hidden: ranked.length - active.length, priced: ranked.some(row => row.priority?.modeledMicroUsd != null) };
 }
 

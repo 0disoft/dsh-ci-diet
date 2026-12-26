@@ -14,11 +14,16 @@ export function planCollection(observations: readonly Observation[], estimates: 
   const rows = observations.map(item => item.row);
   const completed = new Set(observations.flatMap(({ row, reason }) => !reason && row.state === "complete" && row.repository ? [row.repository.toLowerCase()] : []));
   const groups = new Map<string, Target[]>();
+  const unavailable = new Map<number, string>();
   const actions = observations.map(({ row, target, reason }, index) => {
     const item = (action: "reuse" | "refresh" | "hold", why: string) =>
       ({ index, repository: row.repository ?? null, action, reason: why });
     if (row.state === "complete" && !reason) return item("reuse", "RETAINED");
-    if (!target) return item("hold", reason ?? row.error ?? "UNAVAILABLE");
+    if (!target) {
+      const error = reason ?? row.error ?? "UNAVAILABLE";
+      unavailable.set(index, error);
+      return item("hold", error);
+    }
     const key = target.remote.fullName.toLowerCase();
     if (completed.has(key)) {
       rows[index] = { state: "duplicate", repository: target.remote.fullName, checkout: target.root };
@@ -34,5 +39,5 @@ export function planCollection(observations: readonly Observation[], estimates: 
     key, group, previous: rows[group[0]!.index]!.budget?.dispatchAttempts ?? estimates.get(key) ?? 0,
   })));
   const reuse = actions.filter(item => item.action === "reuse").length;
-  return { rows, queue, actions, counts: { reuse, refresh: queue.length, hold: rows.length - reuse - queue.length } };
+  return { rows, queue, actions, unavailable, counts: { reuse, refresh: queue.length, hold: rows.length - reuse - queue.length } };
 }

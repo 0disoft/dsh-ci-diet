@@ -156,6 +156,11 @@ test("cost presentation preserves observed work, overlapping intervals, manual z
   assert.equal(report.estimatedMarginalUsd.value, null);
   assert.equal(report.actualBilledUsd.value, null);
   assert.equal(metrics("standard", 0).estimatedMarginalUsd.value, "0.000000");
+  const manual = costPresentation(metrics("standard", 0), usage, undefined, now);
+  assert.equal(manual.notes.estimatedMarginalUsd, "cost.allowance");
+  assert.deepEqual(manual.allowance, { saved: "2", over: "0", included: "0" });
+  const unknown = { ...report, estimatedMarginalUsd: { ...report.estimatedMarginalUsd, reason: "UNKNOWN_SKU" } };
+  assert.equal(costPresentation(unknown, usage, undefined, now).notes.estimatedMarginalUsd, "cost.missingRate");
   assert.equal(metrics("standard", 2).estimatedMarginalUsd.value, "0.016000");
   assert.equal(costPresentation(metrics("mixed", 2), usage, undefined, now).notes.estimatedMarginalUsd, "cost.mixed");
   assert.equal(metrics("mixed", 2).estimatedMarginalUsd.value, null);

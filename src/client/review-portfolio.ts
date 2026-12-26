@@ -19,6 +19,21 @@ function valid(value: unknown, id: string): value is Summary {
     && data.excluded.every(r => typeof r?.repository === "string" && typeof r.reason === "string" && typeof r.previous === "boolean");
 }
 
+function reasonKey(reason: string) {
+  switch (reason) {
+    case "PREVIOUS_COLLECTION_UNAVAILABLE":
+    case "PREVIOUS_REPOSITORY_MISSING": return "portfolio.noPrior";
+    case "COMPARISON_SCOPE_MISMATCH":
+    case "COLLECTION_SCOPE_MISMATCH":
+    case "PORTFOLIO_CHECKOUT_SCOPE_CHANGED":
+    case "WINDOW_MISMATCH": return "portfolio.scope";
+    case "DUPLICATE_REPOSITORY": return "portfolio.duplicate";
+    case "COLLECTION_PENDING":
+    case "PORTFOLIO_BUDGET_EXHAUSTED": return "portfolio.pending";
+    default: return reason.startsWith("INCOMPLETE_") ? "portfolio.partial" : "portfolio.missing";
+  }
+}
+
 export function usePortfolioReview(ctx: ReviewContext, sessionId: string | undefined, t: (key: string) => string) {
   const [id, edit] = React.useState("");
   const [data, show] = React.useState<Summary | null>(null);
@@ -30,7 +45,8 @@ export function usePortfolioReview(ctx: ReviewContext, sessionId: string | undef
     setStatus("idle");
     return () => { generation.current++; };
   }, [sessionId]);
-  const ready = /^pc_[0-9a-f]{32}$/.test(id) && sessionId && status !== "loading";
+  const validId = /^pc_[0-9a-f]{32}$/.test(id);
+  const ready = validId && sessionId && status !== "loading";
   async function load() {
     if (!ready) return;
     const attempt = ++generation.current;
@@ -64,6 +80,7 @@ export function usePortfolioReview(ctx: ReviewContext, sessionId: string | undef
         } }),
       h("button", { type: "button", className: "ci-diet-discard", disabled: !ready, onClick: load },
         t(status === "loading" ? "page.refreshing" : "portfolio.open"))),
+    id && !validId ? h("p", { role: "status" }, t("portfolio.format")) : null,
     status === "error" ? h("p", { role: "alert" }, t("portfolio.error")) : null,
     data ? h("div", { className: "ci-diet-stack-sm" },
       h("p", null, t("portfolio.asOf") + " " + data.asOf),
@@ -72,5 +89,5 @@ export function usePortfolioReview(ctx: ReviewContext, sessionId: string | undef
       data.ranked.length ? table(["repo", "delta", "new", "recurring"], data.ranked.map(row =>
         [row.repository, (row.deltaSeconds > 0 ? "+" : "") + row.deltaSeconds, row.newFindings, row.recurring])) : null,
       data.excluded.length ? table(["repo", "excluded"], data.excluded.map(row =>
-        [row.repository, t(row.previous ? "portfolio.previous" : "portfolio.current") + " · " + row.reason])) : null) : null);
+        [row.repository, t(row.previous ? "portfolio.previous" : "portfolio.current") + " · " + t(reasonKey(row.reason)) + " (" + row.reason + ")"])) : null) : null);
 }

@@ -163,7 +163,9 @@ function prepare(store: PortfolioReader & { reports: Pick<PatchStore["reports"],
   const observations = collection.rows.map((row, index): Observation => {
     options.signal?.throwIfAborted();
     const expired = row.state === "complete" && !retained(store, row, window);
-    if (row.state === "complete" && !expired) return { row };
+    // Ordinary resume can replay retained generations without a live checkout.
+    const reusable = row.state === "complete" && !expired;
+    if (reusable && !options.failedOnly) return { row };
     const unavailable = (error: string): Observation => options.failedOnly ? { row, reason: error } : ({
       row: { checkout: row.checkout, repository: row.repository, state: "failed", error }, reason: error,
     });
@@ -176,6 +178,7 @@ function prepare(store: PortfolioReader & { reports: Pick<PatchStore["reports"],
     if (row.repository && (row.repository.toLowerCase() !== remote.fullName.toLowerCase() || row.checkout !== root)) {
       return unavailable("PORTFOLIO_CHECKOUT_SCOPE_CHANGED");
     }
+    if (reusable) return { row };
     const base = { checkout: root, repository: remote.fullName };
     const binding = createLocalBinding(root, collection.startedAt, { repositoryFullName: remote.fullName }).binding;
     // Recover a publication interrupted before its journal checkpoint, even during a dry run.
@@ -224,7 +227,7 @@ export async function runPortfolioCollection(options: Launch) {
     let collection = existing ?? initial;
     if (existing === null) writer.portfolio.checkpoint(collection);
     options.onCollection?.(id);
-    const { rows, queue, counts, estimates } = prepare(writer, collection, options);
+    const { rows, queue, counts, estimates, unavailable } = prepare(writer, collection, options);
     const sharedBudget = new PortfolioRequestBudget(options.requestLimit ?? profile.totalMaxRequests);
     const reused = counts.reuse;
     const save = () => {
@@ -309,10 +312,16 @@ export async function runPortfolioCollection(options: Launch) {
         if (rows[index]!.state === "complete") break;
       }
     }, { signal: options.signal });
-    const accountUsage = options.accountUsage ? await collectAccountUsage(writer, collection, options, sharedBudget) : undefined;
+    // A failed-only run cannot rewrite valid historical evidence for a checkout
+    // that now points elsewhere. Exclude it from this attempt's views only.
+    const attempt = options.failedOnly ? { ...collection, rows: rows.map((row, index): PortfolioRow => {
+      const error = unavailable.get(index);
+      return error ? { checkout: row.checkout, repository: row.repository, state: "failed", error } : row;
+    }) } : collection;
+    const accountUsage = options.accountUsage ? await collectAccountUsage(writer, attempt, options, sharedBudget) : undefined;
     if (options.accountUsage) collection = { ...collection, lastAttempt: { requests: sharedBudget.snapshot(), reusedRepositories: reused } };
     writer.portfolio.save(collection);
-    const report = reportFor(writer, collection, options.now, sharedBudget.snapshot(), reused);
+    const report = reportFor(writer, attempt, options.now, sharedBudget.snapshot(), reused);
     return { collection, report: accountUsage ? { ...report, accountUsage } : report };
   } finally {
     lock.release();

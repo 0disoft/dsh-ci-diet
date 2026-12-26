@@ -262,6 +262,16 @@ test("preview never dispatches or creates state and failed-only holds changed sc
   assert.equal(previewPortfolioCollection(retry).counts.reuse, 1);
   const row = collection.rows[0]!;
   assert.ok(row.bindingId && row.candidate?.generationId);
+  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/owner/moved.git"], { cwd: checkout });
+  const moved = previewPortfolioCollection(retry);
+  assert.deepEqual(moved.counts, { reuse: 0, refresh: 0, hold: 1 });
+  assert.equal(moved.actions[0]?.reason, "PORTFOLIO_CHECKOUT_SCOPE_CHANGED");
+  const held = await runPortfolioCollection(retry);
+  assert.equal(held.report.complete, false);
+  assert.ok(held.report.repositories[0]?.comparisonBlockers.includes("PORTFOLIO_CHECKOUT_SCOPE_CHANGED"));
+  assert.deepEqual(store.portfolio.read(collection.id)?.rows, collection.rows);
+  execFileSync("git", ["remote", "set-url", "origin", "https://github.com/owner/one.git"], { cwd: checkout });
+  assert.equal(previewPortfolioCollection(retry).counts.reuse, 1);
   rmSync(join(store.root, "snapshots", "generations", row.bindingId, row.candidate.generationId), { recursive: true });
   const missing = previewPortfolioCollection(retry);
   assert.equal(missing.actions[0]?.reason, "SNAPSHOT_UNAVAILABLE");

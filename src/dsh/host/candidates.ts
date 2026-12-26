@@ -88,7 +88,7 @@ export class CandidateReader {
         hidden++;
         if (record?.suppression) expires = Math.min(expires ?? Infinity, Date.parse(record.suppression.expiresAt));
         if (!showHidden) continue;
-      } else if (top === null && priority.score !== null) top = detail(row).title;
+      } else if (top === null) top = detail(row).title;
       const state = record?.evaluation.verdict ?? priority.patchability;
       rules.add(row.ruleId);
       workflows.add(finding.workflowPath);

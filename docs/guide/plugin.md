@@ -1,6 +1,8 @@
 # CI Diet plugin guide
 
-CI Diet ships as one npm package with a command-line tool and a DeepSeek Harness (DSH) plugin. They share contracts and the default local state directory, but their first-use flows differ: CLI `scan` and `sync` both save reports. The plugin's `ci_diet_scan` and `ci_diet_sync` both save reports.
+CI Diet ships a command-line tool and a DeepSeek Harness (DSH) plugin in
+one package. Both save reports using the same contracts and default local
+state directory. Use the same directory when opening CLI collections in DSH.
 
 ## Start from the review screen
 
@@ -16,14 +18,27 @@ The overview shows runner time, modeled savings, price version, optional
 monthly usage and recommendations. The **CI Diet** settings page controls
 policies and display preferences. No account numbers are required.
 
-The plugin checks supported DSH deployment commands automatically for savings candidates. Its scan, sync, report, prune, and plan tools remain available on request; it has no approval, apply, or revert tools. Workflow changes require review and human approval through the CLI or the CI Diet Review page. Its default-on preflight checks supported deploy commands from a stateless DSH bash tool before running them; ordinary CLI runs have no hook. The Settings page changes tool configuration; it does not optimize a workflow.
+The model can scan, sync, report, prune and prepare drafts. Workflow changes
+require human approval through the CLI or CI Diet review. The deployment
+hook runs in DSH. Ordinary CLI commands do not trigger it.
 
-Preflight checks literal `git push`, `npm|pnpm|bun publish`, `wrangler deploy`,
-and `npm|pnpm|bun run deploy` in the stateless DSH bash tool with a `workdir`
-argument. It reuses the offline CD006 scan and flags PR-only concurrency
-candidates for further investigation. New profiles attach an advisory notice
-to the tool result. In pause mode, retry the first matching command to continue
-after reviewing the notice. The check takes no network or write action.
+### Preview deployment checks
+
+In **Settings → CI Diet → General**, enter a literal command such as
+`git push origin main` in **Deployment check preview**. The preview uses
+the saved mode and enabled rules. It recognizes syntax locally without
+saving or executing the input. Save any setting changes before checking again.
+
+Supported commands include `git push`, `npm publish`, `pnpm publish`,
+`bun publish`, `yarn publish`, `yarn npm publish`, `wrangler deploy`,
+`npx wrangler deploy` and the npm, pnpm and Bun `run deploy` forms.
+Dry runs, help requests, pipelines and command substitutions are skipped.
+
+A match indicates eligibility only. The host must allow a stateless DSH
+bash tool call with a workdir-capable tool definition. The working directory,
+enabled CD001 and CD006 rules, workflow limits and earlier notices for the
+same findings affect whether a notice appears. The check is offline and
+does not edit workflows. In pause mode, review the notice before retrying.
 
 ## Install and update
 
@@ -32,13 +47,16 @@ npm install --global dsh-ci-diet@latest
 dsh plugin --profile web add dsh-ci-diet@latest
 ```
 
-CI Diet 0.27.1 accepts DSH `>=0.2.1-rc.2`, including later prereleases, with no upper limit. If DSH marks an older plugin as incompatible, install the 0.27.1 archive with `dsh plugin --profile web add ./dsh-ci-diet-0.27.1.tgz` and restart DSH. Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
+The package declares DSH `>=0.2.1-rc.2`. For an unreleased build, run
+`npm pack` in the source tree and pass the resulting archive path to
+`dsh plugin --profile web add`. Restart DSH and verify the installed version.
+Installing registers the plugin tools and the **Settings → CI Diet** page. In this source tree, preflight, network access, and local apply are on by default. Installation and startup do not call `gh`, collect history, start a scan, or modify a workflow.
 
 To update, run the same installation commands with `@latest`, then restart DSH. Confirm the plugin with `dsh plugin --profile web list` and the CLI with `ci-diet --version` or `npx dsh-ci-diet@latest --version`.
 
 ## First use
 
-With the v0.22 source build, run `ci-diet doctor` before the first scan.
+Run `ci-diet doctor` before the first scan.
 It checks the state path (or the nearest existing parent), reports for the
 current workspace, local GitHub CLI and DSH versions, and CLI network opt-in.
 It does not create the state directory. The network flag applies only to the
@@ -247,7 +265,9 @@ between them. The page shows the report source and generation time.
 **Overview** summarizes coverage, metrics and the leading recommendation.
 **Candidates** groups findings by priority and includes review history.
 **Approvals** contains plans and **Results** contains changes and measurements.
-Use search and the available rule, workflow and state filters on loaded rows.
+Candidate search, filters and counts cover the entire selected report.
+The client requests up to 30 findings at a time. Changing the report, goal,
+filters or a decision resets the page. Plan and result filters search loaded rows.
 
 The page starts with the ten most recent plans and changes for the workspace.
 Choose **Load more** to see older entries. Open **View prepared plan** to check
@@ -260,8 +280,10 @@ job, and step. Confirm the rule-specific facts when prompted. **Prepare plan**
 saves a draft and links to its diff for approval.
 
 The report view lists findings and incomplete coverage dimensions. Every metric
-shows its status, basis, and reason; an unknown or inapplicable value is not
-rendered as a saving. Plan cards show the rule, workflow, state, expiry,
+shows its status and the basis or reason for the value. Account estimates
+show the included minutes and the overage used by the saved report. A zero
+overage can yield zero estimated charge savings despite positive list-price
+savings. Unknown or inapplicable amounts are marked as unavailable. Plans show the rule, workflow, state, expiry,
 blockers, source validity, and diff. A changed or deleted source makes the plan
 unusable in the page, and the host checks the files again before writing.
 
@@ -278,7 +300,10 @@ page reloads host state. A session change clears the visible result and ignores
 an older in-flight response.
 
 The page calls `ctx.connection.rpc.call("/api", "ci-diet-review", ...)` for
-`load`, `prepare`, `approve`, `apply`, `revert`, `suggest`, and `measure`. The host
+`load`, `diagnose`, `portfolio`, `evaluate`, `prepare`, `approve`, `apply`,
+`revert`, `suggest` and `measure`. The portfolio request accepts only an
+action, session ID and collection ID. Its summary omits local paths and
+account totals. The host
 resolves the workspace from the live session. Approval TTLs, one-use approvals, policy freshness, dependency and
 source hashes, backups, and locks are still enforced on the host. Reports and
 plans remain session-scoped, and the model tools still have no approve, apply,
@@ -479,8 +504,9 @@ The detailed specs and decisions remain English: [specification index](../spec/R
 
 ## Reviewing findings and rule quality
 
-In v0.22, **Candidates** and `ci-diet review list --json` use the same ordering
-within each report. The priority score starts with the individual scenario’s
+The overview shortcut opens the displayed report and its first visible
+candidate. If the report has no scored candidates, the first item is shown
+as **Needs review**. The separate reliability view lists retry evidence. The priority score starts with the individual scenario’s
 runner seconds. Each additional distinct affected run for the same rule and
 workflow adds 10% up to 40%. A replacement run is excluded from the count.
 Missing recurrence evidence gives no bonus. Multiply by coverage (full 1,
@@ -760,7 +786,9 @@ one job and can serve as fallbacks. The actual budget share depends on
 earlier jobs. Use fixed bounds for a reproducible new collection. With
 `--failed-only`, only failed and partial jobs are retried. Pending jobs and
 lost completed snapshots require a normal resume. Restore a changed origin
-before retrying. Optional account usage shares the same overall limit.
+before retrying. Failed-only resume rechecks the checkout even for completed
+entries. It excludes changed or missing origins from that attempt and keeps
+their original snapshots available for offline replay. Optional account usage shares the same overall limit.
 
 In **CI Diet Review → Overview → Portfolio review**, enter a saved collection
 ID from the same state directory. The current workspace must be a member.
@@ -889,7 +917,7 @@ For GitHub Actions, copy the [PR workflow example](ci-diet-pr-check.yml) to
 `.github/workflows/ci-diet-pr-check.yml` in the repository to check. It uses
 `pull_request`, a token with `contents: read`, and the two SHAs supplied by the
 event. It checks out the head SHA so files match the reported line positions.
-The example installs CI Diet 0.27.1 from npm and makes one comparison.
+The example pins the published CI Diet 0.50.2 package and makes one comparison.
 It emits annotations, appends a Markdown job summary, and uploads the JSON
 result even when the check reports incomplete evidence. The workflow needs
 the referenced npm release to be available.
@@ -978,9 +1006,10 @@ on CLI stderr or in the DSH sync result. Times are milliseconds spent in
 dispatch and retry backoff. Bytes count decoded response bodies across
 attempts. No request paths, headers or response content are included.
 
-## Local optimization review in v0.44
+<a id="local-optimization-review-in-v044"></a>
 
-These commands require the source build or a package containing v0.44.
+## Local optimization review
+
 Run them in the checkout you want to inspect. Only commands with an explicit
 network option contact GitHub.
 
@@ -1057,10 +1086,11 @@ result. The advice export is separate from manual forecast files.
   Compare added and removed runs with the last saved selection before
   explicitly requesting measurement. Manual selections require review.
   A changed proposal ID alone does not trigger a remeasurement recommendation.
+  If the suggested selection expires, request fresh samples before measuring.
+  A failed suggestion clears automatically filled IDs while preserving manual edits.
   Each phase needs at least seven successful first attempts on distinct
   commits. A recent slowdown is an observation and does not establish cause.
-  Weekly and
-  monthly digests include follow-up commands for the corresponding checkout.
+  Weekly and monthly digests include follow-up commands for the corresponding checkout.
 
 ### Review queues and reliability
 

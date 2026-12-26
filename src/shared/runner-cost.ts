@@ -20,6 +20,10 @@ export function costPresentation(metrics: CostMetrics, usage: MonthlyUsage | und
   const category = Object.entries(RUNNER_COST).find(([, basis]) => basis === marginal?.basis)?.[0];
   const noJobs = metrics.observedRunnerSeconds?.basis === "no_observed_jobs";
   const notes: Record<string, string> = {};
+  // Older saved reports carry the allowance inputs only in this human-readable basis.
+  const allowance = marginal?.status === "known"
+    ? /^saved (\d+) min at confirmed SKUs; (\d+) min of the account were already over (\d+) included minutes$/.exec(marginal.basis)
+    : null;
   if (noJobs) {
     for (const key of ["observedRunnerSeconds", "candidateRemovableSeconds", "modeledRoundedMinutes", "listPriceUsd", "estimatedMarginalUsd"]) {
       notes[key] = "cost.needHistory";
@@ -28,12 +32,16 @@ export function costPresentation(metrics: CostMetrics, usage: MonthlyUsage | und
     if (metrics.observedRunnerSeconds?.status === "known") notes.observedRunnerSeconds = "cost.observed";
     if (metrics.listPriceUsd?.status === "known") notes.listPriceUsd = "cost.list";
     if (metrics.listPriceUsd?.reason === "UNKNOWN_SKU") notes.listPriceUsd = "cost.missingRate";
-    if (category) notes.estimatedMarginalUsd = "cost." + category;
+    if (marginal?.reason === "UNKNOWN_SKU" && (category === "free" || category === "standard")) {
+      notes.estimatedMarginalUsd = "cost.missingRate";
+    } else if (category) notes.estimatedMarginalUsd = "cost." + category;
+    else if (allowance) notes.estimatedMarginalUsd = "cost.allowance";
     else if (marginal?.reason === "BILLING_ESTIMATE_UNCONFIGURED") notes.estimatedMarginalUsd = "metric.allowanceUnknown";
     else if (marginal?.basis === "no removable minutes at confirmed SKUs") notes.estimatedMarginalUsd = "cost.noMinutes";
     else if (marginal?.reason === "UNKNOWN_SKU") notes.estimatedMarginalUsd = "cost.missingRate";
   }
   if (metrics.actualBilledUsd?.status !== "known") notes.actualBilledUsd = "cost.noInvoice";
   const stale = usage !== undefined && !freshUsage(usage, now);
-  return { notes, stale, usage: csv && usage?.status === "available" && stale ? undefined : usage, csv };
+  return { notes, allowance: allowance ? { saved: allowance[1]!, over: allowance[2]!, included: allowance[3]! } : undefined,
+    stale, usage: csv && usage?.status === "available" && stale ? undefined : usage, csv };
 }

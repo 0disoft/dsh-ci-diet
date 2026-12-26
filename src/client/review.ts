@@ -394,8 +394,8 @@ function normalizeReview(value: unknown): ReviewData | null {
     } : undefined,
     staticPriceVersion: textOf(value.staticPriceVersion),
     repository: textOf(value.repository), priceVersion: textOf(value.priceVersion), billingUsage: value.billingUsage === true,
-    csvUsage: isCsvUsage(value.csvUsage) ? value.csvUsage : undefined,
-    monthlyUsage: isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
+    csvUsage: value.billingUsage !== false && isCsvUsage(value.csvUsage) ? value.csvUsage : undefined,
+    monthlyUsage: value.billingUsage !== false && isMonthlyUsage(value.monthlyUsage) ? value.monthlyUsage : undefined,
     displayCurrency: isCurrencyChoice(value.displayCurrency) ? value.displayCurrency : "auto",
     report: normalizeReport(value.report),
     staticReport: normalizeReport(value.staticReport),
@@ -440,7 +440,10 @@ function mergePage(current: ReviewData, next: ReviewData, section: Section, id?:
   if (current.bindingId !== next.bindingId || current.root !== next.root || !current.pages || !next.pages) {
     throw new Error("WORKSPACE_CHANGED");
   }
-  const merged = { ...current, localApplyEnabled: next.localApplyEnabled, networkEnabled: next.networkEnabled, displayCurrency: next.displayCurrency };
+  const merged = { ...current, billingUsage: next.billingUsage,
+    ...(!next.billingUsage ? { monthlyUsage: undefined, csvUsage: undefined,
+      costs: current.costs?.filter(row => row.key !== "discount") } : {}),
+    localApplyEnabled: next.localApplyEnabled, networkEnabled: next.networkEnabled, displayCurrency: next.displayCurrency };
   if (section === "plan" || section === "change") {
     const plan = next.plans[0], change = next.changes[0];
     if (section === "plan" && plan && plan.id === id && !plan.deferred) {
@@ -719,6 +722,24 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     }
   }
 
+  function isGuided(id: string) {
+    const draft = selections[id];
+    return draft && matchingProposal(suggestions[id], selectedRunIds(draft.before), selectedRunIds(draft.after));
+  }
+
+  function discardRecommendation(id: string) {
+    if (isGuided(id)) setSelections(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setSuggestions(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
   async function perform(action: ReviewAction, id?: string, confirmation?: string, details?: MeasureRequest | PrepareRequest | EvaluateRequest): Promise<void> {
     if (busy || refreshing || sessionId === undefined) return;
     const generation = generationRef.current;
@@ -728,18 +749,15 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     let preserveError = false;
     let focus: LoadOptions["focus"];
     try {
+      if (action === "suggest" && id) discardRecommendation(id);
       const payload: Record<string, unknown> = { action, sessionId };
       if (id !== undefined) payload.id = id;
       if (confirmation !== undefined) payload.confirmation = confirmation;
       if (details !== undefined) Object.assign(payload, details);
       const response = await ctx.connection.rpc.call("/api", "ci-diet-review", payload);
       if (generationRef.current !== generation) return;
-      if (!response.ok) {
-        preserveError = true;
-        const message = response.error.message || t("page.loadFailed");
-        setError(message);
-        setFeedback({ state: "error", reasons: [message] });
-      } else if (action === "suggest" && id !== undefined) {
+      if (!response.ok) throw new Error(response.error.message || t("page.loadFailed"));
+      if (action === "suggest" && id !== undefined) {
         const next = response.value;
         if (!isSampleSuggestion(next)) throw new Error(t("page.malformed"));
         setSuggestions((current) => ({ ...current, [id]: next }));
@@ -759,7 +777,10 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     } catch (cause) {
       if (generationRef.current !== generation) return;
       preserveError = true;
-      const message = cause instanceof Error && cause.message.length > 0 ? cause.message : t("page.loadFailed");
+      const detail = cause instanceof Error && cause.message.length > 0 ? cause.message : t("page.loadFailed");
+      const changed = action === "measure" && detail.includes("MEASUREMENT_SUGGESTION_CHANGED");
+      if (changed && id) discardRecommendation(id);
+      const message = changed ? t("measure.changed") : detail;
       setError(message);
       setFeedback({ state: "error", reasons: [message] });
     }
@@ -818,7 +839,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     : screen === "candidates" && showQuality && visibleData.qualityReport ? visibleData.qualityReport
     : showStatic && visibleData.staticReport ? visibleData.staticReport : visibleData.report;
   const view = useCandidates(ctx, sessionId, visibleData, report, {
-    goal, showHidden: screen === "candidates" && showHidden, query: screen === "candidates" ? query : emptyQuery,
+    goal: screen !== "candidates" && goal === "reliability" ? "cost" : goal, showHidden: screen === "candidates" && showHidden, query: screen === "candidates" ? query : emptyQuery,
   }, normalizeReport, t);
   if (sessionId === undefined) {
     bodyChildren.push(React.createElement("div", { key: "no-session" }, notice(t("page.noSessionTitle"), t("page.noSessionBody"))));
@@ -852,8 +873,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         return;
       }
       const detail = review.pages ? await fetchSection(review, plan ? "plan" : "change", item.id) : review;
-      const draft = selections[item.id];
-      const edited = draft && !matchingProposal(suggestions[item.id], selectedRunIds(draft.before), selectedRunIds(draft.after));
+      const edited = selections[item.id] && !isGuided(item.id);
       if (!plan && (item.stage === "ready" || item.stage === "remeasure") && !edited
         && detail?.changes.some(change => change.changeId === item.id && change.state === "APPLIED")) {
         await perform("suggest", item.id);
@@ -886,7 +906,12 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         const priceVersion = showStatic && review.staticReport ? review.staticPriceVersion : review.priceVersion;
         const parts = report && view
           ? overviewSections(report, view.total - view.hidden, view.pending || view.error ? undefined : view.top,
-              () => navigate("candidates"), t, currency, review.networkEnabled,
+              () => {
+                setShowQuality(false);
+                setShowHidden(false);
+                if (goal === "reliability") setGoal("cost");
+                navigate("candidates");
+              }, t, currency, review.networkEnabled, view.ranked > 0,
               report === review.report ? review.monthlyUsage : undefined, report === review.report ? review.csvUsage : undefined)
           : null;
 
@@ -908,7 +933,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
 
         // Supporting 2: coverage gaps and single consolidated context metadata grid.
         if (report === null && !review.diagnosis) {
-          bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("page.noReportBody") + " " + t("view.doctor"))));
+          bodyChildren.push(React.createElement("div", { key: "no-report" }, notice(t("page.noReportTitle"), t("start.firstReport"))));
         }
         bodyChildren.push(React.createElement("section", { key: "context", className: "ci-diet-group" },
           parts?.coverage ?? null,

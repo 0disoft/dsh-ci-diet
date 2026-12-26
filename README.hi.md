@@ -127,7 +127,7 @@ jobs:
 
 ## Common commands
 
-जिस repository का विश्लेषण करना है, वहाँ से चलाएँ। `--network` न देने पर commands local state का उपयोग करती हैं। सभी विकल्पों के लिए [plugin guide](docs/guide/plugin.md#local-optimization-review-in-v044) देखें।
+जिस repository का विश्लेषण करना है, वहाँ से चलाएँ। `--network` न देने पर commands local state का उपयोग करती हैं। सभी विकल्पों के लिए [plugin guide](docs/guide/plugin.md#local-optimization-review) देखें।
 
 ```bash
 ci-diet analyze
@@ -143,6 +143,7 @@ ci-diet impact --period monthly
 | --- | --- |
 | पर्यावरण जाँचें | `ci-diet doctor` (offline) या `ci-diet doctor --network` (`gh` auth जाँच) |
 | PR में नई findings जाँचें | `ci-diet pr-check --base origin/main --head HEAD` ([गाइड](docs/guide/plugin.md#checking-prs-for-new-workflow-candidates)) |
+| संग्रह का ऑफ़लाइन पूर्वावलोकन | `ci-diet portfolio --preview --profile portfolio.json` |
 | Repositories की तुलना करें | `ci-diet portfolio --profile portfolio.json --network` ([गाइड](docs/guide/plugin.md#comparing-multiple-repositories)) |
 | साप्ताहिक digest बनाएँ | `ci-diet digest --checkout . --period weekly --network` ([गाइड](docs/guide/plugin.md#scheduled-optimization-digests)) |
 | Findings और rule quality देखें | `ci-diet review list` से निर्णय दर्ज करें, प्रविष्टियाँ छिपाएँ, patch history और rule quality देखें ([गाइड](docs/guide/plugin.md#reviewing-findings-and-rule-quality)) |

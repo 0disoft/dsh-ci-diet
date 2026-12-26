@@ -749,6 +749,7 @@ test("candidate pages filter the full report and invalidate cursors after query 
   assert.ok("report" in first && first.report && "page" in first.report);
   assert.equal(first.report.findings.length, 30);
   assert.equal(first.report.page.total, 65);
+  assert.equal(first.report.page.top, first.report.findings[0]?.title);
   const after = first.report.page.next;
   const query = { rule: "", workflow: "", state: "", search: "" };
   const filter = { goal: "cost", showHidden: false, query };
