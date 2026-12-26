@@ -5,6 +5,7 @@ import { findingReview, workflowSourceReader } from "./findings.ts";
 import type { Goal } from "../../shared/goals.ts";
 import { MIN_TIMINGS, timingReadiness } from "../analysis/measurement-confidence.ts";
 import { DEFAULT_CONFIG } from "../data/default-config.ts";
+import { approvalExpiryMs } from "../patch/approval.ts";
 import { storedPlanRulesAllowed } from "../patch/eligibility.ts";
 import type { PatchStore } from "../patch/store.ts";
 import { inspectChanges, type auditChanges } from "../analysis/regression.ts";
@@ -111,7 +112,7 @@ export function dashboard(store: PatchStore, binding: RepositoryBinding, maxByte
     if (plan.status.state === "approved") {
       const nonce = store.readNonce(plan.planId);
       if (!nonce || nonce.planDigest !== plan.planDigest || nonce.nonceId !== plan.status.approvalNonceId
-        || now.getTime() < Date.parse(nonce.createdAt) + apply.approvalTtlSeconds * 1000) return [];
+        || now.getTime() < approvalExpiryMs(Date.parse(nonce.createdAt), apply.approvalTtlSeconds)) return [];
     }
     if (read(payload.workflowPath)?.hash !== payload.sourceHash) return [];
     return [{ stage: "approvals", id: plan.planId, file: payload.workflowPath, command: "ci-diet plans" }];

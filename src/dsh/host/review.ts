@@ -17,7 +17,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { EngineSettings } from "../../core/config/plugin-settings.ts";
 import { reportMode } from "../../core/analysis/report.ts";
 import { PatchStore, StoreCorruptionError, type StoredPlan } from "../../core/patch/store.ts";
-import { approvePlan } from "../../core/patch/approval.ts";
+import { approvalExpiryMs, approvePlan } from "../../core/patch/approval.ts";
 import { applyPlan, revertChange } from "../../core/patch/apply.ts";
 import { renderEditDiff } from "../../core/patch/diff.ts";
 import { claimsFromTokens, isPatchRule, storedPlanRulesAllowed } from "../../core/patch/eligibility.ts";
@@ -185,8 +185,9 @@ export class ReviewService {
     if (!storedPlanRulesAllowed(stored, settings.engine.config.apply.allowedRules)) blockers.push("RULE_NOT_ALLOWED");
     if ((usedPlans ?? new Set(store.changesForBinding(plan.payload.bindingId).filter((change) => change.state !== "NOT_APPLIED").map((change) => change.planId))).has(plan.planId)) blockers.push("PLAN_ALREADY_USED");
     const nonce = plan.status.state === "approved" ? store.readNonce(plan.planId) : null;
-    const approvalExpiresAt = nonce === null ? null : new Date(Date.parse(nonce.createdAt)
-      + settings.engine.config.apply.approvalTtlSeconds * 1000).toISOString();
+    const approvalExpiresAt = nonce === null ? null : new Date(
+      approvalExpiryMs(Date.parse(nonce.createdAt), settings.engine.config.apply.approvalTtlSeconds),
+    ).toISOString();
     return { approvalExpiresAt, id: plan.planId, digest: plan.planDigest, workflowPath: plan.payload.workflowPath,
       ruleId: plan.payload.ruleIds.join(", "), state: plan.status.state, expiresAt: plan.payload.expiresAt,
       sourceValid, blockers: [...new Set(blockers)], diff };

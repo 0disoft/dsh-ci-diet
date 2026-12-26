@@ -19,7 +19,8 @@ import { rootIdentityHash } from "../scan/binding.ts";
 import { collectDependencies } from "./dependencies.ts";
 import { isExpired } from "../support/clock.ts";
 import type { Clock, IdSource } from "../support/clock.ts";
-import { DEFAULT_APPROVAL_TTL_SECONDS, STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
+import { approvalExpiryMs } from "./approval.ts";
+import { STORE_WRITE_LOCK_WAIT_MS } from "../policy/constants.ts";
 import { acquireStoreLock, withWriterLease } from "./locks.ts";
 
 type ApplyJournal = Pick<PatchStore, "root" | "appendSummaryEvent" | "changeIdFor" | "consumeNonce" |
@@ -258,10 +259,9 @@ function readTargetHash(target: string): string | null {
 function isNonceValid(nonce: ApprovalNonce | null, plan: PatchPlan, options: ApplyOptions): boolean {
   if (nonce === null) return false;
   if (plan.status.approvalNonceId !== nonce.nonceId || nonce.planDigest !== plan.planDigest) return false;
-  const ttlSeconds = options.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS;
   const createdAt = Date.parse(nonce.createdAt);
   if (!Number.isFinite(createdAt)) return false;
-  if (isExpired(options.now.getTime(), createdAt + ttlSeconds * 1000)) return false;
+  if (isExpired(options.now.getTime(), approvalExpiryMs(createdAt, options.approvalTtlSeconds))) return false;
   if (options.subjectId !== undefined && nonce.subjectId !== options.subjectId) return false;
   return true;
 }

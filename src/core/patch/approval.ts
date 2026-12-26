@@ -31,14 +31,18 @@ export function approvalConfirmation(plan: PatchPlan): string {
   return plan.planDigest.slice(-12);
 }
 
+export function approvalExpiryMs(issuedAtMs: number, ttlSeconds?: number): number {
+  return issuedAtMs + (ttlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS) * 1000;
+}
+
 function nonceIdFor(plan: PatchPlan, at: string): string {
   return "n_" + digestOf({ planId: plan.planId, digest: plan.planDigest, at }).slice("sha256:".length, "sha256:".length + 24);
 }
 
-function interruptedRenewal(plan: PatchPlan, unpublished: ApprovalNonce, ttlMs: number, now: Date): boolean {
+function interruptedRenewal(plan: PatchPlan, unpublished: ApprovalNonce, ttlSeconds: number | undefined, now: Date): boolean {
   const approvedAt = plan.status.approvedAt;
   if (approvedAt === null || plan.status.approvalNonceId !== nonceIdFor(plan, approvedAt)) return false;
-  const expiresAt = Date.parse(approvedAt) + ttlMs;
+  const expiresAt = approvalExpiryMs(Date.parse(approvedAt), ttlSeconds);
   const writtenAt = Date.parse(unpublished.createdAt);
   return writtenAt >= expiresAt && writtenAt <= now.getTime()
     && unpublished.nonceId === nonceIdFor(plan, unpublished.createdAt);
@@ -68,14 +72,13 @@ function approveLocked(input: ApproveInput): ApproveResult {
     throw new Error("PLAN_ALREADY_USED: " + input.planId);
   }
   if (plan.status.state === "approved") {
-    const ttlMs = (input.approvalTtlSeconds ?? DEFAULT_APPROVAL_TTL_SECONDS) * 1000;
     if (previous === null || previous.planDigest !== plan.planDigest) {
       throw new Error("NONCE_INVALID: approval record missing or mismatched");
     }
     if (previous.nonceId === plan.status.approvalNonceId) {
-      const until = Date.parse(previous.createdAt) + ttlMs;
+      const until = approvalExpiryMs(Date.parse(previous.createdAt), input.approvalTtlSeconds);
       if (!Number.isFinite(until) || input.now.getTime() < until) throw new Error("PLAN_ALREADY_APPROVED: " + input.planId);
-    } else if (!interruptedRenewal(plan, previous, ttlMs, input.now)) {
+    } else if (!interruptedRenewal(plan, previous, input.approvalTtlSeconds, input.now)) {
       throw new Error("NONCE_INVALID: approval record missing or mismatched");
     }
   }
