@@ -963,6 +963,50 @@ for (const operation of ["apply", "revert"] as const) {
   });
 }
 
+test("an error reported after a successful rename commits exactly one verified change", async t => {
+  const f = setup();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const planId = f.plan.planId;
+  approvePlan({ store: f.store, planId, confirmation: approvalConfirmation(f.plan),
+    subjectId: "tester", channel: "human-cli", now: f.now });
+  const expected = applyEdits(f.text, f.plan.payload.edits).text;
+  const rename = fs.renameSync;
+  let replacements = 0;
+  const injected = t.mock.method(fs, "renameSync", (...args: Parameters<typeof renameSync>) => {
+    rename(...args);
+    if (args[1] === f.file && ++replacements === 1) {
+      throw Object.assign(new Error("late rename error"), { code: "EIO" });
+    }
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await applyPlan({ store: f.store, planId, now: f.now, subjectId: "tester" });
+  } finally {
+    injected.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(replacements, 1);
+  assert.equal(result.state, "applied");
+  assert.ok(result.warnings?.includes("REPLACE_VERIFIED_AFTER_ERROR"));
+  assert.equal(result.resultText, expected);
+  assert.equal(readFileSync(f.file, "utf8"), expected);
+  assert.ok(result.change);
+  const { changeId } = result.change;
+  const store = PatchStore.open(f.store.root);
+  assert.equal(store.readChange(changeId)?.state, "APPLIED");
+  assert.equal(store.readNonce(planId), null);
+  assert.equal(store.readBackup(changeId)?.beforeText, f.text);
+
+  const replay = await applyPlan({ store, planId, now: f.now, subjectId: "tester" });
+  assert.equal(replay.state, "not_applied");
+  assert.deepEqual(replay.reasons, ["NONCE_INVALID"]);
+  assert.deepEqual(store.listChanges().map(row => row.changeId), [changeId]);
+  assert.equal(readFileSync(f.file, "utf8"), expected);
+  assert.equal((await revertChange({ store, changeId, now: f.now })).state, "REVERTED");
+  assert.equal(readFileSync(f.file, "utf8"), f.text);
+});
+
 test("a failed replacement leaves the change not applied and keeps the approval retryable", async (t) => {
   const fixture = setup();
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
