@@ -462,3 +462,37 @@ test("PR outputs reject aliases of the same directory entry before writing any f
   assert.match(readFileSync(output, "utf8"), /### CI Diet/);
   assert.equal(JSON.parse(readFileSync(output + ".json", "utf8")).complete, true);
 });
+
+test("PR checks resolve a dangling summary link before publishing JSON or a baseline", async t => {
+  const repo = fixture(t);
+  const base = repo.commit("base");
+  const target = join(repo.root, "artifacts", "summary.md");
+  const link = join(repo.root, "summary-link");
+  const windows = process.platform === "win32";
+  if (windows) {
+    symlinkSync(dirname(target), link, "junction");
+  } else {
+    mkdirSync(dirname(target));
+    symlinkSync("artifacts/summary.md", join(repo.root, "next-link"));
+    symlinkSync("next-link", link);
+  }
+  const summary = windows ? join(link, "summary.md") : link;
+  const run = async (flag: string, path: string) => {
+    let stderr = "";
+    const code = await executeCli(["pr-check", "--base", base, "--format", "github", flag, path], {
+      cwd: repo.root, env: { GITHUB_STEP_SUMMARY: summary },
+      stdout: { write() {} }, stderr: { write(value) { stderr += value; } },
+    });
+    return { code, stderr };
+  };
+  for (const flag of ["--json-out", "--export-baseline"]) {
+    const result = await run(flag, target);
+    assert.equal(result.code, 1, flag);
+    assert.match(result.stderr, /INCOMPATIBLE_PR_CHECK_OPTIONS/);
+    assert.equal(existsSync(target), false);
+  }
+  const separate = join(dirname(target), "report.json");
+  assert.equal((await run("--json-out", separate)).code, 0);
+  assert.equal(JSON.parse(readFileSync(separate, "utf8")).complete, true);
+  assert.match(readFileSync(target, "utf8"), /### CI Diet/);
+});

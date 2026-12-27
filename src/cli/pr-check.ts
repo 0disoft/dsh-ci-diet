@@ -1,4 +1,4 @@
-import { appendFileSync, realpathSync } from "node:fs";
+import { appendFileSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { comparePrWorkflows } from "../core/analysis/pr-check.ts";
 import { prCheckAnnotations, prCheckSummary } from "../core/report/pr-check.ts";
@@ -11,11 +11,22 @@ import { type CliRuntime, writeNewOutput } from "./context.ts";
 function outputPath(path: string): string {
   // Output directories may not exist yet. Resolve the nearest existing ancestor.
   const suffix: string[] = [];
+  const followed = new Set<string>();
   let current = path;
   for (;;) {
     try { return resolve(realpathSync.native(current), ...suffix.reverse()); }
-    catch {
+    catch (error) {
       const parent = dirname(current);
+      // realpath cannot resolve a link until the proposed output exists.
+      if (error instanceof Error && "code" in error && error.code === "ENOENT"
+        && lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        const directory = realpathSync.native(parent);
+        const link = resolve(directory, basename(current));
+        if (followed.has(link)) throw error;
+        followed.add(link);
+        current = resolve(directory, readlinkSync(link));
+        continue;
+      }
       if (parent === current) return path;
       suffix.push(basename(current));
       current = parent;
