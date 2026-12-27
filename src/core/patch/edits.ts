@@ -60,18 +60,11 @@ function indentAt(buffer: Buffer, offset: number): string {
   return " ".repeat(index - start);
 }
 
-/** Indentation of a step's mapping keys, derived from the enclosing sequence entry line. */
+/** A block mapping starts at its first key, independent of the sequence marker. */
 function stepKeyIndent(buffer: Buffer, step: WorkflowStep): string {
-  const anchor = step.range?.startByte ?? step.usesRange?.startByte ?? null;
-  if (anchor !== null) {
-    let lineStart = lineStartOf(buffer, anchor);
-    for (let hops = 0; hops < 8; hops += 1) {
-      const line = buffer.subarray(lineStart, lineEndOf(buffer, lineStart)).toString("utf8");
-      const entry = /^([ ]*)-([ \t]|$)/.exec(line);
-      if (entry !== null) return (entry[1] ?? "") + "  ";
-      if (lineStart === 0) break;
-      lineStart = lineStartOf(buffer, Math.max(0, lineStart - 2));
-    }
+  if (step.range !== null) {
+    const key = step.range.startByte;
+    return " ".repeat(key - lineStartOf(buffer, key));
   }
   if (step.usesRange !== null) return indentAt(buffer, step.usesRange.startByte) + "  ";
   return "  ";

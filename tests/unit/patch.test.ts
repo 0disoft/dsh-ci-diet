@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseWorkflow } from "../../src/core/workflow/parse.ts";
-import { applyEdits, concurrencyGroup, planConcurrencyEdit, planRetentionEdit, planTimeoutEdit } from "../../src/core/patch/edits.ts";
+import { applyEdits, concurrencyGroup, planConcurrencyEdit, planNpmCacheEdit, planRetentionEdit, planTimeoutEdit } from "../../src/core/patch/edits.ts";
 import { buildPatchPlan, buildPolicySnapshots, dependencyHashOf, previewEdits } from "../../src/core/patch/plan.ts";
 import { checkApply } from "../../src/core/patch/verify.ts";
 import { createAttestation } from "../../src/core/patch/attestation.ts";
@@ -387,3 +387,19 @@ describe("patch plan", () => {
     assert.notEqual(preview.sourceHash, preview.resultHash);
   });
 });
+
+for (const action of ["setup-node", "upload-artifact"]) {
+  it("aligns new inputs with widely indented keys for " + action, () => {
+    const text = ["on: push", "jobs:", "  build:", "    runs-on: ubuntu-latest", "    steps:",
+      "      -   uses: actions/" + action + "@v4", "          name: Setup", "      - run: npm ci", ""].join("\n");
+    const workflow = parseWorkflow(".github/workflows/ci.yml", text);
+    const job = workflow.jobs[0]!;
+    const step = job.steps[0]!;
+    const cache = action === "setup-node";
+    const { edit } = cache ? planNpmCacheEdit(text, job, step) : planRetentionEdit(text, job, step);
+    assert.ok(edit);
+    const { resultText } = previewEdits(workflow, text, [edit], cache ? {} : { days: 7 });
+    const inputs = cache ? "cache: npm\n            cache-dependency-path: package-lock.json" : "retention-days: 7";
+    assert.equal(resultText, text.replace("          name:", "          with:\n            " + inputs + "\n          name:"));
+  });
+}
