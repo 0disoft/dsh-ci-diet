@@ -86,3 +86,12 @@ test("automatic cost modelling unions overlaps, excludes blocked and suppressed 
   assert.equal(unknown.seconds, 60);
   assert.equal(unknown.listMicroUsd, null);
 });
+
+test("timeout evidence shares later runs once without counting replacement runs or matrix legs twice", () => {
+  const timeout = finding("timeout", { ruleId: "CD005", evidenceRefs: [
+    "run:replacement#job:one", "run:shared#job:two", "run:shared#job:three", "run:solo#job:four", "run:solo#job:five",
+  ], standaloneRunnerSeconds: unknownSeconds("no savings", "NO_RUN") });
+  const rows = prioritize({ coverage, findings: [finding("shared"), timeout] });
+  assert.deepEqual(rows.map(row => row.priority.sharedRuns), [["run:shared"], ["run:shared"]]);
+  assert.deepEqual(rows.map(row => row.priority.runs), [1, 3]);
+});

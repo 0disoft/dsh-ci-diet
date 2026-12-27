@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildHistoryReport } from "../../src/core/analysis/report.ts";
+import { prioritize } from "../../src/core/analysis/priorities.ts";
 import { PatchStore } from "../../src/core/patch/store.ts";
 import { latestEvaluations } from "../../src/core/review/findings.ts";
 import { portfolioQuality, qualityCandidates, type QualityCandidate } from "../../src/core/review/portfolio-quality.ts";
@@ -862,4 +863,14 @@ test("automatic savings exclude a deferred CD001 finding until its exact expiry"
   assert.equal(hidden.roundedMinutes, 0);
   assert.equal(hidden.listMicroUsd, null);
   assert.deepEqual(await simulate("2026-10-21T00:00:00.000Z"), initial);
+});
+
+test("CD005 review counts every distinct recorded run in a timeout cohort", () => {
+  const jobs = Array.from({ length: 6 }, (_, index) =>
+    job("s" + index, "501", "2026-10-19T00:00:00.000Z", (10 + index) * 1000));
+  const ctx = context(bundle(timeoutRuns("501", jobs)));
+  const evaluation = rule(evaluateRules(ctx, ["CD005"]), "CD005");
+  assert.equal(evaluation.findings.length, 1);
+  const [row] = prioritize({ coverage: ctx.coverage, findings: [...evaluation.findings] });
+  assert.equal(row?.priority.runs, 6);
 });

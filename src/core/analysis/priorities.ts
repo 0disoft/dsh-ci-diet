@@ -31,18 +31,17 @@ export function prioritize(report: Pick<AnalysisReport, "coverage" | "findings">
     }
   }
   const overlaps = new Map<string, number>();
-  const affected = (row: Finding) => row.ruleId === "CD002"
+  const affected = (row: Finding) => row.ruleId === "CD002" || row.ruleId === "CD005"
     ? [...new Set(row.evidenceRefs.filter(ref => ref.startsWith("run:")).map(ref => ref.split("#")[0]!))]
     : [affectedRun(row)].filter((ref): ref is string => !!ref);
-  for (const row of report.findings) for (const ref of affected(row)) overlaps.set(ref, (overlaps.get(ref) ?? 0) + 1);
   const occurrences = new Map<string, Set<string>>();
   const group = (row: Finding) => row.ruleId + ":" + row.workflowPath;
   for (const row of report.findings) {
-    if (row.ruleId === "CD002") continue;
-    const run = affectedRun(row);
-    if (!run) continue;
-    const runs = occurrences.get(group(row)) ?? new Set();
-    runs.add(run);
+    const refs = affected(row);
+    for (const ref of refs) overlaps.set(ref, (overlaps.get(ref) ?? 0) + 1);
+    if (row.ruleId === "CD002" || !refs.length) continue;
+    const runs = occurrences.get(group(row)) ?? new Set<string>();
+    for (const ref of refs) runs.add(ref);
     occurrences.set(group(row), runs);
   }
   const levels = new Map<Finding["ruleId"], ReturnType<typeof composeCoverage>["level"]>();
