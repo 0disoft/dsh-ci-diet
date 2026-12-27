@@ -284,6 +284,7 @@ export function planNpmCacheEdit(text: string, job: WorkflowJob, step: WorkflowS
   const buffer = bufferOf(text);
   const newline = newlineStyle(text);
   const indent = stepKeyIndent(buffer, step);
+  const lockfile = target.lockfile.startsWith("@") ? JSON.stringify(target.lockfile) : target.lockfile;
   // Insert before the first existing with key, avoiding multiline scalar tails.
   const first = step.withEntries[0];
   let end: number;
@@ -292,13 +293,13 @@ export function planNpmCacheEdit(text: string, job: WorkflowJob, step: WorkflowS
     if (first === undefined) return { edit: null, error: { code: "EDIT_AMBIGUOUS", detail: "empty with mapping" } };
     end = lineStartOf(buffer, first.keyRange.startByte);
     const keyIndent = indentAt(buffer, first.keyRange.startByte);
-    replacement = keyIndent + "cache: " + target.manager + newline + keyIndent + "cache-dependency-path: " + target.lockfile + newline;
+    replacement = keyIndent + "cache: " + target.manager + newline + keyIndent + "cache-dependency-path: " + lockfile + newline;
   } else {
     if (step.usesRange === null) return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "setup step has no uses line" } };
     end = lineEndOf(buffer, step.usesRange.endByte);
     // lineEndOf points after the CR on Windows; leave the original CRLF intact.
     if (buffer[end - 1] === 0x0d) end -= 1;
-    replacement = newline + indent + "with:" + newline + indent + "  cache: " + target.manager + newline + indent + "  cache-dependency-path: " + target.lockfile;
+    replacement = newline + indent + "with:" + newline + indent + "  cache: " + target.manager + newline + indent + "  cache-dependency-path: " + lockfile;
   }
   return { edit: { kind: step.withPresent ? "insertScalar" : "insertParentMapping", startByte: end, endByte: end,
     replacementUtf8: replacement, semanticPath: stepEditPath(job.key, step.index, "cache"), ruleId: "CD006" }, error: null };

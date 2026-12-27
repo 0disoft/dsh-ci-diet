@@ -274,3 +274,26 @@ test("CD006 resolves equivalent working directories to the same tracked lockfile
   assert.ok(result.includes("cache-dependency-path: app/package-lock.json"));
   assert.ok(result.includes("working-directory: ./app/./"));
 });
+
+for (const withInputs of [true, false]) {
+  test("CD006 quotes a leading @ in the lockfile path " + (withInputs ? "with existing inputs" : "when adding with"), async (t) => {
+    const setup = withInputs ? SOURCE : SOURCE.replace("        with:\n          node-version: '22' # keep this comment\n", "");
+    const source = setup.replace("- run: npm ci", "- run: npm ci\n        working-directory: ./@scope/app");
+    const root = fixture(t, source);
+    mkdirSync(join(root, "@scope/app"), { recursive: true });
+    writeFileSync(join(root, "@scope/app/package.json"), "{}");
+    writeFileSync(join(root, "@scope/app/package-lock.json"), '{"lockfileVersion":3}');
+    execFileSync("git", ["add", "--", "@scope/app"], { cwd: root, windowsHide: true });
+    const { store, now, plan } = planned(root);
+    const options = { store, now, planId: plan.planId, subjectId: "tester", allowedRules: ["CD006"] as const };
+    approvePlan({ ...options, channel: "human-cli", confirmation: approvalConfirmation(plan) });
+    const applied = await applyPlan(options);
+    assert.equal(applied.state, "applied", JSON.stringify(applied));
+    const workflow = parseWorkflow(PATH, readFileSync(join(root, PATH), "utf8"));
+    assert.equal(workflow.parseError, null);
+    const inputs = workflow.jobs[0]!.steps[1]!.withEntries;
+    assert.equal(inputs.find(entry => entry.key === "cache-dependency-path")?.literal, "@scope/app/package-lock.json");
+    assert.equal((await revertChange({ store, changeId: applied.change!.changeId, now })).state, "REVERTED");
+    assert.equal(readFileSync(join(root, PATH), "utf8"), source);
+  });
+}
