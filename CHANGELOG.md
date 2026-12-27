@@ -3,6 +3,23 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.55.1 - 2026-12-28
+
+### Changed
+
+- Update Harness settings, review navigation, measurement details and the
+  layouts of exported reports.
+
+### Fixed
+
+- Keep active review filters available and release locale registrations on unload.
+- Preserve YAML indentation, step boundaries and line endings when preparing
+  concurrency, cache and artifact retention changes. Match Bun previews to applied edits.
+- Honor all consumer retention minimums, reject repeated claims and empty rule
+  selections, and count distinct workflow runs in timeout evidence.
+- Prevent PR output files from colliding with job summaries. Correct prune
+  output for missing state and preserve paths and dry-run flags in preflight.
+
 ## 0.55.0 - 2026-12-26
 
 ### Harness review and portfolio tools
