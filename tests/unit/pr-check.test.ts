@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -428,4 +428,37 @@ test("GitHub step summaries never overwrite earlier text or mix with PR JSON out
   assert.equal(markdown.code, 0, markdown.stderr);
   assert.ok(markdown.text.startsWith(previous));
   assert.equal(markdown.text.match(/### CI Diet/g)?.length, 1);
+});
+
+test("PR outputs reject aliases of the same directory entry before writing any files", async t => {
+  const repo = fixture(t);
+  const base = repo.commit("base");
+  const real = join(repo.root, "real"), alias = join(repo.root, "alias");
+  mkdirSync(real);
+  symlinkSync(real, alias, process.platform === "win32" ? "junction" : "dir");
+  const run = async (...args: string[]) => {
+    let stderr = "";
+    const code = await executeCli(["pr-check", "--base", base, "--format", "github", ...args], {
+      cwd: repo.root, env: {}, stdout: { write() {} }, stderr: { write(value) { stderr += value; } },
+    });
+    return { code, stderr };
+  };
+  const baseline = join(real, "baseline.json");
+  writeFileSync(baseline, "original");
+  for (const flag of ["--out", "--json-out"]) {
+    const result = await run(flag, baseline, "--export-baseline", join(alias, "baseline.json"));
+    assert.equal(readFileSync(baseline, "utf8"), "original");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /INCOMPATIBLE_PR_CHECK_OPTIONS/);
+  }
+  const output = join(real, "new", "report");
+  const conflict = await run("--out", output, "--json-out", join(alias, "new", "report"));
+  assert.equal(conflict.code, 1);
+  assert.match(conflict.stderr, /INCOMPATIBLE_PR_CHECK_OPTIONS/);
+  assert.equal(existsSync(dirname(output)), false);
+
+  const separate = await run("--out", output, "--json-out", join(alias, "new", "report.json"));
+  assert.equal(separate.code, 0, separate.stderr);
+  assert.match(readFileSync(output, "utf8"), /### CI Diet/);
+  assert.equal(JSON.parse(readFileSync(output + ".json", "utf8")).complete, true);
 });

@@ -9,11 +9,17 @@ import { UsageError } from "./options.ts";
 import { type CliRuntime, writeNewOutput } from "./context.ts";
 
 function outputPath(path: string): string {
-  try { return realpathSync.native(path); }
-  catch {
-    // New output files may live under an existing directory alias.
-    try { return resolve(realpathSync.native(dirname(path)), basename(path)); }
-    catch { return path; }
+  // Output directories may not exist yet. Resolve the nearest existing ancestor.
+  const suffix: string[] = [];
+  let current = path;
+  for (;;) {
+    try { return resolve(realpathSync.native(current), ...suffix.reverse()); }
+    catch {
+      const parent = dirname(current);
+      if (parent === current) return path;
+      suffix.push(basename(current));
+      current = parent;
+    }
   }
 }
 
@@ -23,11 +29,15 @@ export function prCheckCommand(io: CliRuntime, options: Options): number {
   const summaryPath = summaryFile ? resolve(io.context.cwd, summaryFile) : null;
   const summaryTarget = summaryPath && outputPath(summaryPath);
   const sharesSummary = (path: string | null) => path !== null && summaryTarget !== null && outputPath(path) === summaryTarget;
-  if (sharesSummary(options.prCheckJsonOut) || sharesSummary(options.exportBaseline)
-    || (options.exportBaseline !== null && (options.rules !== null || options.exportBaseline === options.out || options.exportBaseline === options.prCheckJsonOut))
+  // Atomic output replaces the directory entry, not the target of a final symlink.
+  const outputs = [options.out, options.prCheckJsonOut, options.exportBaseline]
+    .filter(path => path !== null)
+    .map(path => resolve(outputPath(dirname(path)), basename(path)));
+  if (new Set(outputs).size !== outputs.length || sharesSummary(options.prCheckJsonOut) || sharesSummary(options.exportBaseline)
+    || (options.exportBaseline !== null && options.rules !== null)
     || options.network || options.format === "html" || (options.json && options.format === "github")
     || (options.format === "github" && options.contract !== null && options.prCheckJsonOut === null)
-    || (options.prCheckJsonOut !== null && (options.format !== "github" || options.prCheckJsonOut === options.out))) {
+    || (options.prCheckJsonOut !== null && options.format !== "github")) {
     throw new UsageError("INCOMPATIBLE_PR_CHECK_OPTIONS");
   }
   const report = comparePrWorkflows({ workspaceRoot: options.cwd, base: options.base, head: options.head ?? "HEAD",
