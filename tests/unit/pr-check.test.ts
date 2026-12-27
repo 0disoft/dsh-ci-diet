@@ -403,3 +403,29 @@ test("partial fixes preserve the approved peak and distinguish recurrent from ex
   assert.deepEqual(report.baseline?.entries, [{ ...entry, count: 3, peak: 3 }]);
   assert.equal((await check(repo.root, refreshed, increased, "--fail-on-new")).code, 4);
 });
+
+test("GitHub step summaries never overwrite earlier text or mix with PR JSON outputs", async t => {
+  const repo = fixture(t);
+  const base = repo.commit("base");
+  const summary = join(repo.root, "summary.md");
+  const previous = "Earlier step output\n";
+  const run = async (flag: string) => {
+    writeFileSync(summary, previous);
+    let stderr = "";
+    const code = await executeCli(["pr-check", "--base", base, "--format", "github", flag, "./summary.md"], {
+      cwd: repo.root, env: { GITHUB_STEP_SUMMARY: summary },
+      stdout: { write() {} }, stderr: { write(value) { stderr += value; } },
+    });
+    return { code, stderr, text: readFileSync(summary, "utf8") };
+  };
+  for (const flag of ["--json-out", "--export-baseline"]) {
+    const result = await run(flag);
+    assert.equal(result.code, 1, flag);
+    assert.match(result.stderr, /INCOMPATIBLE_PR_CHECK_OPTIONS/);
+    assert.equal(result.text, previous);
+  }
+  const markdown = await run("--out");
+  assert.equal(markdown.code, 0, markdown.stderr);
+  assert.ok(markdown.text.startsWith(previous));
+  assert.equal(markdown.text.match(/### CI Diet/g)?.length, 1);
+});

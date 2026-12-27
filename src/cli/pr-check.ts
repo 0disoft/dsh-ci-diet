@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { comparePrWorkflows } from "../core/analysis/pr-check.ts";
 import { prCheckAnnotations, prCheckSummary } from "../core/report/pr-check.ts";
 import { EXIT_OK, EXIT_INCOMPLETE, EXIT_INVARIANT } from "./exit.ts";
@@ -7,9 +8,23 @@ import type { Options } from "./options.ts";
 import { UsageError } from "./options.ts";
 import { type CliRuntime, writeNewOutput } from "./context.ts";
 
+function outputPath(path: string): string {
+  try { return realpathSync.native(path); }
+  catch {
+    // New output files may live under an existing directory alias.
+    try { return resolve(realpathSync.native(dirname(path)), basename(path)); }
+    catch { return path; }
+  }
+}
+
 export function prCheckCommand(io: CliRuntime, options: Options): number {
   if (options.base === null) throw new UsageError("PR_CHECK_BASE_REQUIRED");
-  if ((options.exportBaseline !== null && (options.rules !== null || options.exportBaseline === options.out || options.exportBaseline === options.prCheckJsonOut))
+  const summaryFile = options.format === "github" ? io.context.env.GITHUB_STEP_SUMMARY : undefined;
+  const summaryPath = summaryFile ? resolve(io.context.cwd, summaryFile) : null;
+  const summaryTarget = summaryPath && outputPath(summaryPath);
+  const sharesSummary = (path: string | null) => path !== null && summaryTarget !== null && outputPath(path) === summaryTarget;
+  if (sharesSummary(options.prCheckJsonOut) || sharesSummary(options.exportBaseline)
+    || (options.exportBaseline !== null && (options.rules !== null || options.exportBaseline === options.out || options.exportBaseline === options.prCheckJsonOut))
     || options.network || options.format === "html" || (options.json && options.format === "github")
     || (options.format === "github" && options.contract !== null && options.prCheckJsonOut === null)
     || (options.prCheckJsonOut !== null && (options.format !== "github" || options.prCheckJsonOut === options.out))) {
@@ -22,9 +37,8 @@ export function prCheckCommand(io: CliRuntime, options: Options): number {
     if (options.prCheckJsonOut !== null) io.writeAtomically(options.prCheckJsonOut, outputJson("pr-check", report, options.contract));
     io.writeOut(prCheckAnnotations(report));
     const summary = prCheckSummary(report, true);
-    const summaryPath = io.context.env.GITHUB_STEP_SUMMARY;
-    if (summaryPath !== undefined && summaryPath !== "") appendFileSync(summaryPath, summary);
-    if (options.out !== null) io.writeAtomically(options.out, summary);
+    if (summaryPath !== null) appendFileSync(summaryPath, summary);
+    if (options.out !== null && !sharesSummary(options.out)) io.writeAtomically(options.out, summary);
   } else {
     const rendered = options.json || options.format === "json" ? outputJson("pr-check", report, options.contract) : prCheckSummary(report);
     if (options.out === null) io.writeOut(rendered);
