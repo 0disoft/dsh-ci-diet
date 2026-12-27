@@ -159,12 +159,22 @@ export function claimsFromTokens(tokens: readonly string[]): Attestation["claims
     : set.has("artifact-purpose:temporary")
       ? "temporary"
       : "unknown";
-  const days = Number((tokens.find((token) => token.startsWith("consumer-min-days:")) ?? "consumer-min-days:0").split(":")[1]);
+  const prefix = "consumer-min-days:";
+  let days = 0;
+  for (const token of set) {
+    if (!token.startsWith(prefix)) continue;
+    const minimum = Number(token.slice(prefix.length));
+    if (!Number.isSafeInteger(minimum) || minimum < CONSUMER_MIN_DAYS_MIN) {
+      days = 0;
+      break;
+    }
+    days = Math.max(days, minimum);
+  }
   return {
     ciOnly: set.has("ci-only"),
     replaceSafe: set.has("replace-safe"),
     artifactPurpose,
-    consumerMinDays: Number.isSafeInteger(days) ? days : 0,
+    consumerMinDays: days,
     reviewedOpaqueNodes: set.has("reviewed-opaque-nodes") ? ["workflow"] : [],
   };
 }

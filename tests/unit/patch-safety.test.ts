@@ -812,3 +812,22 @@ test("CD008 eligibility needs an attested purpose and a consumer floor", () => {
   });
   assert.equal(ok.allowed, true, ok.reasons.join(","));
 });
+
+test("CD008 respects every consumer minimum regardless of claim order", () => {
+  const claimsFor = (...days: string[]) => claimsFromTokens([
+    "artifact-purpose:temporary", ...days.map(day => "consumer-min-days:" + day),
+  ]);
+  for (const values of [["1", "30"], ["30", "1"], ["1:30"], ["1", "invalid"], ["0", "7"]]) {
+    const claims = claimsFor(...values);
+    const result = evaluatePatchEligibility({
+      rule: "CD008", finding: finding({}), coverage: coverage(), claims, history: history(),
+      currentDefinitionParsed: true, editedJobEvidenceComplete: true, now: NOW,
+    });
+    assert.equal(result.allowed, false, values.join(","));
+    assert.ok(result.reasons.includes("CLAIM_CONSUMER_DAYS_INVALID"));
+    assert.equal(attestationSatisfiesRule("CD008", claims), false);
+  }
+  const withinLimit = claimsFor("1", "7", "7");
+  assert.equal(withinLimit.consumerMinDays, 7);
+  assert.equal(attestationSatisfiesRule("CD008", withinLimit), true);
+});
