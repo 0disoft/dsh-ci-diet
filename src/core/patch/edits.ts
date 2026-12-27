@@ -88,7 +88,10 @@ export function planConcurrencyEdit(
   const contentEnd = document.directives?.docEnd ? document.range?.[1] : undefined;
   const offset = contentEnd === undefined ? buffer.length : Buffer.byteLength(text.slice(0, contentEnd), "utf8");
   const prefix = offset === 0 || buffer[offset - 1] === 0x0a ? "" : newline;
-  const replacement = prefix + "concurrency:" + newline + "  group: " + group + newline + "  cancel-in-progress: true" + newline;
+  const rootStart = document.contents?.range?.[0] ?? 0;
+  const indent = indentAt(buffer, Buffer.byteLength(text.slice(0, rootStart), "utf8"));
+  const replacement = prefix + indent + "concurrency:" + newline
+    + indent + "  group: " + group + newline + indent + "  cancel-in-progress: true" + newline;
   return {
     edit: {
       kind: "insertMapping",

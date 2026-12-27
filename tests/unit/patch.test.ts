@@ -86,6 +86,22 @@ describe("patch edits", () => {
   });
 
   for (const newline of ["\n", "\r\n"] as const) {
+    it("aligns concurrency with an indented root mapping (" + JSON.stringify(newline) + ")", () => {
+      const body = ["# 검증", "---", "  on: pull_request", "  jobs:", "    build:", "      runs-on: ubuntu-latest",
+        "      steps:", "        - run: npm test"].join(newline);
+      for (const footer of ["", newline + "... # end"]) {
+        const text = body + footer;
+        const definition = parseWorkflow(".github/workflows/ci.yml", text);
+        assert.equal(definition.parseError, null);
+        const group = concurrencyGroup("git:fixture", definition.path);
+        const { edit } = planConcurrencyEdit(text, definition, "git:fixture");
+        assert.ok(edit);
+        const { resultText } = previewEdits(definition, text, [edit], { group });
+        assert.equal(resultText, [body, "  concurrency:", "    group: " + group,
+          "    cancel-in-progress: true", footer ? "... # end" : ""].join(newline));
+      }
+    });
+
     it("places the concurrency block before the explicit document end (" + JSON.stringify(newline) + ")", () => {
       const body = ["name: 검증", "on: pull_request", "jobs:", "  build:", "    runs-on: ubuntu-latest",
         "    steps:", "      - run: echo ...", ""].join(newline);
