@@ -229,13 +229,13 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       const value = takeValue(index, "--account-minutes-used");
       index += 1;
       const parsed = Number(value);
-      if (!Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--account-minutes-used");
+      if (value.trim() === "" || !Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--account-minutes-used");
       accountMinutesUsed = parsed;
     } else if (arg === "--included-minutes") {
       const value = takeValue(index, "--included-minutes");
       index += 1;
       const parsed = Number(value);
-      if (!Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--included-minutes");
+      if (value.trim() === "" || !Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--included-minutes");
       includedMinutes = parsed;
     } else if (arg === "--rules") {
       const value = takeValue(index, "--rules");
@@ -266,7 +266,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       const value = takeValue(index, "--step");
       index += 1;
       const parsed = Number(value);
-      if (!Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--step");
+      if (value.trim() === "" || !Number.isSafeInteger(parsed) || parsed < 0) throw new UsageError("INVALID_VALUE:--step");
       step = parsed;
     } else if (arg === "--minutes") {
       const value = takeValue(index, "--minutes");

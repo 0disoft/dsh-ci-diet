@@ -146,3 +146,18 @@ describe("ci-diet sync guards", () => {
     assert.match(result.stdout, /Usage: ci-diet sync --network/);
   });
 });
+
+describe("zero-based CLI values", () => {
+  for (const flag of ["--account-minutes-used", "--included-minutes", "--step"]) {
+    it("rejects blank " + flag + " while accepting explicit zero", async () => {
+      const command = flag === "--step" ? "plan" : "sync";
+      for (const value of ["", " \t "]) {
+        const result = await runCli([command, flag, value, "--lang", "en", "--help"]);
+        assert.equal(result.status, 1);
+        assert.ok(result.stderr.includes("Invalid value for " + flag));
+      }
+      const zero = await runCli([command, flag, "0", "--lang", "en", "--help"]);
+      assert.equal(zero.status, 0, zero.stderr);
+    });
+  }
+});
