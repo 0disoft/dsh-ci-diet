@@ -170,3 +170,36 @@ describe("zero-based CLI values", () => {
     });
   }
 });
+
+describe("prune before the first scan", () => {
+  const prune = (...args: string[]) => runCli(["prune", "--lang", "en", "--state-dir", join(workspace, "missing-state"), ...args]);
+
+  it("returns zero JSON counters without initializing storage", async () => {
+    const result = await prune("--json");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      removedReports: 0, removedPlans: 0, removedCacheEntries: 0, bytesFreed: 0,
+    });
+    assert.equal(existsSync(join(workspace, "missing-state")), false);
+  });
+
+  it("lists and confirms an empty backup set without initializing storage", async () => {
+    const list = await prune("--applied-backups", "--format", "json");
+    assert.equal(list.status, 0, list.stderr);
+    const payload = JSON.parse(list.stdout);
+    assert.deepEqual(payload.candidates, []);
+    assert.equal(payload.automaticPruning, false);
+    assert.match(payload.token, /^[a-f0-9]{16}$/);
+    const confirmed = await prune("--applied-backups", "--confirm", payload.token, "--json");
+    assert.equal(confirmed.status, 0, confirmed.stderr);
+    assert.deepEqual(JSON.parse(confirmed.stdout), { removedChangeIds: [], removedBackups: 0, bytesFreed: 0 });
+    assert.equal(existsSync(join(workspace, "missing-state")), false);
+  });
+
+  it("rejects confirmation for a backup list that no longer exists", async () => {
+    const result = await prune("--applied-backups", "--confirm", "deadbeef");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /token/i);
+    assert.equal(existsSync(join(workspace, "missing-state")), false);
+  });
+});
