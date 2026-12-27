@@ -133,6 +133,35 @@ function loadBundle(fake?: Record<string, unknown>, settings?: { configForms: un
   return { id: entry.id, plugin, sections, registrations, languages };
 }
 
+test("unloading CI Diet removes only its own language registrations across repeated activations", () => {
+  const { plugin } = loadBundle();
+  const existing = ["en", "zh", "es", "fr"];
+  const languages = new Set(existing);
+  for (let activation = 0; activation < 2; activation++) {
+    const cleanup: (() => void)[] = [];
+    plugin.apply({
+      slots: { inject: (_slot: string, run: () => void) => run(), register: () => {} },
+      locale: {
+        bind: () => (key: string) => key,
+        register: () => () => {},
+        getLocale: () => ({ locales: [...languages].map(id => ({ id })) }),
+        addLanguage({ id }: { id: string }) {
+          assert.equal(languages.has(id), false);
+          languages.add(id);
+          return () => languages.delete(id);
+        },
+      },
+      effect(run: () => void | (() => void)) {
+        const dispose = run();
+        if (dispose) cleanup.push(dispose);
+      },
+    });
+    assert.deepEqual([...languages], [...existing, "ko", "hi"]);
+    for (const dispose of cleanup.reverse()) dispose();
+    assert.deepEqual([...languages], existing);
+  }
+});
+
 test("the client bundle registers settings and browser review sections", () => {
   const loaded = loadBundle();
   assert.equal(loaded.id, "dsh-ci-diet");

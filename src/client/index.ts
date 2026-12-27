@@ -395,12 +395,14 @@ interface ClientContext {
   effect?(run: () => unknown): unknown;
 }
 
-function registerLanguages(locale: ClientContext["locale"]): void {
+function registerLanguages(ctx: ClientContext): void {
+  const locale = ctx.locale;
   if (locale === undefined || locale.addLanguage === undefined || locale.getLocale === undefined) return;
   const known = new Set(locale.getLocale().locales.map((entry) => entry.id.toLowerCase()));
   for (const language of CLIENT_LANGUAGES) {
     if (known.has(language.id)) continue;
-    locale.addLanguage({ id: language.id, label: language.label, fallback: "en" });
+    const remove = locale.addLanguage({ id: language.id, label: language.label, fallback: "en" });
+    ctx.effect?.(() => remove);
   }
 }
 
@@ -414,7 +416,7 @@ const plugin = {
         return dispose;
       });
     }
-    registerLanguages(ctx.locale);
+    registerLanguages(ctx);
     if (ctx.locale !== undefined) {
       const registerReviewLocale = () => ctx.locale!.register(REVIEW_NS, REVIEW_DICTIONARIES);
       if (ctx.effect !== undefined) ctx.effect(registerReviewLocale);
