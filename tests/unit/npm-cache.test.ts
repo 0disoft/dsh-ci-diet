@@ -253,3 +253,24 @@ test("digest flags a disabled Bun cache or its setup after application", async t
     assert.equal(audit.review, true);
   }
 });
+
+test("CD006 resolves equivalent working directories to the same tracked lockfile", async (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, "app"));
+  writeFileSync(join(root, "app/package.json"), "{}");
+  writeFileSync(join(root, "app/package-lock.json"), '{"lockfileVersion":3}');
+  execFileSync("git", ["add", "--", "app/package.json", "app/package-lock.json"], { cwd: root, windowsHide: true });
+  for (const dir of ["app", "app//", "./app/./"]) {
+    writeFileSync(join(root, PATH), SOURCE.replace("- run: npm ci", "- run: npm ci\n        working-directory: " + dir));
+    const scan = runStaticScan({ workspaceRoot: root });
+    assert.equal(scan.report.findings.filter(f => f.ruleId === "CD006").length, 1, dir);
+    assert.equal(npmCacheTargets(scan.workflows[0]!, root)[0]?.lockfile, "app/package-lock.json");
+  }
+  const { store, now, plan } = planned(root);
+  const options = { store, now, planId: plan.planId, subjectId: "tester", allowedRules: ["CD006"] as const };
+  approvePlan({ ...options, channel: "human-cli", confirmation: approvalConfirmation(plan) });
+  assert.equal((await applyPlan(options)).state, "applied");
+  const result = readFileSync(join(root, PATH), "utf8");
+  assert.ok(result.includes("cache-dependency-path: app/package-lock.json"));
+  assert.ok(result.includes("working-directory: ./app/./"));
+});

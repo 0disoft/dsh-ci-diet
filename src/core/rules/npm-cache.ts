@@ -29,7 +29,7 @@ export function directoryOf(workflow: WorkflowDefinition, job: WorkflowJob, inst
   const entry = install.otherEntries.find((item) => item.key === "working-directory");
   const dir = entry === undefined ? (job.defaultWorkingDirectory ?? workflow.defaultWorkingDirectory ?? ".") : entry.literal;
   if (dir === null || !/^[A-Za-z0-9_./@-]+$/.test(dir) || dir.startsWith("/") || dir.split("/").includes("..")) return null;
-  return dir.replace(/^\.\//, "").replace(/\/$/, "") || ".";
+  return dir.split("/").filter(part => part !== "" && part !== ".").join("/") || ".";
 }
 
 function packageManifest(root: CacheWorkspace, directory: string): Record<string, unknown> | null {
