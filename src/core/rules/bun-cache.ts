@@ -49,9 +49,19 @@ export function bunCacheEdit(text: string, target: NpmCacheTarget): ByteEdit | n
   start += 1;
   const next = job.steps[step.index + 1];
   if (next?.range === null || next?.range === undefined) return null;
-  const end = lineStart(next.range.startByte);
-  const setupLine = bytes.subarray(lineStart(step.usesRange.startByte), step.usesRange.startByte).toString();
-  const indent = " ".repeat((/^ */.exec(setupLine)?.[0].length ?? 0) + (setupLine.includes("-") ? 2 : 0));
+  // A mapping's range starts at its first key, possibly below the sequence marker.
+  let end = lineStart(next.range.startByte);
+  let marker: RegExpExecArray | null = null;
+  while (end >= start) {
+    const newline = bytes.indexOf(10, end);
+    const line = bytes.subarray(end, newline < 0 ? bytes.length : newline).toString();
+    marker = /^( *)-(?:\s|$)/.exec(line);
+    if (marker) break;
+    end = lineStart(end - 1);
+  }
+  if (!marker) return null;
+  const setupIndent = " ".repeat(step.range.startByte - lineStart(step.range.startByte));
+  const indent = marker[1] + "  ";
   const existing = step.otherEntries.find((e) => e.key === "id");
   let id = existing?.literal ?? "ci_diet_bun";
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(id)) return null;
@@ -60,7 +70,7 @@ export function bunCacheEdit(text: string, target: NpmCacheTarget): ByteEdit | n
     indent + "  path: ~/.bun/install/cache",
     indent + "  key: ci-diet-bun-${{ runner.os }}-${{ runner.arch }}-${{ steps." + id + ".outputs.bun-version }}-${{ hashFiles('" + lockfile + "') }}", ""].join(nl);
   return { kind: "insertMapping", ruleId: "CD006", startByte: start, endByte: end,
-    replacementUtf8: (existing ? "" : indent + "id: " + id + nl) + bytes.subarray(start, end).toString("utf8") + cache,
+    replacementUtf8: (existing ? "" : setupIndent + "id: " + id + nl) + bytes.subarray(start, end).toString("utf8") + cache,
     semanticPath: stepEditPath(job.key, step.index, "bun") };
 }
 

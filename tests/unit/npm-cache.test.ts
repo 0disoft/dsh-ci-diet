@@ -297,3 +297,26 @@ for (const withInputs of [true, false]) {
     assert.equal(readFileSync(join(root, PATH), "utf8"), source);
   });
 }
+
+for (const [layout, source] of [
+  ["separate install marker", BUN_SOURCE.replace("- run: bun", "- # install\n        run: bun")],
+  ["wide setup indentation", BUN_SOURCE.replace("- uses: oven", "-   uses: oven")
+    .replace("        with:", "          with:").replace("          bun-version:", "            bun-version:")],
+] as const) {
+  test("Bun cache insertion preserves the step sequence with " + layout, async (t) => {
+    const root = bunFixture(t, source);
+    const { store, now, plan } = planned(root);
+    const options = { store, now, planId: plan.planId, subjectId: "tester" };
+    approvePlan({ ...options, channel: "human-cli", confirmation: approvalConfirmation(plan) });
+    const applied = await applyPlan(options);
+    assert.equal(applied.state, "applied", JSON.stringify(applied));
+    const text = readFileSync(join(root, PATH), "utf8");
+    const workflow = parseWorkflow(PATH, text);
+    assert.equal(workflow.parseError, null);
+    assert.deepEqual(workflow.jobs[0]!.steps.map(step => step.uses ?? step.run), [
+      "actions/checkout@v4", "oven-sh/setup-bun@v2", "actions/cache@v4", "bun install --frozen-lockfile", "npm test",
+    ]);
+    assert.equal((await revertChange({ store, changeId: applied.change!.changeId, now })).state, "REVERTED");
+    assert.equal(readFileSync(join(root, PATH), "utf8"), source);
+  });
+}
