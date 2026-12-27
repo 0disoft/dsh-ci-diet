@@ -85,3 +85,25 @@ for (const replacement of ["# ", "\n"]) {
     assert.equal(reconstruct("removed"), applyEdits(text, [insertion]).text);
   });
 }
+
+for (const newline of ["\n", "\r\n"]) {
+  test("Bun cache preview matches the applied workflow without a phantom line: " + JSON.stringify(newline), () => {
+    const text = ["on: push", "jobs:", "  test:", "    runs-on: ubuntu-latest", "    steps:",
+      "      - uses: actions/checkout@v4", "      - uses: oven-sh/setup-bun@v2", "        with:",
+      "          bun-version: latest", "", "      - run: bun install --frozen-lockfile", ""].join(newline);
+    const job = parseWorkflow(".github/workflows/ci.yml", text).jobs[0]!;
+    const { edit } = planNpmCacheEdit(text, job, job.steps[1]!, { manager: "bun", lockfile: "bun.lock" });
+    assert.ok(edit);
+    const lines = renderEditDiff(text, [edit], 100);
+    const reconstruct = (exclude: "added" | "removed") => lines.filter(line => line.kind !== exclude)
+      .map(line => line.text).join("\n");
+    assert.equal(reconstruct("added"), text);
+    assert.equal(reconstruct("removed"), applyEdits(text, [edit]).text);
+  });
+}
+
+test("a whole-line replacement keeps an intentional trailing blank line", () => {
+  const text = "one\ntwo\n";
+  const lines = renderEditDiff(text, [edit(0, 4, "changed\n\n")]);
+  assert.deepEqual(lines.filter(line => line.kind === "added").map(line => line.text), ["changed", ""]);
+});

@@ -65,7 +65,10 @@ export function renderEditDiff(text: string, edits: readonly ByteEdit[], context
     const suffix = buffer.subarray(edit.endByte, lineEnd(last)).toString("utf8");
     // The final newline separates the inserted lines from the untouched line;
     // it does not introduce an extra empty added line.
-    const combined = insertOnly ? edit.replacementUtf8.slice(0, -1) : prefix + edit.replacementUtf8 + suffix;
+    const replacesSeparator = edit.endByte > edit.startByte && buffer[edit.endByte - 1] === 0x0a
+      && edit.replacementUtf8.endsWith("\n");
+    const replacement = insertOnly || replacesSeparator ? edit.replacementUtf8.slice(0, -1) : edit.replacementUtf8;
+    const combined = insertOnly ? replacement : prefix + replacement + suffix;
     const newLines = combined.split("\n");
     context(first - contextLines, first - 1);
     let start = 0;
