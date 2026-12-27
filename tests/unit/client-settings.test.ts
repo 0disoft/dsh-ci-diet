@@ -241,6 +241,31 @@ function reviewHarness(call: (payload: Record<string, unknown>) => Promise<unkno
 const REVIEW_PLAN = { id: "p_review", digest: "sha256:123456789abc", workflowPath: ".github/workflows/ci.yml", ruleId: "CD001",
   state: "preview", expiresAt: "2099-01-01T00:00:00Z", sourceValid: true, blockers: [], diff: [{ kind: "added", text: "concurrency: ci" }] };
 
+test("a selected plan state remains visible and removable after its last match is approved", async () => {
+  let state = "draft";
+  const h = reviewHarness(async () => ({
+    root: "/repo", bindingId: "binding", report: null, changes: [], plans: [{ ...REVIEW_PLAN, state }],
+  }));
+  const en = REVIEW_DICTIONARIES.en;
+  const filter = () => findElement(h.render(), e => e.type === "select" && e.props["aria-label"] === en["view.state"])!;
+  const select = (value: string) => (filter().props.onChange as (event: unknown) => void)({ target: { value } });
+  const plan = () => findElement(h.render(), e => e.props.id === "ci-diet-plan-p_review");
+  h.render(); await h.settle();
+  select("draft");
+  assert.ok(plan());
+  state = "approved";
+  const refresh = findElement(h.render(), e => e.type === "button" && e.props.children === en["page.refresh"])!;
+  (refresh.props.onClick as () => void)();
+  await h.settle();
+  assert.equal(plan(), undefined);
+  assert.equal(filter().props.value, "draft");
+  for (const value of ["", "draft", "approved"]) {
+    assert.ok(findElement(filter(), e => e.type === "option" && e.props.value === value), value);
+  }
+  select("");
+  assert.ok(plan());
+});
+
 test("review UI sends typed approval separately from apply and disables stale plans", async () => {
   const calls: Record<string, unknown>[] = [];
   let stale = false;

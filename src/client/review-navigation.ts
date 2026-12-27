@@ -31,8 +31,10 @@ export function filterControls(optionsByKey: Facets, query: Query, update: (next
   return React.createElement("div", { className: "ci-diet-filters", key: "filters" },
     React.createElement("input", { ...props("search"), type: "search", placeholder: t("view.search") }),
     (["rule", "workflow", "state"] as const).map(key => {
-      const options = optionsByKey[key];
-      if (!options.length && !query[key]) return null;
+      const available = optionsByKey[key];
+      const selected = query[key];
+      const options = selected && !available.includes(selected) ? [selected, ...available] : available;
+      if (!options.length) return null;
       return React.createElement("select", props(key), React.createElement("option", { value: "" }, t("view." + key)),
         options.map(value => React.createElement("option", { key: value, value }, key === "state" ? priorityLabel(value, t) : value)));
     }),
