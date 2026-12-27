@@ -109,7 +109,7 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
             approvalExpired ? React.createElement("p", { className: "ci-diet-error", role: "status" }, t("plan.approvalExpired")) : null,
             React.createElement(
               "pre",
-              { className: "ci-diet-review-diff", "aria-label": t("plan.workflow") },
+              { className: "ci-diet-review-diff", tabIndex: 0, "aria-label": t("plan.workflow") },
               plan.diff.length === 0
                 ? React.createElement("span", { className: "diff-context" }, t("plan.none"))
                 : plan.diff.map((line, index) => React.createElement(
@@ -121,7 +121,8 @@ export function approvalsView({ review, query, setQuery, busy, t, more, requestB
             React.createElement(
               "div",
               { className: "ci-diet-stack-sm" },
-              React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-confirm-" + plan.id }, t("plan.confirmLabel")),
+              React.createElement("label", { className: "ci-diet-label", htmlFor: "ci-diet-confirm-" + plan.id }, t("plan.confirmLabel"),
+                React.createElement("code", { className: "ci-diet-suffix" }, suffix)),
               React.createElement(
                 "div",
                 { className: "ci-diet-review-approve" },
@@ -214,7 +215,12 @@ export function resultsView({ review, query, setQuery, busy, t, more, requestBut
               } })),
             React.createElement(
               "div",
-              { className: "ci-diet-action-row" },
+              { className: "ci-diet-action-row ci-diet-reversal" },
+              React.createElement("button", {
+                type: "button", className: "ci-diet-help",
+                onClick: (event: { currentTarget: { closest(selector: string): { querySelector(selector: string): { focus(): void } | null } | null } }) =>
+                  event.currentTarget.closest(".ci-diet-group")?.querySelector("#ci-diet-revert-id")?.focus(),
+              }, t("revert.title")),
               React.createElement(
                 "button",
                 {

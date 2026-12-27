@@ -2,7 +2,7 @@ import type { PortfolioReport } from "../analysis/portfolio.ts";
 import type { comparePortfolioPeriods } from "../portfolio/comparison.ts";
 import type { PortfolioCollectionReport } from "../portfolio/collect.ts";
 import { sameHistoryWindow } from "../history/window.ts";
-import { escapeHtml, renderHtmlDocument } from "./html.ts";
+import { escapeHtml, renderHtmlDocument, reportTable as table } from "./html.ts";
 
 const TOTAL_LABELS = ["Runner work (s)", "Candidate removable work (s)", "Modeled scenario (min)", "List-price delta (USD)"];
 const TIMING_LABELS = ["Median queue (s)", "Median execution span (s)", "Median critical-path work (s)"];
@@ -107,9 +107,9 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     ...repositoryRows(report).map((row) => row.join("\t")),
     ...(alternatives.length === 0 ? [] : ["", "Other recorded windows", alternativesHeader.join("\t"), ...alternatives.map((row) => row.join("\t"))]),
     ""].join("\n");
-  const table = (headers: readonly string[], rows: readonly (readonly string[])[]) =>
-    '<div style="overflow-x:auto"><table><thead><tr>' + headers.map((label) => "<th>" + escapeHtml(label) + "</th>").join("")
-      + "</tr></thead><tbody>" + rows.map((row) => "<tr>" + row.map((cell) => "<td>" + escapeHtml(cell) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>";
+  const repositories = repositoryRows(report);
+  const columns = [0, 3, 6, 7, 8, 15];
+  const primary = (row: string[]) => columns.map(index => row[index]!);
   return renderHtmlDocument(title, [
     "<h1>" + escapeHtml(title) + "</h1>", '<p class="muted">' + escapeHtml(window) + "</p>",
     '<p class="muted">' + escapeHtml(selectionSummary(report)) + "</p>",
@@ -119,7 +119,10 @@ export function renderPortfolio(report: PortfolioPresentation, format: "text" | 
     "<h2>Comparable observations</h2>", table(SUMMARY_HEADER, summaryRows(report)),
     ...(period === null ? [] : ["<h2>Previous period</h2>", "<p>" + escapeHtml(period) + "</p>", table(periodHeader, periodRows)]),
     ...(quality ? ["<h2>Rule quality</h2>", table(qualityHeader, qualityRows)] : []),
-    "<h2>Repositories</h2>", table(REPOSITORY_HEADER, repositoryRows(report)),
+    '<h2 id="repositories">Repositories</h2>', table(primary(REPOSITORY_HEADER), repositories.map(primary), "repo-"),
+    ...repositories.map((row, index) => '<h3 id="repo-' + index + '">' + escapeHtml(row[0]!) + "</h3><dl>" +
+      REPOSITORY_HEADER.map((label, i) => columns.includes(i) ? "" :
+        "<dt>" + escapeHtml(label) + "</dt><dd>" + escapeHtml(row[i]!) + "</dd>").join("") + '</dl><a href="#repositories">Repositories</a>'),
     ...(alternatives.length === 0 ? [] : ["<h2>Other recorded windows</h2>", table(alternativesHeader, alternatives)]),
   ], "en");
 }

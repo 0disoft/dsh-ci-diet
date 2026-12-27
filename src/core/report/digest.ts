@@ -7,7 +7,7 @@ import { retained, type readPortfolioCollection } from "../portfolio/collect.ts"
 import { comparePortfolioPeriods } from "../portfolio/comparison.ts";
 import { collectionId, previousPortfolioWindow } from "../portfolio/profile.ts";
 import { ENGINE_VERSION } from "../version.ts";
-import { escapeHtml } from "./html.ts";
+import { escapeHtml, renderHtmlDocument, reportTable } from "./html.ts";
 
 type Period = ReturnType<typeof readPortfolioCollection>;
 
@@ -90,8 +90,7 @@ export function buildDigest(store: PatchStore, period: "weekly" | "monthly", cur
 }
 
 export function renderDigest(report: ReturnType<typeof buildDigest>, html: boolean) {
-  const lines: string[] = html ? ['<!doctype html><html lang="en"><meta charset="utf-8"><title>CI Diet digest</title>',
-    "<style>body{font:16px/1.6 system-ui;max-width:60rem;margin:3rem auto;padding:0 1rem;overflow-wrap:anywhere}h2{border-bottom:1px solid #789}</style><body>"] : [];
+  const lines: string[] = [];
   function line(text: string, level = 0) {
     const tag = level ? "h" + level : "p";
     const clean = text.replaceAll(/\p{Cc}/gu, " ");
@@ -101,10 +100,14 @@ export function renderDigest(report: ReturnType<typeof buildDigest>, html: boole
   line("CI Diet · " + report.period + (report.complete ? "" : " · incomplete"), 1);
   line(report.window.from + " → " + report.window.to);
   const { metrics } = report.comparison;
-  for (const [name, metric] of [["Runner seconds", metrics.observedRunnerSeconds],
-    ["Candidate removable seconds", metrics.candidateRemovableSeconds], ["List price USD (modeled)", metrics.listPriceUsd]] as const) {
+  const trends = [["Runner seconds", metrics.observedRunnerSeconds],
+    ["Candidate removable seconds", metrics.candidateRemovableSeconds], ["List price USD (modeled)", metrics.listPriceUsd]] as const;
+  if (html) lines.push(reportTable(["Metric", "Previous", "Current", "Change"], trends.map(([name, m]) =>
+    [name, String(m.previous ?? "n/a"), String(m.current ?? "n/a"), String(m.change ?? m.reason)])));
+  else for (const [name, metric] of trends) {
     line(name + " · " + (metric.previous ?? "n/a") + " → " + (metric.current ?? "n/a") + " · Δ " + (metric.change ?? metric.reason));
   }
+  const summaryEnd = lines.length;
   line("New finding fingerprints in comparable repositories (" + report.newFindings.length + ")", 2);
   for (const row of report.newFindings) line([row.repository, row.file, row.ruleId, row.title].join(" · "));
   line("Related candidates requiring fresh review (" + report.recurring.length + ")", 2);
@@ -118,13 +121,17 @@ export function renderDigest(report: ReturnType<typeof buildDigest>, html: boole
       ? "Verified sample medians (s) " + [drift.before, drift.initial, drift.recent].join(" → ") + " at " + row.measuredAt
         + (drift.degraded ? " · possible degradation" : "") : "Insufficient verified timing"].join(" · "));
   }
-  line("Observed retry work",2);
+  line("Observed retry work" + (html ? " (" + report.retryWork.length + ")" : ""), 2);
   for (const r of report.retryWork) line(r.repository + " · " + r.seconds + "s" + (r.partial ? " · partial" : ""));
+  const actionsStart = lines.length;
   line("Next actions", 2);
   for (const row of report.changes.filter(r => r.stage !== "monitor")) line([row.repository, row.file, row.changeId, row.stage, row.command].join(" · "));
   for (const repo of new Set(report.newFindings.map(r => r.repository))) line(repo + " · ci-diet review list");
+  if (html && lines.length === actionsStart + 1) line("No pending actions.");
   line("Evidence gaps (" + report.gaps.length + ")", 2);
   for (const gap of report.gaps) line(gap);
-  if (html) lines.push("</body></html>");
+  if (html) return renderHtmlDocument("CI Diet digest", [
+    ...lines.slice(0, summaryEnd), ...lines.slice(actionsStart), ...lines.slice(summaryEnd, actionsStart),
+  ], "en");
   return lines.join("\n") + "\n";
 }

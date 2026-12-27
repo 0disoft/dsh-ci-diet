@@ -50,13 +50,15 @@ function switchControl(label: string, checked: boolean, disabled: boolean, onTog
 function rulesControl(
   selected: readonly string[],
   disabled: boolean,
-  labelFor: (id: string) => string,
+  t: Translate,
   onToggle: (id: string) => void,
 ): unknown {
   return React.createElement(
     "div",
     { className: "ci-diet-rules" },
-    RULE_CHOICES.map((id) => React.createElement(
+    ...[true, false].map(plans => React.createElement("fieldset", { className: "ci-diet-rule-set", key: String(plans) },
+      React.createElement("legend", null, t(plans ? "section.plans" : "section.review")),
+      RULE_CHOICES.filter(id => ["CD001", "CD005", "CD006", "CD008"].includes(id) === plans).map((id) => React.createElement(
       "label",
       { key: id, className: "ci-diet-rule" },
       React.createElement("input", {
@@ -64,11 +66,11 @@ function rulesControl(
         checked: selected.includes(id),
         disabled,
         onChange: () => onToggle(id),
-        "aria-label": labelFor(id),
+        "aria-label": t("field.rule" + id),
         className: "ci-diet-checkbox",
       }),
-      labelFor(id),
-    )),
+      t("field.rule" + id),
+    )))),
   );
 }
 
@@ -210,9 +212,17 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
       return Array.isArray(rules) && rules.includes(id);
     }) && !resets.some((key) => ["preflightEnabled", "networkEnabled", "localApplyEnabled", "rules"].includes(key));
 
-  const locale = t("currency.locale");
+  const requestedLocale = t("currency.locale");
+  const locale = Object.values(DICTIONARIES).some(dict => dict["currency.locale"] === requestedLocale)
+    ? requestedLocale : "en";
   const currencyChoice = resets.includes("displayCurrency") ? "auto" : valueOf("displayCurrency") ?? "auto";
   const note = rateNote(displayCurrency(locale, currencyChoice), locale);
+  const balance = billingValues.length === 2
+    ? Number(valueOf("billingIncludedMinutes")) - Number(valueOf("billingAccountMinutesUsed")) : null;
+  const headings: Record<string, string> = {
+    networkEnabled: "section.access", historyLookbackDays: "section.range", historyMaxRequests: "section.api",
+    storageStoreMaxBytes: "section.capacity", storageCacheDays: "section.retention",
+  };
   const body = SETTINGS_GROUPS.map((group) => {
     const fields = SETTINGS_FIELDS.filter((field) => field.group === group);
     const rows = fields.map((field) => {
@@ -220,6 +230,12 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
       const overridden = isOverridden(snapshot.user, field.key);
       const label = t("field." + field.key);
       const selected = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
+      const bytes = group === "storage" && field.key.endsWith("Bytes") && !resets.includes(field.key)
+        && (typeof raw === "number" || (typeof raw === "string" && raw.trim())) ? Number(raw) : NaN;
+      const unit = bytes >= 1048576 ? 2 : bytes >= 1024 ? 1 : 0;
+      const hint = group === "history" ? (field.max ? field.min + " – " + field.max : "≥ " + field.min)
+        : Number.isSafeInteger(bytes) && bytes >= 0 ? (bytes / 1024 ** unit).toLocaleString(locale, { maximumFractionDigits: 3 }) +
+          " " + ["B", "KiB", "MiB"][unit] : null;
       const control = field.kind === "switch"
         ? switchControl(label, raw === true, disabled || readOnly, () => edit(field.key, raw !== true))
         : field.kind === "currency"
@@ -230,7 +246,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
             }, CURRENCY_CHOICES.map(code => React.createElement("option", { key: code, value: code },
               code === "auto" ? t("currency.auto") + " · " + displayCurrency(locale) : code)))
         : field.kind === "rules"
-          ? rulesControl(selected, disabled || readOnly, (id) => t("field.rule" + id), (id) => {
+          ? rulesControl(selected, disabled || readOnly, t, (id) => {
               const next = selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id];
               edit(field.key, RULE_CHOICES.filter((entry) => next.includes(entry)));
             })
@@ -246,7 +262,7 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
               className: "ci-diet-input",
               "aria-label": label,
               "aria-invalid": errors[field.key] !== undefined,
-              "aria-describedby": errors[field.key] ? "ci-diet-error-" + field.key : undefined,
+              "aria-describedby": errors[field.key] ? "ci-diet-error-" + field.key : hint ? "ci-diet-unit-" + field.key : undefined,
               placeholder: field.key === "stateDir" ? t("page.defaultLocation") : field.nullable ? t("billing.placeholder") : undefined,
             });
       return React.createElement(
@@ -255,7 +271,10 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement(
           "div",
           { className: "ci-diet-row-text" },
-          React.createElement("label", { htmlFor: "ci-diet-" + field.key, className: "ci-diet-label" }, label),
+          field.kind === "rules" || field.kind === "switch"
+            ? React.createElement("span", { className: "ci-diet-label" }, label)
+            : React.createElement("label", { htmlFor: "ci-diet-" + field.key, className: "ci-diet-label" }, label),
+          hint ? React.createElement("span", { className: "ci-diet-unit", id: "ci-diet-unit-" + field.key }, hint) : null,
           field.kind === "switch"
             ? React.createElement("p", { className: "ci-diet-field-help" }, t("help." + field.key)) : null,
           resets.includes(field.key)
@@ -309,8 +328,17 @@ function SettingsPage(props: { form?: ConfigForm; t?: Translate }) {
         React.createElement("h4", null, t("billing.advanced")),
         React.createElement("p", { className: "ci-diet-group-desc" }, t("billing.help")),
         rows.filter((_, i) => fields[i]?.kind === "number"),
-      ) : rows,
-      group === "general" ? React.createElement(PreflightPreview, { saved: snapshot.value, t }) : null,
+        balance === null ? null : React.createElement("output", { className: "ci-diet-unit" },
+          t(balance < 0 ? "billing.over" : "billing.remaining") + " · " + Math.abs(balance).toLocaleString(locale)),
+      ) : rows.flatMap((row, i) => {
+        const key = fields[i]!.key;
+        const heading = headings[key];
+        return [
+          heading ? React.createElement("h3", { key: heading, className: "ci-diet-divider" }, t(heading)) : null,
+          row,
+          key === "preflightBlocking" ? React.createElement(PreflightPreview, { key: "preview", saved: snapshot.value, t }) : null,
+        ];
+      }),
       group === "general" ? React.createElement("p", { className: "ci-diet-scope-note" }, t("page.scopeNote")) : null,
     );
   });

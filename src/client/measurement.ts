@@ -347,10 +347,12 @@ export function measurementView(props: {
   }
   return h("section", { className: "ci-diet-review-measurement", "aria-label": t("measure.title") },
     h("h3", { className: "ci-diet-review-subhead" }, t("measure.title")),
-    h("p", { className: "ci-diet-group-desc" }, t("measure.basis")), ...details,
+    h("p", { className: "ci-diet-group-desc" }, t("measure.basis")),
+    h("div", { className: "ci-diet-record", role: "status" }, ...details),
     h("button", { type: "button", className: "ci-diet-discard", disabled: props.busy || props.state !== "APPLIED", onClick: props.suggest },
       t("measure.suggest")),
-    proposed, h("p", { className: "ci-diet-group-desc" }, t("measure.hint")), ...fields,
+    proposed, h("p", { className: "ci-diet-group-desc" }, t("measure.hint")),
+    h("div", { className: "ci-diet-pair", role: "group", "aria-label": t("measure.samples") }, ...fields),
     before && after && !proposalId ? h("p", { className: "ci-diet-group-desc" }, t("measure.hold.MANUAL")) : null,
     h("p", { className: "ci-diet-group-desc" }, t(props.networkEnabled ? "measure.network" : "measure.off")),
     h("button", { type: "button", className: "ci-diet-save", disabled: props.busy || !props.networkEnabled || props.state !== "APPLIED"

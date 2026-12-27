@@ -80,6 +80,48 @@ function metricRow(metricKey: string, metric: ReviewMetric | null | undefined, t
   );
 }
 
+export function comparison(report: ReviewReport, findings: readonly ReviewFinding[], price: boolean,
+  select: (price: boolean) => void, open: (id: string) => void, t: Translate) {
+  const h = React.createElement;
+  const { observedRunnerSeconds: observed, candidateRemovableSeconds: saved, listPriceUsd: list } = report.metrics;
+  if (report.mode !== "history") return null;
+  const total = observed?.status === "known" ? Number(observed.value) : 0;
+  const seconds = saved?.status === "known" && saved.value !== null ? Number(saved.value) : NaN;
+  const ratio = total > 0 && seconds >= 0 && seconds <= total ? seconds / total : null;
+  const choices = findings.slice(0, 5);
+  const canPrice = list?.status === "known" || choices.some(f => f.priority?.modeledMicroUsd != null);
+  const usd = canPrice && price;
+  const values = choices.map(({ priority: p }) => usd
+    ? p?.modeledMicroUsd == null ? null : p.modeledMicroUsd / 1e6 : p?.seconds ?? null);
+  const max = Math.max(0, ...values.map(n => n ?? 0));
+  if (ratio === null && !canPrice && !max) return null;
+  const bar = (fraction: number) => h("span", { className: "ci-diet-bar", "aria-hidden": true },
+    h("span", { style: { width: fraction * 100 + "%" } }));
+  const unit = usd ? "listPriceUsd" : "candidateRemovableSeconds";
+  return h("section", { className: "ci-diet-summary", key: "comparison" },
+    h("div", { className: "ci-diet-report-tools" },
+      h("h2", { className: "ci-diet-group-title" }, t("metric." + unit)),
+      canPrice ? h("div", { className: "ci-diet-report-modes", role: "group", "aria-label": t("metrics.title") },
+        [false, true].map(value => h("button", { key: String(value), type: "button", className: "ci-diet-discard",
+          "aria-pressed": usd === value, onClick: () => select(value) }, value ? "USD" : t("view.seconds")))) : null),
+    h("div", { className: "ci-diet-report-tools", "aria-live": "polite" },
+      h("strong", null, metricValue(report.metrics[unit], unit, t)),
+      !usd && ratio !== null ? h("span", null, t("metric.observedRunnerSeconds") + " " +
+        metricValue(observed, "observedRunnerSeconds", t) + " · " + (ratio * 100).toLocaleString(t("currency.locale"), { maximumFractionDigits: 2 }) + "%") : null),
+    !usd && ratio !== null ? bar(ratio) : null,
+    usd ? h("p", { className: "ci-diet-field-help" }, t("compare.price")) : null,
+    choices.length ? h("p", { className: "ci-diet-field-help" }, t("compare.caption")) : null,
+    choices.map((f, i) => {
+      const value = values[i];
+      return h("button", { type: "button", className: "ci-diet-contribution", key: f.id || i,
+        onClick: () => open(f.id), title: f.title },
+        h("span", null, f.ruleId + " · " + f.workflowPath.replace(/^\.github\/workflows\//, ""),
+          f.target?.jobKey ? " · " + f.target.jobKey : ""),
+        value == null || !max ? h("span", null) : bar(value / max),
+        h("b", null, value == null ? t("metric.noValue") : usd ? value.toFixed(6) + " USD" : value.toLocaleString(t("currency.locale"), { maximumFractionDigits: 6 }) + " " + t("unit.seconds")));
+    }));
+}
+
 export function overviewSections(
   report: ReviewReport,
   count: number,
@@ -147,7 +189,7 @@ export function overviewSections(
       React.createElement("tbody", null, available.map((key) => metricRow(key, report.metrics[key], t, currency, notes[key], key === "estimatedMarginalUsd" ? allowance : undefined))),
     ),
     missing.size ? h("dl", { className: "ci-diet-missing" }, ...[...missing].flatMap(([reason, names]) => [
-      h("dt", { key: "name-" + reason }, names.join(" · ")),
+      h("dt", { key: "name-" + reason }, names.map(name => h("span", { key: name }, name))),
       h("dd", { key: "reason-" + reason }, t("metric.unknown") + " · " + reason),
     ])) : null,
     usage ? React.createElement("p", { className: "ci-diet-group-desc" },
@@ -169,7 +211,7 @@ export function overviewSections(
     !gaps.length ? h("p", { className: "ci-diet-group-desc" }, t("coverage.complete")) : null,
     ...[...gapGroups].map(([id, group]) => h("div", { key: id, className: "ci-diet-review-gap" },
       h("div", { className: "ci-diet-review-gap-head" },
-        h("span", { className: "ci-diet-label" }, group.names.join(" · ")),
+        h("span", { className: "ci-diet-label" }, group.names.map(name => h("span", { key: name }, name))),
         h("span", { className: "ci-diet-review-status status-" + group.status }, t(coverageStatusKey(group.status)))),
       h("p", { className: "ci-diet-field-help", title: group.reasons.join(" · ") },
         group.reasons.length ? group.reasons.map(reason => reason === "NETWORK_DISABLED" && report.mode === "static"
@@ -187,6 +229,19 @@ export function candidateGroups(candidates: { controls: unknown; visible: readon
     hiddenCount === 0 ? null : React.createElement("button", { type: "button", className: "ci-diet-discard",
       onClick: toggle, "aria-pressed": showHidden }, t("review.showHidden", { count: hiddenCount })),
     !candidates.unavailable && candidates.visible.length === 0 ? React.createElement("p", { className: "ci-diet-group-desc" }, t(total ? "view.empty" : "findings.empty")) : null,
+    candidates.visible.length < 2 ? null : React.createElement("nav", {
+      className: "ci-diet-index", "aria-label": t("findings.title"),
+    }, [...ranked, ...other].map((item, index) => React.createElement("button", {
+      key: item.id || index, type: "button", title: item.title,
+      onClick: (event: { currentTarget: { parentElement: { parentElement: {
+        querySelectorAll(selector: string): ArrayLike<{ focus(): void; scrollIntoView(): void }>;
+      } | null } | null } }) => {
+        const article = event.currentTarget.parentElement?.parentElement?.querySelectorAll(".ci-diet-review-finding")[index];
+        article?.focus();
+        article?.scrollIntoView();
+      },
+    }, React.createElement("strong", null, item.ruleId),
+      React.createElement("span", null, item.workflowPath.replace(/^\.github\/workflows\//, "") + " · " + item.title)))),
     ranked.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.ranked")) : null,
     ranked.map(render),
     other.length ? React.createElement("h3", { className: "ci-diet-review-subhead" }, t("view.other")) : null,

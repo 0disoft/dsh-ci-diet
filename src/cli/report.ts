@@ -1,6 +1,6 @@
 import { convertedUsd, displayCurrency, rateNote } from "../shared/currency.ts";
 import { retries } from "../core/rules/cd010.ts";
-import { escapeHtml } from "../core/report/html.ts";
+import { escapeHtml, renderHtmlDocument, reportTable } from "../core/report/html.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { createLocalBinding } from "../core/scan/binding.ts";
@@ -34,7 +34,14 @@ export function reportCommand(io: CliRuntime, options: Options, locale: Locale):
       ...result.rows.map(r => [r.workflowPath,r.job,r.attempts+" retries",r.retrySeconds+"s",r.recoveredRuns.length+" recovered runs"].join(" · "))];
     const text = lines.join("\n").replace(/[\p{Cf}\p{Cc}]/gu,c => c === "\n" ? c : " ");
     const body = options.json || options.format === "json" ? JSON.stringify(result,null,2) : options.format === "html"
-      ? '<!doctype html><meta charset="utf-8"><title>Retry work</title><pre>'+escapeHtml(text)+'</pre>' : text;
+      ? renderHtmlDocument("Retry work", [
+        "<h1>CI Diet · Retry work</h1>",
+        "<h2>" + escapeHtml(lines[0]!) + "</h2>",
+        "<p>" + escapeHtml(lines[1]!) + "</p>",
+        result.rows.length ? reportTable(["Job", "Workflow", "Retries", "Retry time (s)", "Recovered runs"],
+          result.rows.map(row => [row.job, row.workflowPath, String(row.attempts), String(row.retrySeconds), String(row.recoveredRuns.length)]
+            .map(value => value.replace(/[\p{Cf}\p{Cc}]/gu, " ")))) : "<p>No retry rows in this history.</p>",
+      ], "en") : text;
     if (options.out) io.writeAtomically(options.out,body+"\n"); else io.writeOut(body+"\n");
     return options.requireComplete && result.partial ? EXIT_INCOMPLETE : EXIT_OK;
   }

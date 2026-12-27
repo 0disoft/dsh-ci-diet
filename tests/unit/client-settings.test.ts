@@ -558,6 +558,7 @@ test("account setup saves without a switch and clearing or resetting returns to 
   assert.ok(JSON.stringify(render()).includes("billing.auto"));
   type("billingAccountMinutesUsed", "0");
   assert.ok(JSON.stringify(render()).includes("billing.ready"));
+  assert.ok(JSON.stringify(render()).includes("billing.remaining · 0"));
   await save();
   assert.equal(value.billingIncludedMinutes, 0);
   assert.equal(value.billingAccountMinutesUsed, 0);
@@ -566,6 +567,7 @@ test("account setup saves without a switch and clearing or resetting returns to 
   await save();
   assert.equal(value.billingAccountMinutesUsed, null);
   type("billingAccountMinutesUsed", "2100");
+  assert.ok(JSON.stringify(render()).includes("billing.over · 2,100"));
   await save();
   const row = findElement(render(), e => e.props.className === "ci-diet-row" && !!findElement(e.props.children, c => c.props.id === "ci-diet-billingIncludedMinutes"))!;
   (findElement(row.props.children, e => e.props.className === "ci-diet-reset")!.props.onClick as () => void)();

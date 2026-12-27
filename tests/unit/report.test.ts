@@ -62,6 +62,12 @@ describe("html report", () => {
     assert.match(html, /<style>/);
     assert.match(html, /Coverage/);
     assert.match(html, /Findings \(2\)/);
+    assert.ok(html.indexOf("Findings (2)") < html.indexOf('<h2 id="coverage">'));
+    for (const id of ["coverage", "costMetrics", "ruleResults"]) {
+      assert.ok(html.includes('href="#' + id + '"'));
+      assert.ok(html.includes('<h2 id="' + id + '">'));
+    }
+    assert.equal(html.match(/class="scroll" tabindex="0"/g)?.length, html.match(/<table/g)?.length);
     assert.match(html, new RegExp(report.reportId));
     assert.doesNotMatch(html, /https?:\/\//);
   });

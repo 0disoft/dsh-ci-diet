@@ -4,7 +4,7 @@ import { impact, type Forecast } from "../core/analysis/impact.ts";
 import { PatchStore } from "../core/patch/store.ts";
 import { DEFAULT_CONFIG } from "../core/data/default-config.ts";
 import { loadPortfolioProfile } from "../core/portfolio/profile.ts";
-import { escapeHtml } from "../core/report/html.ts";
+import { escapeHtml, renderHtmlDocument, reportTable } from "../core/report/html.ts";
 import { actionOptions } from "./options.ts";
 import { workspacePaths, writeNewOutput, writeCommandError, type CliContext } from "./context.ts";
 
@@ -107,9 +107,25 @@ export function impactCommand(argv: readonly string[], context: CliContext) {
       format === "json"
         ? JSON.stringify(report, null, 2)
         : format === "html"
-          ? '<!doctype html><meta charset="utf-8"><title>CI Diet impact</title><style>body{max-width:64rem;margin:3rem auto;padding:1rem;color:#18394a}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}</style><h1>CI Diet impact</h1><pre>' +
-            escapeHtml(text) +
-            "</pre>"
+          ? renderHtmlDocument("CI Diet impact", [
+              "<h1>CI Diet impact</h1>",
+              ...lines.slice(0, 3).map(line => "<p>" + escapeHtml(line) + "</p>"),
+              ...report.gaps.map(gap => "<p><strong>" + escapeHtml(gap) + "</strong></p>"),
+              "<h2>Applied · " + report.counts.applied + "</h2>",
+              "<dl>" + (["maintained", "measured", "regressions"] as const).map(key => {
+                const rate = report.rates[key];
+                return "<dt>" + key + "</dt><dd>" + report.counts[key] + " / " + report.counts.applied +
+                  (rate === null ? " · —" : " · " + (rate * 100).toFixed(1) + '%<meter aria-label="' + key + '" value="' + rate + '"></meter>') + "</dd>";
+              }).join("") + "</dl>",
+              "<p>Improved · " + report.counts.improved + "</p>",
+              ...report.repositories.flatMap(repo => [
+                "<h2>" + escapeHtml(repo.repository) + "</h2>",
+                reportTable(["Change", "File", "State", "Outcome", "Median (s)"], repo.changes.map(c =>
+                  [c.changeId, c.file, c.state, c.outcome, String(c.observedMedianSeconds ?? "—")])),
+              ]),
+              ...[["Forecast vs observed", report.forecast], ["Billing (separate scope)", report.billing]].flatMap(([title, data]) =>
+                data ? ["<h2>" + title + "</h2><pre>" + escapeHtml(JSON.stringify(data, null, 2)) + "</pre>"] : []),
+            ], "en")
           : text;
     writeNewOutput(context, context.cwd, args.get("--out"), result + "\n");
     return unavailable.length > 0 || report.gaps.includes("MISSING_BINDING") ? 3 : 0;

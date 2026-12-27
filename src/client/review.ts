@@ -1,9 +1,9 @@
 import { usePortfolioReview } from "./review-portfolio.ts";
 import { candidateControls, suppressionStatus, useCandidates } from "./review-candidates.ts";
 import type { CandidatePage } from "../shared/candidates.ts";
-import { isCsvUsage, isMonthlyUsage, type CsvUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
+import { USAGE_TTL_MS, isCsvUsage, isMonthlyUsage, type CsvUsage, type MonthlyUsage } from "../shared/monthly-usage.ts";
 import { GOALS, parseGoal, type Goal } from "../shared/goals.ts";
-import { METRIC_KEYS, candidateGroups, overviewSections } from "./review-report.ts";
+import { METRIC_KEYS, candidateGroups, comparison, overviewSections } from "./review-report.ts";
 import { convertedUsd, displayCurrency, rateNote, isCurrencyChoice, type CurrencyChoice } from "../shared/currency.ts";
 import { emptyQuery, navigation, priorityRows, type Priority, type Screen } from "./review-navigation.ts";
 import { approvalsView, resultsView } from "./review-journal.ts";
@@ -595,15 +595,13 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
     setScreen(next);
     setQuery(emptyQuery);
   }
+  const [comparePrice, setComparePrice] = React.useState(false);
   const [showStatic, setShowStatic] = React.useState(false);
   const [showQuality, setShowQuality] = React.useState(false);
   const [showHidden, setShowHidden] = React.useState(false);
   const generationRef = React.useRef(0);
-  const [, tick] = React.useState(0);
-  React.useEffect(() => {
-    const timer = setInterval(() => tick((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const [clock, tick] = React.useState(0);
+  const renderedAt = Date.now();
 
   async function requestSection(currentSession: string, current: ReviewData, section: Section, id?: string) {
     const after = section === "plan" || section === "change" ? undefined : current.pages?.[section];
@@ -842,6 +840,33 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
   const view = useCandidates(ctx, sessionId, visibleData, report, {
     goal: screen !== "candidates" && goal === "reliability" ? "cost" : goal, showHidden: screen === "candidates" && showHidden, query: screen === "candidates" ? query : emptyQuery,
   }, normalizeReport, t);
+  const pageExpiry = view?.page?.expires;
+  React.useEffect(() => {
+    let next = Infinity;
+    const consider = (time: number) => { if (time > renderedAt && time < next) next = time; };
+    if (pageExpiry != null) consider(pageExpiry);
+    for (const plan of visibleData?.plans ?? []) {
+      consider(Date.parse(plan.expiresAt));
+      consider(Date.parse(plan.approvalExpiresAt));
+    }
+    for (const finding of report?.findings ?? []) {
+      if (finding.suppression === "active" && finding.decision?.expiresAt) consider(Date.parse(finding.decision.expiresAt));
+    }
+    if (visibleData?.monthlyUsage) {
+      const collected = Date.parse(visibleData.monthlyUsage.collectedAt);
+      consider(collected);
+      consider(collected + USAGE_TTL_MS);
+      const now = new Date(renderedAt);
+      consider(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    }
+    if (!Number.isFinite(next)) return;
+    const timer = setInterval(() => {
+      if (Date.now() < next) return;
+      clearInterval(timer);
+      tick(value => value + 1);
+    }, Math.min(2147483647, Math.max(1, next - Date.now())));
+    return () => clearInterval(timer);
+  }, [visibleData, report, pageExpiry, clock]);
   if (sessionId === undefined) {
     bodyChildren.push(React.createElement("div", { key: "no-session" }, notice(t("page.noSessionTitle"), t("page.noSessionBody"))));
   } else if (visibleData === null && (phase === "loading" || data !== null)) {
@@ -927,6 +952,13 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
           !review.networkEnabled ? React.createElement("p", { className: "ci-diet-group-desc" }, t("start.enableNetwork")) : null,
           d ? React.createElement("p", { className: "ci-diet-group-desc", role: "status" },
             t("start." + d.status) + " · " + t("start.count", { workflows: d.workflows, skipped: d.skipped, findings: d.findings })) : null,
+          report && view && !view.pending && !view.error ? comparison(report, view.visible, comparePrice, setComparePrice, id => {
+            setShowHidden(false);
+            setShowQuality(false);
+            if (goal === "reliability") setGoal("cost");
+            navigate("candidates");
+            setQuery({ ...emptyQuery, search: id });
+          }, t) : null,
           parts?.lead ?? null));
 
         // Supporting 1: unified metrics table plus monthly actual usage kept visually distinct.
@@ -1030,7 +1062,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
             unavailable: view.pending || !!view.error };
           const renderFinding = (finding: ReviewFinding, index: number) => React.createElement(
             "article",
-            { key: report.reportId + ":" + (finding.id || index), className: "ci-diet-review-finding" },
+            { key: report.reportId + ":" + (finding.id || index), tabIndex: -1, className: "ci-diet-review-finding" },
             React.createElement("div", { className: "ci-diet-stack-sm" },
               React.createElement("h3", { className: "ci-diet-group-title" }, finding.title),
               React.createElement("p", { className: "ci-diet-inline-meta" },
@@ -1089,7 +1121,7 @@ export function ReviewPage(props: { ctx: ReviewContext }): unknown {
         if (review.reviewHistory.length > 0) bodyChildren.push(React.createElement("section", { key: "review-history", className: "ci-diet-group" },
           React.createElement("h2", { className: "ci-diet-group-title" }, t("review.history")),
           review.reviewHistory.map(({ decision, workflowPath, ruleId, lifecycle }) => React.createElement("article",
-            { key: decision.id, className: "ci-diet-review-finding" },
+            { key: decision.id, tabIndex: -1, className: "ci-diet-review-finding" },
             React.createElement("p", { className: "ci-diet-label" }, ruleId + " · " + workflowPath),
             React.createElement("p", { className: "ci-diet-group-desc ci-diet-review-wrap" }, decisionSummary(decision, t)),
             reviewLinks(lifecycle, t, openLink))), more("history")));

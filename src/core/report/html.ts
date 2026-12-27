@@ -108,7 +108,11 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
   return renderHtmlDocument(title, [
     "<h1>" + escapeHtml(title) + "</h1>",
     '<p class="muted">' + escapeHtml(mode + " · " + provenance) + "</p>",
-    "<h2>" + escapeHtml(t("report.coverage", undefined, locale)) + "</h2>",
+    '<nav>' + (["coverage", "costMetrics", "ruleResults"] as const).map(key =>
+      '<a href="#' + key + '">' + escapeHtml(t(`report.${key}`, undefined, locale)) + '</a>').join("") + '</nav>',
+    "<h2>" + escapeHtml(t("report.findings", { count: report.findings.length }, locale)) + "</h2>",
+    findingRows(report.findings, locale),
+    '<h2 id="coverage">' + escapeHtml(t("report.coverage", undefined, locale)) + "</h2>",
     "<table><thead><tr><th>" + escapeHtml(t("report.axis", undefined, locale)) + "</th><th>" + escapeHtml(t("report.status", undefined, locale)) + "</th><th>" + escapeHtml(t("report.reasons", undefined, locale)) + "</th></tr></thead><tbody>",
     coverageRow(t("report.axis.history", undefined, locale), report.coverage.history),
     coverageRow(t("report.axis.workflowDefinitions", undefined, locale), report.coverage.workflowDefinitions),
@@ -116,14 +120,12 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
     coverageRow(t("report.axis.protectionRules", undefined, locale), report.coverage.protectionRules),
     coverageRow(t("report.axis.retentionPolicy", undefined, locale), report.coverage.retentionPolicy),
     "</tbody></table>",
-    "<h2>" + escapeHtml(t("report.costMetrics", undefined, locale)) + "</h2>",
+    '<h2 id="costMetrics">' + escapeHtml(t("report.costMetrics", undefined, locale)) + "</h2>",
     "<table><thead><tr><th>" + escapeHtml(t("report.metric", undefined, locale)) + "</th><th>" + escapeHtml(t("report.value", undefined, locale)) + "</th><th>" + escapeHtml(t("report.basis", undefined, locale)) + "</th><th>" + escapeHtml(t("report.reason", undefined, locale)) + "</th></tr></thead><tbody>",
     ...metricRows.map(([label, metric, amount]) => "<tr><td>" + escapeHtml(label) + "</td><td>" + metricCell(metric) + (amount ? "<br>" + escapeHtml(amount) : "") + "</td><td>" + escapeHtml(metric.basis) + "</td><td>" + metricReason(metric) + "</td></tr>"),
     "</tbody></table>",
     metricRows.some(([, , amount]) => amount) ? "<p>" + escapeHtml(rateNote(currency, locale)) + "</p>" : "",
-    "<h2>" + escapeHtml(t("report.findings", { count: report.findings.length }, locale)) + "</h2>",
-    findingRows(report.findings, locale),
-    "<h2>" + escapeHtml(t("report.ruleResults", undefined, locale)) + "</h2>",
+    '<h2 id="ruleResults">' + escapeHtml(t("report.ruleResults", undefined, locale)) + "</h2>",
     ruleRows(report, locale),
     '<p class="note">',
     escapeHtml(t("report.note", {
@@ -135,6 +137,16 @@ export function renderHtmlReport(report: AnalysisReport, options: HtmlReportOpti
   ], locale);
 }
 
+export function reportTable(headers: readonly string[], rows: readonly (readonly string[])[], links?: string): string {
+  const head = headers.map(label => '<th scope="col">' + escapeHtml(label) + "</th>").join("");
+  const body = rows.map(([label, ...values], index) => {
+    const name = escapeHtml(label ?? "");
+    const key = links ? '<a href="#' + links + index + '">' + name + '</a>' : name;
+    return '<tr><th scope="row">' + key + '</th>' + values.map(value => '<td>' + escapeHtml(value) + '</td>').join("") + '</tr>';
+  });
+  return ['<table><thead><tr>', head, '</tr></thead><tbody>', ...body, '</tbody></table>'].join("");
+}
+
 export function renderHtmlDocument(title: string, body: readonly string[], locale: Locale): string {
   return [
     "<!doctype html>",
@@ -143,21 +155,30 @@ export function renderHtmlDocument(title: string, body: readonly string[], local
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     "<title>" + escapeHtml(title) + "</title>",
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`,
     "<style>",
     ":root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--line:#d1d9e0;--bg:#ffffff;--accent:#0969da}",
     "@media (prefers-color-scheme:dark){:root{--fg:#e6edf3;--muted:#9198a1;--line:#3d444d;--bg:#0d1117;--accent:#4493f8}}",
-    "body{margin:0;padding:32px;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif}",
-    "main{max-width:1080px;margin:0 auto}",
-    "h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}",
-    "p{margin:4px 0}.muted{color:var(--muted)}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;background:color-mix(in srgb,var(--fg) 8%,transparent);padding:1px 4px;border-radius:4px}",
-    "table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}",
-    "th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em}",
-    ".unknown{color:var(--muted);font-style:italic}.empty{color:var(--muted)}",
-    ".note{margin-top:32px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}",
+    `body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main{max-width:68rem;margin:auto;padding:clamp(16px,4vw,52px)}
+h1{font-size:1.55rem;margin:0 0 .3rem}h2{font-size:1.12rem;margin:2rem 0 .5rem}p{margin:.3rem 0;max-width:75ch}
+.muted,.unknown,.empty,.note{color:var(--muted)}.note,details{margin-top:2rem;font-size:.88rem}
+a{color:var(--accent);text-underline-offset:4px}nav{display:flex;gap:.6rem 1.4rem;flex-wrap:wrap;margin:1.4rem 0}
+:focus-visible,:target{outline:2px solid var(--accent);outline-offset:2px}*{scroll-margin-top:1rem}
+.scroll{overflow:auto;margin:.6rem 0 1.2rem}table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{text-align:left;vertical-align:top;padding:.65rem;min-width:6rem;border-bottom:1px solid var(--line)}
+thead,tbody tr:hover,.jobs tbody tr:has(th){background:color-mix(in srgb,var(--accent) 7%,transparent)}
+thead th{font-size:.82rem;color:var(--muted)}tbody th{font-weight:600}
+td:first-child,th:first-child{min-width:9rem}td:not(:first-child){max-width:24rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}
+dl{display:grid;grid-template-columns:minmax(7rem,30%) 1fr;gap:.45rem 1rem}dt{color:var(--muted)}dd{margin:0}
+meter{width:100%;height:1.1rem;accent-color:var(--accent)}.jobs td:first-child{padding-left:2rem}
+.jobs td+td,.jobs th+td,.jobs thead th+th{text-align:right}
+@media print{main{padding:0}.scroll{overflow:visible}th,td,td:first-child,th:first-child{min-width:0;padding:3px;font-size:9pt}tr{break-inside:avoid}h2{break-after:avoid}}`,
     "</style>",
     "</head>",
     "<body><main>",
-    ...body,
+    ...body.map(fragment => fragment.replaceAll("<table", '<div class="scroll" tabindex="0" role="region" aria-label="' + escapeHtml(title) + '"><table').replaceAll("</table>", "</table></div>")),
     "</main></body></html>",
     "",
   ].join("\n");
