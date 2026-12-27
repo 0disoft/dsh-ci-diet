@@ -108,7 +108,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
   let change: string | null = null;
   let confirm: string | null = null;
   let subject = "local-user";
-  let claims: readonly string[] = [];
+  let claims: readonly string[] | undefined;
   let report: string | null = null;
   let period: Options["period"] | undefined;
   let format: Options["format"] = "text";
@@ -288,6 +288,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       subject = takeValue(index, "--subject");
       index += 1;
     } else if (arg === "--claims") {
+      if (claims !== undefined) throw new UsageError("INVALID_VALUE:--claims");
       claims = takeValue(index, "--claims").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
       index += 1;
     } else if (arg === "--focus") {
@@ -361,7 +362,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
     change,
     confirm,
     subject,
-    claims,
+    claims: claims ?? [],
     report,
     format,
     checkouts: checkouts.map((path) => resolve(effectiveCwd, path)),

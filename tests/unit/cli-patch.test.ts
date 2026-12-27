@@ -725,3 +725,20 @@ test("CLI plan explains a requested workflow skipped by the configured size limi
   assert.equal(result.status, 1);
   assert.match(result.stderr, /configured analysis limit/);
 });
+
+test("plan rejects repeated --claims before a later list can erase CD008 retention requirements", async (t) => {
+  const { root } = makeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, ".state");
+  seed(root, stateDir);
+  const release = "artifact-purpose:release,consumer-min-days:30";
+  const temporary = "artifact-purpose:temporary,consumer-min-days:1";
+  for (const [first, second] of [[release, temporary], [temporary, release], ["", temporary]] as const) {
+    const result = await cli(["plan", "--rule", "CD008", "--state-dir", stateDir,
+      "--claims", first, "--claims", second, "--lang", "en"], root);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Invalid value for --claims/);
+    assert.equal(result.stdout, "");
+  }
+  assert.deepEqual(new PatchStore(stateDir).listPlans(), []);
+});
