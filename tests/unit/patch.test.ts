@@ -403,3 +403,31 @@ for (const action of ["setup-node", "upload-artifact"]) {
     assert.equal(resultText, text.replace("          name:", "          with:\n            " + inputs + "\n          name:"));
   });
 }
+
+for (const newline of ["\n", "\r\n"]) {
+  for (const action of ["actions/setup-node@v4", "actions/upload-artifact@v4", "oven-sh/setup-bun@v2"]) {
+    it("keeps block scalar uses inputs on " + action + " with " + JSON.stringify(newline), () => {
+      const bun = action.startsWith("oven-sh/");
+      const upload = action.includes("upload-artifact");
+      const command = bun ? "bun install --frozen-lockfile" : "npm ci";
+      const text = ["on: push", "jobs:", "  build:", "    runs-on: ubuntu-latest", "    steps:",
+        "      - uses: actions/checkout@v4", "      - uses: >-", "          " + action, "      - run: " + command, ""].join(newline);
+      const path = ".github/workflows/ci.yml";
+      const workflow = parseWorkflow(path, text);
+      const job = workflow.jobs[0]!;
+      const step = job.steps[1]!;
+      assert.equal(step.uses, action);
+      const { edit } = upload ? planRetentionEdit(text, job, step)
+        : planNpmCacheEdit(text, job, step, bun ? { manager: "bun", lockfile: "bun.lock" } : undefined);
+      assert.ok(edit);
+      const { resultText } = previewEdits(workflow, text, [edit], upload ? { days: 7 } : {});
+      const steps = parseWorkflow(path, resultText).jobs[0]!.steps;
+      assert.equal(steps[1]?.uses, action);
+      if (bun) assert.equal(steps[2]?.uses, "actions/cache@v4");
+      else assert.equal(steps[1]?.withEntries.find(e => e.key === (upload ? "retention-days" : "cache"))?.literal, upload ? "7" : "npm");
+      assert.equal(steps.at(-1)?.run, command);
+      assert.equal(steps.at(-1)?.withPresent, false);
+      assert.ok(resultText.endsWith("      - run: " + command + newline));
+    });
+  }
+}

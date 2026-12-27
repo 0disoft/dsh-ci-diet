@@ -44,7 +44,8 @@ export function bunCacheEdit(text: string, target: NpmCacheTarget): ByteEdit | n
   if (step.usesRange === null || step.range === null) return null;
   const bytes = Buffer.from(text), nl = text.includes("\r\n") ? "\r\n" : "\n";
   const lineStart = (offset: number) => bytes.lastIndexOf(10, Math.max(0, offset - 1)) + 1;
-  let start = bytes.indexOf(10, step.usesRange.endByte);
+  // Block scalars include their final newline in the YAML value range.
+  let start = bytes.indexOf(10, step.usesRange.endByte - 1);
   if (start < 0) return null;
   start += 1;
   const next = job.steps[step.index + 1];

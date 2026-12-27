@@ -49,7 +49,7 @@ function lineEndOf(buffer: Buffer, offset: number): number {
 
 /** Insert before the complete line separator, including the CR in CRLF. */
 function beforeLineBreak(buffer: Buffer, offset: number): number {
-  const end = lineEndOf(buffer, offset);
+  const end = buffer[offset - 1] === 0x0a ? offset - 1 : lineEndOf(buffer, offset);
   return buffer[end] === 0x0a && buffer[end - 1] === 0x0d ? end - 1 : end;
 }
 
@@ -289,9 +289,7 @@ export function planNpmCacheEdit(text: string, job: WorkflowJob, step: WorkflowS
     replacement = keyIndent + "cache: " + target.manager + newline + keyIndent + "cache-dependency-path: " + lockfile + newline;
   } else {
     if (step.usesRange === null) return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "setup step has no uses line" } };
-    end = lineEndOf(buffer, step.usesRange.endByte);
-    // lineEndOf points after the CR on Windows; leave the original CRLF intact.
-    if (buffer[end - 1] === 0x0d) end -= 1;
+    end = beforeLineBreak(buffer, step.usesRange.endByte);
     replacement = newline + indent + "with:" + newline + indent + "  cache: " + target.manager + newline + indent + "  cache-dependency-path: " + lockfile;
   }
   return { edit: { kind: step.withPresent ? "insertScalar" : "insertParentMapping", startByte: end, endByte: end,
