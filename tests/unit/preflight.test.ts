@@ -174,3 +174,18 @@ test("Bash keeps non-breaking spaces inside unquoted command and directory names
   assert.equal(previewDeployment("git\u00a0push"), false);
   assert.equal(previewDeployment("git\tpush"), true);
 });
+
+test("Git push flags honor combined dry runs, option values and the last dry-run setting", () => {
+  const cwd = resolve("repo");
+  for (const flags of ["-vn", "-nv", "-un", "-nvofoo", "--no-dry-run -qn", "-n --no-dry-run --dry-run"]) {
+    const command = "git -C app push " + flags + " origin main";
+    assert.deepEqual(deploymentDirectories(command, cwd), [], command);
+    assert.equal(previewDeployment(command), false, command);
+  }
+  for (const flags of ["-uv", "-n --no-dry-run", "--dry-run --no-dry-run", "-on", "-vo -n", "--push-option --dry-run"]) {
+    const command = "git -C app push " + flags + " origin main";
+    assert.deepEqual(deploymentDirectories(command, cwd), [join(cwd, "app")], command);
+    assert.equal(previewDeployment(command), true, command);
+  }
+  assert.deepEqual(deploymentDirectories("git -C app push -vn && git push", cwd), [cwd]);
+});

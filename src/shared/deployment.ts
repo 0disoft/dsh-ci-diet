@@ -31,6 +31,33 @@ function commands(source: string): string[][] | null {
   flush(); return out;
 }
 
+function skipsDeployment(args: readonly string[]): boolean {
+  if (args[0] !== "git") return args.some(a => ["--dry-run", "-n", "--help", "-h", "--version"].includes(a));
+  let dryRun = false;
+  for (let i = 2; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+    if (arg === "--help" || arg === "--version") return true;
+    if (arg === "--dry-run" || arg === "--no-dry-run") {
+      dryRun = arg === "--dry-run";
+    } else if (["--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"].includes(arg)) {
+      i++;
+    } else if (arg.startsWith("-") && !arg.startsWith("--")) {
+      for (let j = 1; j < arg.length; j++) {
+        const flag = arg[j]!;
+        if (flag === "o") {
+          // -o consumes the rest of its argument or the following word.
+          if (j + 1 === arg.length) i++;
+          break;
+        }
+        if (flag === "h") return true;
+        if (flag === "n") dryRun = true;
+      }
+    }
+  }
+  return dryRun;
+}
+
 /** Resolve explicit cd / git -C before a recognized publish command, without executing shell text. */
 export function matchDeployment(command: string, cwd: string, resolve: (base: string, path: string) => string): string[] {
   const parsed = commands(command);
@@ -56,7 +83,7 @@ export function matchDeployment(command: string, cwd: string, resolve: (base: st
       || args[0] === "wrangler" && args[1] === "deploy"
       || args[0] === "npx" && args[1] === "wrangler" && args[2] === "deploy"
       || ["npm", "pnpm", "bun"].includes(args[0] ?? "") && args[1] === "run" && args[2] === "deploy";
-    if (publish && !args.some((a) => ["--dry-run", "-n", "--help", "-h", "--version"].includes(a))) roots.add(root);
+    if (publish && !skipsDeployment(args)) roots.add(root);
     // A preceding arbitrary command could change directory or replace the workflow.
     // Do not pretend that an inspection before that command covers its output.
     if (!publish && head !== "git") return [];
