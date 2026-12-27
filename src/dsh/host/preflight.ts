@@ -30,7 +30,8 @@ interface Opportunity {
 }
 
 export function inspectPreflight(cwd: string, settings: PreflightSettings) {
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", windowsHide: true, timeout: 2000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const output = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", windowsHide: true, timeout: 2000, stdio: ["ignore", "pipe", "pipe"] });
+  const root = output.replace(process.platform === "win32" ? /\r?\n$/ : /\n$/, "");
   const directory = join(root, ".github", "workflows");
   if (existsSync(directory) && readdirSync(directory).length > 32) throw new Error("preflight workflow budget exceeded");
   const scan = runStaticScan({ workspaceRoot: root, enabledRules: settings.rules.includes("CD006") ? ["CD006"] : [],

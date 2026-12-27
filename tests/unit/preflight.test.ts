@@ -146,3 +146,22 @@ test("browser command preview matches the deployment hook without invoking a she
     assert.equal(previewDeployment(command), deploymentDirectories(command, resolve("repo")).length > 0, command);
   }
 });
+
+test("deployment preflight preserves trailing whitespace in the Git root instead of scanning a sibling", async (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "ci-diet-preflight-path-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const sibling = join(parent, "repo");
+  const root = sibling + "\u00a0";
+  for (const path of [sibling, root]) {
+    execFileSync("git", ["init", "--quiet", path], { windowsHide: true, timeout: 5000 });
+  }
+  const workflows = join(root, ".github", "workflows");
+  mkdirSync(workflows, { recursive: true });
+  writeFileSync(join(workflows, "pr.yml"),
+    "on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
+  const host = harness(parent);
+  const decision = await host.invoke({ command: "git push", workdir: workflows });
+  assert.equal(decision.kind, "deny");
+  assert.match(decision.reason, /CD001/);
+  assert.equal((await host.invoke({ command: "git push", workdir: sibling })).kind, "allow");
+});
