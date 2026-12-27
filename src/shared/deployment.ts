@@ -24,7 +24,7 @@ function commands(source: string): string[][] | null {
     if (/[$`\\<>|(){}]/.test(ch)) return null;
     if (ch === "&") { if (source[++i] !== "&") return null; flush(); continue; }
     if (ch === ";" || ch === "\n") { if (words[0] === "cd") return null; flush(); continue; }
-    if (/\s/.test(ch)) { flushWord(); continue; }
+    if (ch === " " || ch === "\t") { flushWord(); continue; }
     word = (word ?? "") + ch;
   }
   if (quote !== "") return null;

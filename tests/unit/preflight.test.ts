@@ -165,3 +165,12 @@ test("deployment preflight preserves trailing whitespace in the Git root instead
   assert.match(decision.reason, /CD001/);
   assert.equal((await host.invoke({ command: "git push", workdir: sibling })).kind, "allow");
 });
+
+test("Bash keeps non-breaking spaces inside unquoted command and directory names", () => {
+  const cwd = resolve("repo");
+  const name = "release\u00a0";
+  assert.deepEqual(deploymentDirectories("git -C " + name + " push", cwd), [join(cwd, name)]);
+  assert.deepEqual(deploymentDirectories("cd build\u00a0dir && git\tpush", cwd), [join(cwd, "build\u00a0dir")]);
+  assert.equal(previewDeployment("git\u00a0push"), false);
+  assert.equal(previewDeployment("git\tpush"), true);
+});
