@@ -447,3 +447,21 @@ for (const newline of ["\n", "\r\n"]) {
     });
   }
 }
+
+for (const newline of ["\n", "\r\n"]) {
+  for (const style of [">-", "|-"]) {
+    it("preserves the retention block scalar and following keys " + style + JSON.stringify(newline), () => {
+      const text = ["on: push", "jobs:", "  upload:", "    runs-on: ubuntu-latest", "    steps:",
+        "      - uses: actions/upload-artifact@v4", "        with:",
+        "          retention-days: " + style + " # 보관 기간", "            30", ...(style === "|-" ? [""] : []),
+        "          path: dist/", "      - run: echo done", ""].join(newline);
+      const workflow = parseWorkflow(".github/workflows/ci.yml", text);
+      assert.equal(workflow.parseError, null);
+      const job = workflow.jobs[0]!;
+      const { edit } = planRetentionEdit(text, job, job.steps[0]!, 7);
+      assert.ok(edit);
+      const { resultText } = previewEdits(workflow, text, [edit], { days: 7 });
+      assert.equal(resultText, text.replace("            30", "            7"));
+    });
+  }
+}

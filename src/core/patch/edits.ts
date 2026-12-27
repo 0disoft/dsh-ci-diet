@@ -175,11 +175,22 @@ export function planRetentionEdit(text: string, job: WorkflowJob, step: Workflow
     if (current >= 1 && current <= days) {
       return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "existing retention-days is already at or below the proposal" } };
     }
+    let { startByte, endByte } = existing.valueRange;
+    // Block scalar ranges include the header and the newline before the next key.
+    if (buffer[startByte] === 0x3e || buffer[startByte] === 0x7c) {
+      const block = buffer.subarray(startByte, endByte);
+      const digits = /\n +(\d+)[\r\n]*$/.exec(block.toString("latin1"));
+      if (!digits || digits[1] !== existing.literal) {
+        return { edit: null, error: { code: "EDIT_NOT_APPLICABLE", detail: "ambiguous retention-days block" } };
+      }
+      startByte += block.lastIndexOf(existing.literal);
+      endByte = startByte + existing.literal.length;
+    }
     return {
       edit: {
         kind: "replaceScalar",
-        startByte: existing.valueRange.startByte,
-        endByte: existing.valueRange.endByte,
+        startByte,
+        endByte,
         replacementUtf8: String(days),
         semanticPath,
         ruleId: "CD008",
