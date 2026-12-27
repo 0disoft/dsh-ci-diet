@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
 import { isolatedEnv } from "../helpers/test-env.ts";
+import { LOCALES } from "../../src/shared/i18n/index.ts";
 import { runCli } from "../helpers/cli.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -138,6 +139,14 @@ describe("ci-diet sync guards", () => {
     const result = await runCli(["sync", "--network", "--days", "0", "--cwd", scanRoot, "--lang", "en"]);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Invalid value for --days/);
+  });
+
+  it("advertises the accepted sync window in every locale", async () => {
+    for (const locale of LOCALES) {
+      const result = await runCli(["sync", "--help", "--lang", locale]);
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /--days <1-30>/, locale);
+    }
   });
 
   it("prints sync-specific usage", async () => {

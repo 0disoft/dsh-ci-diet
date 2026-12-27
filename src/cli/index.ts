@@ -5,6 +5,7 @@ import { digestCommand } from "./digest.ts";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ConfigFileError } from "../core/config/load.ts";
+import { HISTORY_LOOKBACK_DAYS_MIN, HISTORY_LOOKBACK_DAYS_MAX } from "../core/policy/constants.ts";
 import { ENGINE_VERSION } from "../core/version.ts";
 import { createTranslator } from "../shared/i18n/index.ts";
 import { compareCommand } from "./compare.ts";
@@ -97,7 +98,7 @@ export async function executeCli(argv: readonly string[], overrides: Partial<Cli
   const command = commands.get(options.command);
   if (options.help || options.command === "") {
     const key = command?.help ?? "cli.usage";
-    io.writeOut(t(key) + "\n");
+    io.writeOut(t(key, key === "cli.sync.help" ? { minDays: HISTORY_LOOKBACK_DAYS_MIN, maxDays: HISTORY_LOOKBACK_DAYS_MAX } : undefined) + "\n");
     return options.help ? EXIT_OK : EXIT_USAGE;
   }
 

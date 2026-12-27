@@ -309,7 +309,7 @@ export function apply(ctx: Context, config: Config) {
     parameters: {
       cwd: { type: "string", description: t("dsh.param.cwd") },
       repo: { type: "string", description: t("dsh.param.repo") },
-      days: { type: "number", description: t("dsh.param.days") },
+      days: { type: "number", description: t("dsh.param.days", { minDays: HISTORY_LOOKBACK_DAYS_MIN, maxDays: HISTORY_LOOKBACK_DAYS_MAX }) },
       quality: { type: "boolean", description: t("dsh.param.quality") },
     },
     output: {

@@ -14,7 +14,7 @@ import type { PluginSettingsValues } from "../../src/core/config/plugin-settings
 interface Registered {
   readonly name: string;
   readonly description: string;
-  readonly parameters: Record<string, { description?: string }>;
+  readonly parameters: { properties: Record<string, { description?: string }> };
   execute(args: Record<string, unknown>, exec: { signal: AbortSignal; agent?: unknown }): Promise<unknown>;
 }
 
@@ -272,8 +272,10 @@ test("localizes tool and parameter descriptions from the DSH preference", () => 
     const { tools } = harness();
     const scan = tools.get("ci_diet_scan")!;
     assert.match(scan.description, /체크아웃된 GitHub 저장소/);
-    const properties = (scan.parameters as unknown as { properties?: Record<string, { description?: string }> }).properties;
+    const properties = scan.parameters.properties;
     assert.match(properties?.cwd?.description ?? "", /현재 작업 폴더/);
+    const days = tools.get("ci_diet_sync")!.parameters.properties.days;
+    assert.match(days?.description ?? "", /1~30/);
     for (const tool of tools.values()) {
       assert.doesNotMatch(tool.description, /^Scan a checked-out|^Fetch read-only|^Read the most recent|^Preview the exact/);
     }
