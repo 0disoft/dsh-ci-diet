@@ -82,6 +82,22 @@ describe("ci-diet scan", () => {
     assert.equal(result.status, 3);
   });
 
+  it("rejects empty rule selections without replacing the latest scan", async () => {
+    const args = ["--cwd", scanRoot, "--state-dir", join(workspace, "rule-selection"), "--json", "--lang", "en"];
+    const scan = await runCli(["scan", ...args, "--rules", "CD004, CD008"]);
+    assert.equal(scan.status, 0, scan.stderr);
+    assert.equal(JSON.parse(scan.stdout).findings.length, 2);
+    for (const value of ["", "  ", " , , "]) {
+      const result = await runCli(["scan", ...args, "--rules", value]);
+      assert.equal(result.status, 1, JSON.stringify(value));
+      assert.match(result.stderr, /--rules/);
+      assert.equal(result.stdout, "");
+    }
+    const latest = await runCli(["report", ...args]);
+    assert.equal(latest.status, 0, latest.stderr);
+    assert.equal(JSON.parse(latest.stdout).reportId, JSON.parse(scan.stdout).reportId);
+  });
+
   it("rejects unknown rules with a usage error", async () => {
     const result = await runCli(["scan", "--rules", "CD999", "--lang", "en"]);
     assert.equal(result.status, 1);

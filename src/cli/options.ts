@@ -241,6 +241,7 @@ export function parseArgs(context: CliContext, argv: readonly string[]): Options
       const value = takeValue(index, "--rules");
       index += 1;
       const requested = value.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+      if (requested.length === 0) throw new UsageError("INVALID_VALUE:--rules");
       for (const entry of requested) {
         if (!(RULE_IDS as readonly string[]).includes(entry)) throw new UsageError("UNKNOWN_RULE:" + entry);
       }
