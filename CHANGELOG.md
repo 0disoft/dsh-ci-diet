@@ -3,6 +3,13 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog, and the project uses semantic versioning.
 
+## 0.55.2 - 2026-12-29
+
+### Fixed
+
+- Keep currency, goal and filter options readable in Windows desktop dropdowns
+  by matching both text and background colors to the active Harness theme.
+
 ## 0.55.1 - 2026-12-28
 
 ### Changed
